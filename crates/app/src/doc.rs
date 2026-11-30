@@ -171,6 +171,14 @@ impl Doc {
         self.iddb_pending = false;
     }
 
+    /// After a write to a radio succeeded: the next radio is unknown (it may hold anything), so the write is offered
+    /// again, measured against what that radio holds when it is written. A plain write of the same radio finds
+    /// nothing to change and says so. The ID database goes out again too if the codeplug has one.
+    pub fn offer_next_radio(&mut self) {
+        self.from_file = true;
+        self.iddb_pending = self.cp.iddb.is_some();
+    }
+
     /// After the image was saved to a file. The radio still holds the old image, so the base stays as it is.
     pub fn mark_file_saved(&mut self) {
         self.saved = self.encoded();
@@ -281,6 +289,20 @@ mod tests {
         assert!(!d.dirty(), "no edits, yet the main window enables the write by from_file");
         d.mark_file_saved();
         assert!(d.from_file, "saving a file does not count as writing to the radio");
+        d.mark_saved();
+        assert!(!d.from_file);
+    }
+
+    #[test]
+    fn after_a_write_the_next_radio_can_be_written_with_the_same_codeplug() {
+        let mut d = doc();
+        put_db(&mut d, 2);
+        d.mark_saved();
+        assert!(!d.from_file && !d.iddb_pending, "a read-back radio with nothing changed is not writable");
+        d.offer_next_radio();
+        assert!(d.from_file, "the second radio's codeplug is unknown, so the write is measured against it");
+        assert!(d.iddb_pending, "the second radio has not been sent the ID database");
+        assert!(!d.dirty() && !d.unsaved(), "offering it does not count as an edit");
         d.mark_saved();
         assert!(!d.from_file);
     }

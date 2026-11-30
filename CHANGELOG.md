@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+### Fixed
+
+- **Writing the same codeplug to several radios (issue #2).** After a write, "Write to radio" stayed greyed out because
+  the radio now held the codeplug, so a second radio meant saving an image, restarting and reopening it. The write is
+  now offered again after each write: it is measured against what the next radio holds, the confirm window says the
+  codeplug was not read from that radio, and an ID database is sent again. Writing the same radio twice finds nothing
+  to change and says so.
+
 ## 0.5.5
 
 Brings the editor level with the web Codeplug Editor as of RadioFoundry `4e24a5e1` (2026-11-27).

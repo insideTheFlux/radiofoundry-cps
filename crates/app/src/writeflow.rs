@@ -87,7 +87,7 @@ impl Flow {
                     ui.label("First, the radio's current codeplug is saved as a backup. Then only the changed blocks are written, and the radio is read back to check them.");
                     ui.add_space(8.0);
                     if *from_file {
-                        ui.label("This codeplug was not read from the radio (it is from a file, or new). The radio's codeplug will be replaced by it: whatever differs on the radio is overwritten (only those blocks are written).");
+                        ui.label("This codeplug was not read from the radio (it is from a file, new, or already written to another radio). The radio's codeplug will be replaced by it: whatever differs on the radio is overwritten (only those blocks are written).");
                     } else if changes.is_empty() {
                         ui.label(if iddb.is_some() { "No codeplug records changed." } else { "No records changed." });
                     } else {
@@ -203,6 +203,8 @@ impl Flow {
                         Ok(w) => {
                             if let Some(d) = doc {
                                 d.mark_saved();
+                                // so the same codeplug can go to the next radio without closing the editor
+                                d.offer_next_radio();
                             }
                             let mut text = if w.blocks == 0 {
                                 "The radio already holds this codeplug; nothing needed writing, so no backup was made.".to_string()
