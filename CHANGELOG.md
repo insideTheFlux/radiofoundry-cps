@@ -1,6 +1,9 @@
 # Changes
 
-## Unreleased
+## 0.5.6
+
+Same editor as 0.5.5 (level with the web Codeplug Editor as of RadioFoundry `4e24a5e1`, 2026-11-27, which has had no
+editor changes since), plus one fix.
 
 ### Fixed
 
@@ -8,7 +11,13 @@
   the radio now held the codeplug, so a second radio meant saving an image, restarting and reopening it. The write is
   now offered again after each write: it is measured against what the next radio holds, the confirm window says the
   codeplug was not read from that radio, and an ID database is sent again. Writing the same radio twice finds nothing
-  to change and says so.
+  to change and says so. Thanks to staffstony, who found this while programming three DM-32UV radios with one
+  codeplug and described the workaround and the fix they wanted.
+
+### Not checked
+
+- Anything on a radio: the fix is covered by a unit test and the automated screen tests, not by writing a second
+  radio. Windows was not checked.
 
 ## 0.5.5
 
