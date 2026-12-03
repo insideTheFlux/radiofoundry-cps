@@ -530,3 +530,18 @@ fn dtmf_contacts_and_aprs_configurations_write_only_their_blocks_and_delete_clea
     let now = Codeplug::decode(&Image::from_bytes(fake(&mut radio).image()));
     assert!(now.dtmf_contacts.is_empty() && now.aprs.is_empty());
 }
+
+/// A write on a fresh connection to a radio that loses the first reply: `settle` takes it, the write goes through.
+#[test]
+fn settle_takes_a_lost_first_reply_before_a_write() {
+    let (radio, base, mut cp) = setup();
+    let mut fake = radio.into_inner();
+    fake.drop_replies = 1;
+    let mut radio = Radio::new(fake);
+    radio.settle();
+    cp.channels[1].name = "Renamed".into();
+    let edited = cp.encode(&base);
+    let report = radio.write_image(&base, &edited, &mut |_, _| {}).unwrap();
+    assert_eq!(report.blocks, 1);
+    assert!(radio.verify(&edited).unwrap().is_empty());
+}

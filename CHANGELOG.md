@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+### Fixed
+
+- **"The radio did not answer" on the first try with an AT-D578UV PLUS (AT32).** The radio loses the reply to the first
+  request after a program opens its port (about 3 times in 4; it handles the request, and every later reply arrives),
+  so a read or write often failed until it was tried again. The editor now sends a ping or two whose answers it does
+  not need right after opening the port, then starts. On a radio that answers the first time this costs one ping.
+  Checked on a PLUS: 10 reads in a row, all identical (0.5.6: 3 of 5).
+
 ## 0.5.6
 
 Same editor as 0.5.5 (level with the web Codeplug Editor as of RadioFoundry `4e24a5e1`, 2026-11-27, which has had no

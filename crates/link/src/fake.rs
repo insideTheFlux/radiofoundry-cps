@@ -48,6 +48,9 @@ pub struct FakeRadio {
     pub serve_iddb: bool,
     /// The blocks written so far, in order.
     pub written_blocks: Vec<usize>,
+    /// Handle this many requests without sending their replies, as the AT32 AT-D578UV loses the reply to the first
+    /// request after a program opens its port.
+    pub drop_replies: usize,
 }
 
 impl FakeRadio {
@@ -66,6 +69,7 @@ impl FakeRadio {
             features: "FM,DMR,CPS_FAST".into(),
             serve_iddb: false,
             written_blocks: Vec::new(),
+            drop_replies: 0,
         }
     }
 
@@ -87,6 +91,10 @@ impl FakeRadio {
     }
 
     fn reply(&mut self, cmd: u8, seq: u8, payload: Vec<u8>) {
+        if self.drop_replies > 0 {
+            self.drop_replies -= 1;
+            return;
+        }
         self.tx.extend(frame::encode(cmd | 0x80, seq, &payload));
     }
 

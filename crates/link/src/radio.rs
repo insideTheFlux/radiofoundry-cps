@@ -211,6 +211,21 @@ impl<P: Read + Write> Radio<P> {
         })
     }
 
+    /// After the port opens: a ping, and a second if the first goes unanswered, whose answers aren't needed, so the
+    /// first real request isn't the one lost. The AT32 AT-D578UV loses the reply to the first request after a
+    /// program opens its port (about 3 times in 4; the radio handles the request, and the second always comes back).
+    /// Errors are ignored: the next request reports a radio that doesn't answer.
+    pub fn settle(&mut self) {
+        let keep = self.timeout;
+        self.timeout = SETTLE_TIMEOUT;
+        for _ in 0..2 {
+            if self.ping().is_ok() {
+                break;
+            }
+        }
+        self.timeout = keep;
+    }
+
     /// Asks the radio to echo some bytes; proves a RadioFoundry debug link is on the other end.
     pub fn ping(&mut self) -> Result<()> {
         let echo = self.request(0x01, b"rfcps")?;
@@ -307,13 +322,18 @@ pub fn port_names() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Opens a serial port at the debug link's 115200 baud, 8N1.
+/// How long `Radio::settle` waits for each answer: a radio that answers at all does within milliseconds.
+const SETTLE_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Opens a serial port at the debug link's 115200 baud, 8N1, and settles the link (`Radio::settle`).
 pub fn open(name: &str) -> Result<Radio<Box<dyn serialport::SerialPort>>> {
     let port = serialport::new(name, 115_200)
         .timeout(Duration::from_millis(100))
         .open()
         .map_err(|e| LinkError::Io(io::Error::other(e.to_string())))?;
-    Ok(Radio::new(port))
+    let mut radio = Radio::new(port);
+    radio.settle();
+    Ok(radio)
 }
 
 #[cfg(test)]

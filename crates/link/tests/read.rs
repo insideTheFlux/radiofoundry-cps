@@ -120,3 +120,46 @@ fn a_read_brings_the_id_database_header() {
     let got = radio.read_image(&mut |_, _| {}).unwrap();
     assert!(Codeplug::decode(&got).iddb.is_none());
 }
+
+/// The AT32 AT-D578UV loses the reply to the first request after its port opens: without `settle` the read fails.
+#[test]
+fn a_lost_first_reply_fails_a_read_without_settle() {
+    let mut fake = FakeRadio::new(image().bytes());
+    fake.drop_replies = 1;
+    let mut radio = Radio::new(fake);
+    radio.timeout = std::time::Duration::from_millis(100);
+    assert!(matches!(radio.read_image(&mut |_, _| {}), Err(LinkError::Timeout)));
+}
+
+/// `settle` (what `open` does after opening the port) takes the lost reply, so the read that follows works.
+#[test]
+fn settle_takes_a_lost_first_reply() {
+    let base = image();
+    let mut fake = FakeRadio::new(base.bytes());
+    fake.drop_replies = 1;
+    let mut radio = Radio::new(fake);
+    radio.settle();
+    assert_eq!(radio.port_mut().requests, 2, "a ping, unanswered, then a second");
+    let got = radio.read_image(&mut |_, _| {}).unwrap();
+    assert_eq!(got.bytes(), base.bytes());
+}
+
+/// On a radio that answers the first time, `settle` costs one ping.
+#[test]
+fn settle_costs_one_ping_on_a_radio_that_answers() {
+    let mut radio = Radio::new(FakeRadio::new(image().bytes()));
+    radio.settle();
+    assert_eq!(radio.port_mut().requests, 1);
+}
+
+/// A radio that never answers: `settle` gives up after two pings and the next request reports it.
+#[test]
+fn settle_gives_up_on_a_radio_that_never_answers() {
+    let mut fake = FakeRadio::new(image().bytes());
+    fake.drop_replies = usize::MAX;
+    let mut radio = Radio::new(fake);
+    radio.timeout = std::time::Duration::from_millis(100);
+    radio.settle();
+    assert_eq!(radio.port_mut().requests, 2);
+    assert!(matches!(radio.ping(), Err(LinkError::Timeout)));
+}
