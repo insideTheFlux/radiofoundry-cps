@@ -1,7 +1,7 @@
 # Adding a radio
 
-This editor is tested on one radio, the DM-32UV. Whether it works on another RadioFoundry radio is not known: it has not
-been tried. This page says what the code assumes and what to check, so a second radio can be tried safely.
+This editor is tested on two radios, the DM-32UV and the AT-D578UV III PLUS. Whether it works on another RadioFoundry radio
+is not known: it has not been tried. This page says what the code assumes and what to check, so a second radio can be tried safely.
 
 ## What the code assumes
 
@@ -45,5 +45,6 @@ with a message that says what differs. Nothing is read or written.
 | Radio | Read | Write | Notes |
 |---|---|---|---|
 | DM-32UV | yes | yes | Windows 11 and Linux, over its USB cable (CH340) |
+| AT-D578UV III PLUS (AT32) | yes | yes | Linux, over its USB port, on RadioFoundry's bring-up build (not yet merged). Its first reply after the port opens is often lost; 0.5.7 handles that. Band limits and checks are still the DM-32UV's |
 
 Report a result for another radio in an issue: the model and firmware version, what you tried and what the editor said.
