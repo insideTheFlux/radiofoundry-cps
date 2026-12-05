@@ -81,6 +81,10 @@ pub struct Radio<P> {
     buf: Vec<u8>,
     /// How long to wait for a reply.
     pub timeout: Duration,
+    /// Where `RFCPS_TRACE` asks for a log of the link's traffic, if anywhere.
+    trace: Option<(std::fs::File, Instant)>,
+    /// Ping once when a reply is late (`request`); off while `settle` sends its own pings.
+    nudge: bool,
 }
 
 impl<P: Read + Write> Radio<P> {
@@ -90,7 +94,32 @@ impl<P: Read + Write> Radio<P> {
             seq: 0,
             buf: Vec::new(),
             timeout: Duration::from_secs(2),
+            trace: None,
+            nudge: true,
         }
+    }
+
+    /// Logs the link's traffic to `path` (appended): each frame sent and each run of bytes received, with the time
+    /// since the log started. For finding out what a radio does on a computer where the editor can't be debugged.
+    pub fn trace_to(&mut self, path: &std::path::Path) -> io::Result<()> {
+        let f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        self.trace = Some((f, Instant::now()));
+        self.log(format_args!("trace started"));
+        Ok(())
+    }
+
+    fn log(&mut self, what: std::fmt::Arguments) {
+        if let Some((f, t0)) = &mut self.trace {
+            let _ = writeln!(f, "{:>9.3} {what}", t0.elapsed().as_secs_f64());
+        }
+    }
+
+    fn send(&mut self, cmd: u8, seq: u8, payload: &[u8]) -> Result<()> {
+        let frame = frame::encode(cmd, seq, payload);
+        self.log(format_args!("send cmd {cmd:#04x} seq {seq} frame {} bytes, first {:02x?}", frame.len(), &payload[..payload.len().min(8)]));
+        self.port.write_all(&frame)?;
+        self.port.flush()?;
+        Ok(())
     }
 
     pub fn into_inner(self) -> P {
@@ -112,11 +141,27 @@ impl<P: Read + Write> Radio<P> {
         }
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
-        self.port.write_all(&frame::encode(cmd, seq, payload))?;
-        self.port.flush()?;
-        let end = Instant::now() + self.timeout;
+        self.send(cmd, seq, payload)?;
+        let mut end = Instant::now() + self.timeout;
+        let mut nudged = !self.nudge;
         loop {
-            let f = self.next_frame(end)?;
+            let f = match self.next_frame(end) {
+                Ok(f) => f,
+                // No reply in time: send a ping (not the request again, so nothing is done twice) and wait once more
+                // for this one. A reply the computer is holding back is let through by the next one behind it; the
+                // ping's own reply is skipped below as an answer to another request.
+                Err(LinkError::Timeout) if !nudged => {
+                    nudged = true;
+                    self.log(format_args!("no reply to seq {seq}: nudge"));
+                    self.seq = self.seq.wrapping_add(1);
+                    let ping_seq = self.seq;
+                    self.send(0x01, ping_seq, b"nudge")?;
+                    end = Instant::now() + self.timeout;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            self.log(format_args!("frame cmd {:#04x} seq {} payload {} bytes", f.cmd, f.seq, f.payload.len()));
             if f.cmd == 0xFF && f.seq == seq {
                 // an error frame: status 5 (bad CRC) or 6 (too long)
                 return Err(LinkError::Status {
@@ -159,7 +204,10 @@ impl<P: Read + Write> Radio<P> {
             let mut chunk = [0u8; 1100];
             match self.port.read(&mut chunk) {
                 Ok(0) => return Err(LinkError::Timeout),
-                Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                Ok(n) => {
+                    self.buf.extend_from_slice(&chunk[..n]);
+                    self.log(format_args!("read {n} bytes"));
+                }
                 Err(e)
                     if matches!(
                         e.kind(),
@@ -218,11 +266,13 @@ impl<P: Read + Write> Radio<P> {
     pub fn settle(&mut self) {
         let keep = self.timeout;
         self.timeout = SETTLE_TIMEOUT;
+        self.nudge = false;
         for _ in 0..2 {
             if self.ping().is_ok() {
                 break;
             }
         }
+        self.nudge = true;
         self.timeout = keep;
     }
 
@@ -332,6 +382,9 @@ pub fn open(name: &str) -> Result<Radio<Box<dyn serialport::SerialPort>>> {
         .open()
         .map_err(|e| LinkError::Io(io::Error::other(e.to_string())))?;
     let mut radio = Radio::new(port);
+    if let Some(path) = std::env::var_os("RFCPS_TRACE") {
+        let _ = radio.trace_to(std::path::Path::new(&path));
+    }
     radio.settle();
     Ok(radio)
 }

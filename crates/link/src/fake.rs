@@ -51,6 +51,13 @@ pub struct FakeRadio {
     /// Handle this many requests without sending their replies, as the AT32 AT-D578UV loses the reply to the first
     /// request after a program opens its port.
     pub drop_replies: usize,
+    /// Handle the request with this number (1 = the first) without sending its reply, as the AT32 AT-D578UV on
+    /// Windows can lose a reply in the middle of a read.
+    pub drop_reply_to: Option<usize>,
+    /// Hold back the reply to the request with this number until the next reply is sent, then send both: what a
+    /// computer's USB driver does with a transfer that never gets its end marker.
+    pub hold_reply_to: Option<usize>,
+    held: Vec<u8>,
 }
 
 impl FakeRadio {
@@ -70,6 +77,9 @@ impl FakeRadio {
             serve_iddb: false,
             written_blocks: Vec::new(),
             drop_replies: 0,
+            drop_reply_to: None,
+            hold_reply_to: None,
+            held: Vec::new(),
         }
     }
 
@@ -95,6 +105,17 @@ impl FakeRadio {
             self.drop_replies -= 1;
             return;
         }
+        if self.drop_reply_to == Some(self.requests) {
+            self.drop_reply_to = None;
+            return;
+        }
+        if self.hold_reply_to == Some(self.requests) {
+            self.hold_reply_to = None;
+            self.held = frame::encode(cmd | 0x80, seq, &payload);
+            return;
+        }
+        let held = std::mem::take(&mut self.held);
+        self.tx.extend(held);
         self.tx.extend(frame::encode(cmd | 0x80, seq, &payload));
     }
 

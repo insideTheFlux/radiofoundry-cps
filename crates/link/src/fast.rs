@@ -154,13 +154,15 @@ impl<P: Read + Write> Radio<P> {
     }
 
     /// One 4 KB block: its LZ4 stream read in pieces, decoded, and checked against the radio's CRC-32. A block that
-    /// changes while it is read, or a stream that does not check, is read again (three tries).
+    /// changes while it is read, a stream that does not check, or a reply that never comes is read again (three
+    /// tries). Reading changes nothing on the radio, so asking again is safe; the AT32 AT-D578UV on Windows loses a
+    /// reply now and then in the middle of a read, and a late one is skipped by its sequence number.
     pub fn codeplug_read_block(&mut self, addr: u32) -> Result<Block> {
         let mut last = LinkError::Protocol("no attempt".into());
         for _ in 0..3 {
             match self.read_block_once(addr) {
                 Ok(b) => return Ok(b),
-                Err(e @ LinkError::Protocol(_)) => last = e,
+                Err(e @ (LinkError::Protocol(_) | LinkError::Timeout)) => last = e,
                 Err(e) => return Err(e),
             }
         }

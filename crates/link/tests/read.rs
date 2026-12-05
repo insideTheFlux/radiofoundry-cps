@@ -163,3 +163,44 @@ fn settle_gives_up_on_a_radio_that_never_answers() {
     assert_eq!(radio.port_mut().requests, 2);
     assert!(matches!(radio.ping(), Err(LinkError::Timeout)));
 }
+
+/// A reply lost in the middle of a read (seen with the AT32 AT-D578UV on Windows): the block is asked for again and
+/// the read completes.
+#[test]
+fn a_reply_lost_mid_read_is_asked_for_again() {
+    let base = image();
+    let mut fake = FakeRadio::new(base.bytes());
+    fake.drop_reply_to = Some(5);
+    let mut radio = Radio::new(fake);
+    radio.timeout = std::time::Duration::from_millis(100);
+    let got = radio.read_image(&mut |_, _| {}).unwrap();
+    assert_eq!(got.bytes(), base.bytes());
+    assert!(radio.port_mut().drop_reply_to.is_none(), "the reply was dropped");
+}
+
+/// A radio that stops answering mid-read still fails, after three tries of the block.
+#[test]
+fn a_radio_that_stops_answering_mid_read_fails() {
+    let fake = FakeRadio::new(image().bytes());
+    let mut radio = Radio::new(fake);
+    radio.timeout = std::time::Duration::from_millis(50);
+    radio.codeplug_info().unwrap();
+    radio.port_mut().drop_replies = usize::MAX;
+    assert!(matches!(radio.read_image(&mut |_, _| {}), Err(LinkError::Timeout)));
+}
+
+/// A reply the computer holds back until the next one arrives (Windows with the AT32 AT-D578UV stopped every read
+/// at the same block): the nudge's ping lets it through, and the block is not asked for again.
+#[test]
+fn a_held_reply_is_let_through_by_the_nudge() {
+    let base = image();
+    let mut fake = FakeRadio::new(base.bytes());
+    fake.hold_reply_to = Some(5);
+    let mut radio = Radio::new(fake);
+    radio.timeout = std::time::Duration::from_millis(100);
+    let got = radio.read_image(&mut |_, _| {}).unwrap();
+    assert_eq!(got.bytes(), base.bytes());
+    let mut plain = Radio::new(FakeRadio::new(base.bytes()));
+    plain.read_image(&mut |_, _| {}).unwrap();
+    assert_eq!(radio.port_mut().requests, plain.port_mut().requests + 1, "one ping more, nothing sent twice");
+}
