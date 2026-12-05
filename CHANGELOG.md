@@ -1,5 +1,27 @@
 # Changes
 
+## 0.5.8
+
+Same editor as 0.5.7 (level with the web Codeplug Editor as of RadioFoundry `4e24a5e1`, 2026-11-27; upstream has merged
+no editor changes since), plus two additions the web editor does not have.
+
+### Added
+
+- **Move a channel up or down.** Select a channel and press Move up or Move down beside Delete channel. The channel
+  trades places and numbers with its neighbor in the list, and the selection follows it. Everything that names a
+  channel by number follows the trade: zone members, and the fallback channel of a trunked channel or a system, so a
+  zone holds the same channels after a move.
+- **Zones on the channel form.** Below a channel's fields, a check box for each zone shows whether the channel is in
+  it. Ticking one adds the channel at the end of that zone; clearing it takes the channel out. A full zone (80
+  channels) can't be ticked. A channel you just added can go straight into its zones without opening the Zones tab.
+
+Both are CPS-only: the web Codeplug Editor has neither. Images written with them are the same as the web editor
+would write after the same changes made by hand.
+
+### Not checked
+
+- Either addition on a radio, or on Windows.
+
 ## 0.5.7
 
 Same editor as 0.5.6 (level with the web Codeplug Editor as of RadioFoundry `4e24a5e1`, 2026-11-27; upstream has merged

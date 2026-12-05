@@ -185,7 +185,64 @@ impl Codeplug {
     pub fn channel(&self, number: u16) -> Option<&Channel> {
         self.channels.iter().find(|c| c.number == number)
     }
+
+    /// Moves the channel at list position `i` one place up (`up`) or down, trading numbers with its neighbor. A
+    /// channel's number is its record's slot, so everything that names a channel by number follows the trade: zone
+    /// members, and the fallback channel of a trunked channel or a system. A stale fallback (its name no longer
+    /// matched when read) is kept as found. Returns the moved channel's new number, `None` at either end. A CPS-only
+    /// extra: the web Codeplug Editor has no channel reordering.
+    pub fn move_channel(&mut self, i: usize, up: bool) -> Option<u16> {
+        let j = if up { i.checked_sub(1)? } else { i + 1 };
+        if i >= self.channels.len() || j >= self.channels.len() {
+            return None;
+        }
+        let (a, b) = (self.channels[i].number, self.channels[j].number);
+        let trade = |n: &mut u16| {
+            if *n == a {
+                *n = b;
+            } else if *n == b {
+                *n = a;
+            }
+        };
+        self.channels[i].number = b;
+        self.channels[j].number = a;
+        self.channels.swap(i, j);
+        for z in &mut self.zones {
+            z.channels.iter_mut().for_each(trade);
+        }
+        for c in &mut self.channels {
+            if let Some(crate::modes::Fallback::Channel(n)) = c.tagged.as_mut().map(|t| &mut t.fallback) {
+                trade(n);
+            }
+        }
+        for s in &mut self.systems {
+            if let crate::modes::Fallback::Channel(n) = &mut s.fallback {
+                trade(n);
+            }
+        }
+        Some(b)
+    }
+
+    /// Puts channel `number` in the zone at list position `zone` (at its end) or takes it out. Adding to a full zone
+    /// or adding a member twice does nothing. Returns whether the zone changed. A CPS-only extra (the channel form's
+    /// zone list); the web Codeplug Editor edits members only on its zone page.
+    pub fn set_in_zone(&mut self, zone: usize, number: u16, member: bool) -> bool {
+        let Some(z) = self.zones.get_mut(zone) else { return false };
+        let has = z.channels.contains(&number);
+        if member && !has && z.channels.len() < ZONE_MAX_CHANNELS {
+            z.channels.push(number);
+            true
+        } else if !member && has {
+            z.channels.retain(|&m| m != number);
+            true
+        } else {
+            false
+        }
+    }
 }
+
+/// Channels a zone holds (the 80-channel layout the writer uses).
+pub const ZONE_MAX_CHANNELS: usize = 80;
 
 fn same_contact(a: &Contact, b: &Contact) -> bool {
     (&a.name, a.id, a.call_type, a.timeslot) == (&b.name, b.id, b.call_type, b.timeslot)
@@ -580,6 +637,50 @@ mod tests {
             ),
             (1, 1, 1, 0)
         );
+    }
+
+    #[test]
+    fn moving_a_channel_trades_numbers_and_its_references_follow() {
+        use crate::modes::Fallback;
+        let img = Image::blank();
+        let mut cp = Codeplug::decode(&img);
+        for (n, name) in [(1, "One"), (2, "Two"), (5, "Five")] {
+            let mut c = Channel::new(n, 146_520_000, 146_520_000);
+            c.name = name.into();
+            cp.channels.push(c);
+        }
+        cp.zones.push(Zone { slot: 0, name: "Z".into(), channels: vec![2, 5] });
+        let mut s = crate::systems::System::new(crate::systems::SYSTEM_P25_TRUNK, "Sys");
+        s.fallback = Fallback::Channel(5);
+        cp.systems.push(s);
+        // Either end can't move further.
+        assert_eq!(cp.move_channel(0, true), None);
+        assert_eq!(cp.move_channel(2, false), None);
+        // "Five" up: it takes number 2, "Two" takes 5, and the zone and the system's fallback follow.
+        assert_eq!(cp.move_channel(2, true), Some(2));
+        let names: Vec<_> = cp.channels.iter().map(|c| (c.number, c.name.as_str())).collect();
+        assert_eq!(names, [(1, "One"), (2, "Five"), (5, "Two")]);
+        assert_eq!(cp.zones[0].channels, [5, 2]);
+        assert_eq!(cp.systems[0].fallback, Fallback::Channel(2));
+        // Written and read back: each record sits in its new slot.
+        let back = Codeplug::decode(&cp.encode(&img));
+        assert_eq!(back.channel(2).unwrap().name, "Five");
+        assert_eq!(back.channel(5).unwrap().name, "Two");
+        assert_eq!(back.zones[0].channels, [5, 2]);
+    }
+
+    #[test]
+    fn a_channel_joins_and_leaves_a_zone_from_its_form() {
+        let mut cp = Codeplug::decode(&Image::blank());
+        cp.zones.push(Zone { slot: 0, name: "Z".into(), channels: vec![1] });
+        assert!(cp.set_in_zone(0, 3, true));
+        assert!(!cp.set_in_zone(0, 3, true), "no member twice");
+        assert_eq!(cp.zones[0].channels, [1, 3]);
+        assert!(cp.set_in_zone(0, 1, false));
+        assert!(!cp.set_in_zone(0, 1, false));
+        assert!(!cp.set_in_zone(7, 1, true), "no such zone");
+        cp.zones[0].channels = (1..=ZONE_MAX_CHANNELS as u16).collect();
+        assert!(!cp.set_in_zone(0, 900, true), "a full zone takes no more");
     }
 
     #[test]

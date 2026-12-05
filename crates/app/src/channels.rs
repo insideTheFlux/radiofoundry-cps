@@ -14,6 +14,7 @@ use rfcps_core::freqs::{listen_band, set_rx, set_tx, ListenBand};
 use rfcps_core::modes::{self, Params};
 use rfcps_core::systems::System;
 use rfcps_core::records::{Channel, Mode, MAX_CHANNELS};
+use rfcps_core::model::ZONE_MAX_CHANNELS;
 use rfcps_core::Codeplug;
 
 const POWERS: [(u8, &str); 6] = [
@@ -68,6 +69,16 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) {
                 }
             }
         }
+        // Moving trades numbers with the neighbor in the list (a CPS-only extra, `Codeplug::move_channel`).
+        let at = selected.and_then(|n| cp.channels.iter().position(|c| c.number == n));
+        for (label, up) in [("Move up", true), ("Move down", false)] {
+            let can = at.is_some_and(|i| if up { i > 0 } else { i + 1 < cp.channels.len() });
+            if ui.add_enabled(can, egui::Button::new(label)).clicked() {
+                if let Some(n) = at.and_then(|i| cp.move_channel(i, up)) {
+                    *selected = Some(n);
+                }
+            }
+        }
         ui.label(
             egui::RichText::new(format!(
                 "{} of {} channels",
@@ -108,7 +119,10 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) {
         egui::ScrollArea::vertical()
             .id_salt("channel_detail")
             .auto_shrink([false, false])
-            .show(ui, |ui| detail(ui, cp, selected, &choices));
+            .show(ui, |ui| {
+                detail(ui, cp, selected, &choices);
+                zones_group(ui, cp, *selected);
+            });
     });
 }
 
@@ -618,6 +632,33 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
         );
     } else {
         dmr_group(ui, c, choices, false);
+    }
+}
+
+/// The zones the selected channel is in, one check box each: ticking one adds the channel at the zone's end,
+/// clearing it takes the channel out. A CPS-only extra (the web Codeplug Editor edits members on its zone page).
+fn zones_group(ui: &mut Ui, cp: &mut Codeplug, selected: Option<u16>) {
+    let Some(number) = selected.filter(|n| cp.channel(*n).is_some()) else { return };
+    group(ui, "Zones");
+    if cp.zones.is_empty() {
+        ui.label(RichText::new("No zones yet. Add one on the Zones tab.").color(theme::palette(ui).muted));
+        return;
+    }
+    let mut change = None;
+    for (i, z) in cp.zones.iter().enumerate() {
+        let mut member = z.channels.contains(&number);
+        let full = !member && z.channels.len() >= ZONE_MAX_CHANNELS;
+        let text = format!("{}  ({} of {ZONE_MAX_CHANNELS})", z.name, z.channels.len());
+        let r = ui
+            .add_enabled(!full, egui::Checkbox::new(&mut member, text))
+            .accessible_name(format!("In zone {}, channel {number}", z.name));
+        let r = if full { r.on_disabled_hover_text("This zone is full.") } else { r };
+        if r.changed() {
+            change = Some((i, member));
+        }
+    }
+    if let Some((i, member)) = change {
+        cp.set_in_zone(i, number, member);
     }
 }
 

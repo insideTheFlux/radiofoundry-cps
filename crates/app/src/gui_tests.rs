@@ -1361,3 +1361,36 @@ fn an_aprs_configuration_is_added_edited_used_by_a_channel_and_deleted() {
     assert!(aprs(&h).is_empty());
     assert_eq!(channel(&h).aprs, 0);
 }
+
+#[test]
+fn move_up_and_down_trade_numbers_and_the_selection_follows() {
+    let mut h = harness_with_channel(|cp| {
+        let mut c = Channel::new(2, 446_000_000, 446_000_000);
+        c.name = "Second".into();
+        cp.channels.push(c);
+        cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![2] });
+    });
+    // Channel 1 is first: it can't go up.
+    assert!(disabled(&h, "Move up"));
+    click(&mut h, "Move down");
+    let doc = h.state().doc.as_ref().unwrap();
+    let names: Vec<_> = doc.cp.channels.iter().map(|c| (c.number, c.name.as_str())).collect();
+    assert_eq!(names, [(1, "Second"), (2, "Simplex")]);
+    assert_eq!(doc.cp.zones[0].channels, [1], "the zone keeps the same channel under its new number");
+    assert_eq!(h.state().channel, Some(2), "the selection follows the moved channel");
+    assert!(disabled(&h, "Move down"));
+    click(&mut h, "Move up");
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.channels[0].name, "Simplex");
+}
+
+#[test]
+fn the_channel_form_puts_the_channel_in_a_zone_and_takes_it_out() {
+    let mut h = harness_with_channel(|cp| {
+        cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![] });
+    });
+    let zones = |h: &H| h.state().doc.as_ref().unwrap().cp.zones[0].channels.clone();
+    click(&mut h, "In zone Home, channel 1");
+    assert_eq!(zones(&h), [1]);
+    click(&mut h, "In zone Home, channel 1");
+    assert!(zones(&h).is_empty());
+}
