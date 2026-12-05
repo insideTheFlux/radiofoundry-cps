@@ -12,18 +12,21 @@ image layout are shared, but none has been tried; see [Adding a radio](docs/addi
 checked on Linux, including a real write (a test channel, zone, contacts, RX group list and boot text added, removed
 and the backup restored, ending byte for byte as it began); 0.5.4 changes only the width of one box on the screen, 0.5.5 how blocked P25 systems are shown and written, 0.5.6 lets one codeplug be written to several radios in a row
 (not tried on a radio), and 0.5.7 settles the port after opening it, so a radio that loses the first reply still reads (checked
-on an AT-D578UV III PLUS). Windows was not checked again for 0.5.3 to 0.5.7.
+on an AT-D578UV III PLUS), and 0.5.8 adds moving a channel up or down and picking its zones on its form (not tried on a
+radio). Windows was not checked again for 0.5.3 to 0.5.8.
 
 ## Download
 
 Get the [latest release](https://github.com/insideTheFlux/radiofoundry-cps/releases/latest): `rfcps-*-linux-x86_64.tar.gz`
 and `rfcps_*_amd64.deb` for Linux, `rfcps-*-windows-x86_64.zip` for Windows 11 (unsigned, so SmartScreen asks once).
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md). It keeps pace with RadioFoundry's web Codeplug Editor;
-each release's notes say which RadioFoundry commit it matches (0.5.7: `4e24a5e1`).
+each release's notes say which RadioFoundry commit it matches (0.5.8: `4e24a5e1`).
 
 ## What it does
 
 - Reads a radio's codeplug over its programming cable or USB (the fast codeplug protocol), in under a second.
+- Moves a channel up or down (zones and fallbacks follow its new number) and puts it in zones from its own form;
+  neither is in the web editor.
 - Edits channels, zones, contacts, RX group lists and the general settings (including the settings area: ARS server, IP gateway, tones and signaling tones), P25 and NXDN conventional channels (mode, NAC or RAN, squelch, rate, an NXDN channel's system and transmit key) and the P25 and NXDN unit IDs, P25 trunked systems (identity, sites, control channels, channel plan; listen only until you turn the transmit side on), DMR Tier III systems (network, options, fixed plan, channels, key) NXDN conventional systems (scrambler keys, shown only when asked) with channels on them, and DMR AES-256 channels and systems (a PI key ID per channel; the AES keys, shown only when asked, each started random or filled by Generate), the recommended ham P25 and Tier III systems from a site's control channel, Accept Invalid CRC, names in Chinese (three bytes a character), DTMF contacts and APRS configurations, with undo, a Problems list (the web editor's
   checks) and the web editor's look, light or dark. On a receive-only channel the transmit fields are grayed; tone
   fields have a searchable list of the CTCSS tones and DCS codes, and the TX timeout is a list.
