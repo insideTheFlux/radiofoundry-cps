@@ -375,10 +375,14 @@ pub fn port_names() -> Vec<String> {
 /// How long `Radio::settle` waits for each answer: a radio that answers at all does within milliseconds.
 const SETTLE_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Opens a serial port at the debug link's 115200 baud, 8N1, and settles the link (`Radio::settle`).
+/// Opens a serial port at the debug link's 115200 baud, 8N1, DTR on, and settles the link (`Radio::settle`).
 pub fn open(name: &str) -> Result<Radio<Box<dyn serialport::SerialPort>>> {
+    // DTR on, as Linux sets it anyway: RadioFoundry's USB serial port (TinyUSB) counts a host without DTR as gone,
+    // and stops a reply when its 512-byte transmit buffer fills. On Windows, where DTR stays off unless asked, every
+    // reply longer than about 576 bytes was cut there and the read stopped at the first full block.
     let port = serialport::new(name, 115_200)
         .timeout(Duration::from_millis(100))
+        .dtr_on_open(true)
         .open()
         .map_err(|e| LinkError::Io(io::Error::other(e.to_string())))?;
     let mut radio = Radio::new(port);
