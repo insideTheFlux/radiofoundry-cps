@@ -20,8 +20,8 @@ would write after the same changes made by hand.
 
 ### Radios
 
-- **AnyTone AT-D578UV III PLUS (AT32 version) on Windows 11**: reads checked, on RadioFoundry's bring-up build. 0.5.7
-  listed it as tested on Linux only.
+- **AnyTone AT-D578UV III PLUS (AT32 version) on Windows 11**: reads and writes checked, on RadioFoundry's bring-up
+  build. 0.5.7 listed it as tested on Linux only.
 
 ### Fixed
 
@@ -29,13 +29,17 @@ would write after the same changes made by hand.
   not answer"), every time. The editor now turns the port's DTR line on when it opens it, as Linux always does. Without DTR the radio's
   USB serial port counts the computer as gone and cuts any reply longer than its 512-byte buffer (576 bytes reached
   the computer), so the first block with real data never arrived. Checked on Windows 11 with an AnyTone AT-D578UV
-  III PLUS (AT32 version): reads complete. Also: when a reply is late the editor sends one ping and waits once more, a block read that gets no
+  III PLUS (AT32 version): reads and writes complete. Also: when a reply is late the editor sends one ping and waits once more, a block read that gets no
   reply is asked for again (reading changes nothing), and `RFCPS_TRACE=<file>` logs the link's traffic for a report.
+
+### Checked
+
+- On Windows 11: reads and writes back and forth with an AnyTone AT-D578UV III PLUS (AT32 version), and the DM-32UV
+  still reads and writes with DTR on. Move up and the zone check boxes were used there too.
 
 ### Not checked
 
-- The two additions on a radio, or on Windows.
-- A write to an AnyTone AT-D578UV III PLUS (AT32 version) on Windows (reads checked).
+- Move down on a radio (the same trade as Move up, covered by the tests).
 
 ## 0.5.7
 

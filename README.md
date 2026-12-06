@@ -12,8 +12,7 @@ image layout are shared, but none has been tried; see [Adding a radio](docs/addi
 checked on Linux, including a real write (a test channel, zone, contacts, RX group list and boot text added, removed
 and the backup restored, ending byte for byte as it began); 0.5.4 changes only the width of one box on the screen, 0.5.5 how blocked P25 systems are shown and written, 0.5.6 lets one codeplug be written to several radios in a row
 (not tried on a radio), and 0.5.7 settles the port after opening it, so a radio that loses the first reply still reads (checked
-on an AT-D578UV III PLUS), and 0.5.8 adds moving a channel up or down and picking its zones on its form (not tried on a
-radio) and lets Windows read an AnyTone AT-D578UV III PLUS (AT32 version) (checked). Windows was not checked again for 0.5.3 to 0.5.8.
+on an AT-D578UV III PLUS), and 0.5.8 adds moving a channel up or down and picking its zones on its form (tried on Windows) and lets Windows read and write an AnyTone AT-D578UV III PLUS (AT32 version) (checked, and the DM-32UV on Windows too). Windows was not checked again for 0.5.3 to 0.5.8.
 
 ## Download
 
