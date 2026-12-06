@@ -18,9 +18,19 @@ no editor changes since), plus two additions the web editor does not have.
 Both are CPS-only: the web Codeplug Editor has neither. Images written with them are the same as the web editor
 would write after the same changes made by hand.
 
+### Fixed
+
+- **Reading an AT-D578UV III PLUS (AT32) on Windows stopped at block 3 of 35** ("the radio did not answer"), every
+  time. The editor now turns the port's DTR line on when it opens it, as Linux always does. Without DTR the radio's
+  USB serial port counts the computer as gone and cuts any reply longer than its 512-byte buffer (576 bytes reached
+  the computer), so the first block with real data never arrived. Checked on Windows 11 with an AT-D578UV III PLUS:
+  reads complete. Also: when a reply is late the editor sends one ping and waits once more, a block read that gets no
+  reply is asked for again (reading changes nothing), and `RFCPS_TRACE=<file>` logs the link's traffic for a report.
+
 ### Not checked
 
-- Either addition on a radio, or on Windows.
+- The two additions on a radio, or on Windows.
+- A write to an AT-D578UV III PLUS on Windows (reads checked).
 
 ## 0.5.7
 
