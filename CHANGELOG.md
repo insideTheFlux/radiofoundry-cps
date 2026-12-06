@@ -35,11 +35,7 @@ would write after the same changes made by hand.
 ### Checked
 
 - On Windows 11: reads and writes back and forth with an AnyTone AT-D578UV III PLUS (AT32 version), and the DM-32UV
-  still reads and writes with DTR on. Move up and the zone check boxes were used there too.
-
-### Not checked
-
-- Move down on a radio (the same trade as Move up, covered by the tests).
+  still reads and writes with DTR on. Move up, Move down and the zone check boxes were used there too.
 
 ## 0.5.7
 
