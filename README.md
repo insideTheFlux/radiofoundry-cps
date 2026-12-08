@@ -1,7 +1,7 @@
 # RadioFoundry CPS (Rust)
 
 A native codeplug editor for [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) radios, written in Rust: a
-Windows 11 `.exe` and a Linux program, no browser. First radio: the DM-32UV.
+Windows 11 `.exe`, a Linux program and a macOS app, no browser. First radio: the DM-32UV.
 
 An independent editor, not an official RadioFoundry release. MIT licensed. Anything ported from RadioFoundry keeps its
 notice (see `LICENSE`, `AUTHORS`, `CONTRIBUTORS` and `NOTICE.md`).
@@ -17,9 +17,12 @@ on an AT-D578UV III PLUS), and 0.5.8 adds moving a channel up or down and pickin
 ## Download
 
 Get the [latest release](https://github.com/insideTheFlux/radiofoundry-cps/releases/latest): `rfcps-*-linux-x86_64.tar.gz`
-and `rfcps_*_amd64.deb` for Linux, `rfcps-*-windows-x86_64.zip` for Windows 11 (unsigned, so SmartScreen asks once).
+and `rfcps_*_amd64.deb` for Linux, `rfcps-*-windows-x86_64.zip` for Windows 11 (unsigned, so SmartScreen asks once), and
+`rfcps-*-macos-aarch64.zip` (Apple Silicon) or `rfcps-*-macos-x86_64.zip` (Intel) for macOS. The Mac app is unsigned too:
+right-click it and choose Open the first time. It was tried on one Intel Mac (macOS 12.7.6) with a DM-32UV and an AT-D578UV III PLUS,
+read and write; the Apple Silicon app has not been run on a real Mac.
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md). It keeps pace with RadioFoundry's web Codeplug Editor;
-each release's notes say which RadioFoundry commit it matches (0.5.8: `4e24a5e1`).
+each release's notes say which RadioFoundry commit it matches (0.5.9: `a4b7d594f`).
 
 ## What it does
 

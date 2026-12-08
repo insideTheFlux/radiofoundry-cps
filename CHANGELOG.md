@@ -1,5 +1,24 @@
 # Changes
 
+## 0.5.9
+
+Same editor as 0.5.8, now also as a macOS app. It is level with the web Codeplug Editor as of RadioFoundry `a4b7d594f`
+(2026-12-05): 42 changes were merged upstream after the 0.5.8 match point (`4e24a5e1`), none of them to the web editor,
+and the comparison tests (26 tests, 3 x 100 random-edit cases, 0 mismatches) pass against it.
+
+### Added
+
+- **macOS.** `rfcps-0.5.9-macos-aarch64.zip` (Apple Silicon) and `rfcps-0.5.9-macos-x86_64.zip` (Intel), each holding
+  `RadioFoundry CPS.app`. The app is not signed or notarized, so macOS blocks it the first time: right-click it and
+  choose Open, or run `xattr -dr com.apple.quarantine "RadioFoundry CPS.app"`. A note inside the zip says the same.
+
+### Radios
+
+- **Intel Mac, macOS 12.7.6**: the Intel app opens, finds the USB serial ports, and reads and writes the Baofeng
+  DM-32UV (on a CH340 serial cable) and the AnyTone AT-D578UV III PLUS (AT32 version, over its own USB), with each write
+  read back and checked. One Mac, one tester.
+- **Apple Silicon**: built, and the tests pass on an Apple Silicon runner, but it has not been run on a real Mac.
+
 ## 0.5.8
 
 Same editor as 0.5.7 (level with the web Codeplug Editor as of RadioFoundry `4e24a5e1`, 2026-11-27; upstream has merged
