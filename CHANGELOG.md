@@ -17,7 +17,9 @@ and the comparison tests (26 tests, 3 x 100 random-edit cases, 0 mismatches) pas
 - **Intel Mac, macOS 12.7.6**: the Intel app opens, finds the USB serial ports, and reads and writes the Baofeng
   DM-32UV (on a CH340 serial cable) and the AnyTone AT-D578UV III PLUS (AT32 version, over its own USB), with each write
   read back and checked. One Mac, one tester.
-- **Apple Silicon**: built, and the tests pass on an Apple Silicon runner, but it has not been run on a real Mac.
+- **Apple Silicon**: built, and the tests pass on an Apple Silicon runner. One outside tester ran 0.5.9 on an Apple M4
+  with a TYT MD-UV390 (issue #4) and reports that it works and reads the radio. Writes and other radios have not been
+  reported.
 
 ## 0.5.8
 

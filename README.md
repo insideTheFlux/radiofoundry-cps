@@ -20,7 +20,8 @@ Get the [latest release](https://github.com/insideTheFlux/radiofoundry-cps/relea
 and `rfcps_*_amd64.deb` for Linux, `rfcps-*-windows-x86_64.zip` for Windows 11 (unsigned, so SmartScreen asks once), and
 `rfcps-*-macos-aarch64.zip` (Apple Silicon) or `rfcps-*-macos-x86_64.zip` (Intel) for macOS. The Mac app is unsigned too:
 right-click it and choose Open the first time. It was tried on one Intel Mac (macOS 12.7.6) with a DM-32UV and an AT-D578UV III PLUS,
-read and write; the Apple Silicon app has not been run on a real Mac.
+read and write. On Apple Silicon one outside tester ran it on an Apple M4 with a TYT MD-UV390 and reports that it works and reads
+the radio; writes and other radios have not been reported.
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md). It keeps pace with RadioFoundry's web Codeplug Editor;
 each release's notes say which RadioFoundry commit it matches (0.5.9: `a4b7d594f`).
 
