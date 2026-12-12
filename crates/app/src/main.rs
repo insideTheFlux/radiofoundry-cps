@@ -259,7 +259,7 @@ impl App {
         match what {
             Choose::Open => self.open_path(&first),
             Choose::Save(keys) => self.save_to(&first, keys),
-            Choose::ImportChirp => self.run_import("Import CHIRP CSV", "CHIRP import", |cp| exchange::import_chirp_file(cp, &first)),
+            Choose::ImportChirp => self.run_import("Import CHIRP file", "CHIRP import", |cp| exchange::import_chirp_file(cp, &first)),
             Choose::ImportQdmr => self.run_import("Import qdmr codeplug", "qdmr import", |cp| exchange::import_qdmr_file(cp, &first)),
             Choose::ImportCsv => self.run_import("Import CSV tables", "CSV import", |cp| exchange::import_csv_files(cp, &paths)),
             Choose::ImportStock => self.run_import("Import stock DM-32UV codeplug", "stock DM-32UV import", |cp| {
@@ -361,7 +361,7 @@ impl App {
     }
 
     fn import_chirp_dialog(&mut self) {
-        self.pick(Choose::ImportChirp, |d| d.add_filter("CHIRP CSV", &["csv"]).pick_file().into_iter().collect());
+        self.pick(Choose::ImportChirp, |d| d.add_filter("CHIRP CSV or UV-5R image", &["csv", "img"]).pick_file().into_iter().collect());
     }
 
     fn import_qdmr_dialog(&mut self) {
@@ -510,7 +510,7 @@ impl App {
             }
             ui.separator();
             ui.menu_button("Import", |ui| {
-                if ui.button("CHIRP CSV…").clicked() {
+                if ui.button("CHIRP CSV or UV-5R image…").clicked() {
                     ui.close();
                     self.import_chirp_dialog();
                 }

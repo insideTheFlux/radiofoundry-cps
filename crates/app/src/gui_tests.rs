@@ -105,7 +105,7 @@ fn the_import_and_export_menus_list_their_formats() {
     let mut h = harness_with_doc();
     click(&mut h, "Import");
     for item in [
-        "CHIRP CSV…",
+        "CHIRP CSV or UV-5R image…",
         "qdmr codeplug (YAML)…",
         "CSV tables…",
         "Stock DM-32UV backup…",

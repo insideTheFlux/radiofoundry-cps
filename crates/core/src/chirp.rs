@@ -74,7 +74,7 @@ fn power(s: &str) -> u8 {
     }
 }
 
-type Row = HashMap<String, String>;
+pub(crate) type Row = HashMap<String, String>;
 
 fn get<'a>(r: &'a Row, k: &str) -> &'a str {
     r.get(k).map_or("", |s| s.as_str())
@@ -213,8 +213,19 @@ pub fn import_chirp(cp: &mut Codeplug, text: &str, zone_name: &str) -> Result<Re
         }
     }
 
+    import_rows(cp, &good, zone_name, notes)
+}
+
+/// Replaces the codeplug's channels and zones with the FM channels of rows keyed like CHIRP's CSV columns. A row with
+/// `_tx` and `_rx` keys carries tones already read (a CHIRP image's), which the tone columns would otherwise give.
+pub(crate) fn import_rows(
+    cp: &mut Codeplug,
+    good: &[Row],
+    zone_name: &str,
+    mut notes: Vec<(Note, usize)>,
+) -> Result<Report, String> {
     let mut made: Vec<Channel> = Vec::new();
-    for r in &good {
+    for r in good {
         if get(r, "frequency").is_empty() && get(r, "name").is_empty() {
             continue;
         }
@@ -247,11 +258,15 @@ pub fn import_chirp(cp: &mut Codeplug, text: &str, zone_name: &str) -> Result<Re
                 }
             }
         }
-        let (tx_tone, rx_tone) = match tones(r) {
-            Ok(t) => t,
-            Err(()) => {
-                add(&mut notes, Note::BadTone);
-                (String::new(), String::new())
+        let (tx_tone, rx_tone) = if r.contains_key("_tx") {
+            (get(r, "_tx").to_string(), get(r, "_rx").to_string())
+        } else {
+            match tones(r) {
+                Ok(t) => t,
+                Err(()) => {
+                    add(&mut notes, Note::BadTone);
+                    (String::new(), String::new())
+                }
             }
         };
         let mut name = if get(r, "name").is_empty() {
