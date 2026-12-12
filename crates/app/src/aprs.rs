@@ -6,22 +6,12 @@
 
 use crate::theme;
 use crate::widgets::{checked_text, name_edit, parse_mhz};
+use rfcps_core::bulk::path_ok;
 use eframe::egui::{self, RichText, Ui};
 use rfcps_core::records::{Aprs, APRS_COMMENT_MAX, APRS_NAME_MAX, MAX_APRS};
 use rfcps_core::Codeplug;
 
 /// A path: up to six letters or digits, and an SSID of 0-15 after a dash; empty is none.
-fn path_ok(s: &str) -> Option<String> {
-    let t = s.trim().to_uppercase();
-    if t.is_empty() {
-        return Some(t);
-    }
-    let (call, ssid) = t.split_once('-').map_or((t.as_str(), None), |(c, d)| (c, Some(d)));
-    let ok = (1..=6).contains(&call.chars().count())
-        && call.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-        && ssid.is_none_or(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()) && d.parse::<u8>().is_ok_and(|v| v <= 15));
-    ok.then_some(t)
-}
 
 /// One printable character.
 fn char_ok(s: &str) -> Option<char> {

@@ -71,11 +71,7 @@ pub fn tx_refusal(ui: &Ui, id: egui::Id, hz: u64, rx_hz: u64) -> Option<String> 
         .then(|| format!("{:.3} MHz is not a supported transmit frequency.", h as f64 / 1e6))
 }
 
-/// "146.52" or "146,52" MHz as Hz on a 10 Hz grid, or `None` if it is no frequency in 30 to 1000 MHz.
-pub fn parse_mhz(text: &str) -> Option<u64> {
-    let mhz: f64 = text.trim().replace(',', ".").parse().ok()?;
-    ((30.0..=1000.0).contains(&mhz)).then(|| (mhz * 1e5).round() as u64 * 10)
-}
+pub use rfcps_core::freqs::parse_mhz;
 
 /// Runs a file chooser on its own thread and sends back the paths picked (none: cancelled). The window stays alive
 /// meanwhile: it keeps drawing and answers the desktop, which would otherwise offer "Force Quit" after a few seconds of
