@@ -673,6 +673,28 @@ fn band_name(b: ListenBand) -> &'static str {
     }
 }
 
+/// Channels of a mode the connected radio's firmware doesn't run: it shows them as a mode not in its build and stays
+/// silent on them. Nothing for a codeplug with no radio's features (opened from a file).
+pub fn radio_problems(cp: &Codeplug, features: Option<&[String]>) -> Vec<Problem> {
+    let mut out = Vec::new();
+    for c in &cp.channels {
+        let k = c.kind();
+        if k != 0 && crate::modes::kind_feature(k).is_some() && !crate::modes::radio_runs(features, k) {
+            out.push(Problem {
+                level: Level::Warning,
+                table: Table::Channels,
+                number: Some(c.number),
+                item: c.name.clone(),
+                message: format!(
+                    "The connected radio's firmware doesn't run {}: the radio shows this channel as a mode not in this build and stays silent on it.",
+                    crate::modes::kind_name(k)
+                ),
+            });
+        }
+    }
+    out
+}
+
 /// Problems of the settings area (channel-modes.md 8): the radio's area is of a version this editor doesn't know, so
 /// modes and systems set here are not written, or what is to be written is more than the 4 KB area holds.
 pub fn area_problems(cp: &Codeplug, base: &crate::Image) -> Vec<Problem> {
@@ -711,6 +733,27 @@ pub fn error_count(problems: &[Problem]) -> usize {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_mode_the_radio_does_not_run_is_warned_only_with_a_radio() {
+        use crate::modes::{set_kind, KIND_NXDN, KIND_P25};
+        use crate::records::{Channel, Mode};
+        let mut cp = Codeplug::decode(&crate::Image::blank());
+        for (n, k) in [(1, KIND_P25), (2, KIND_NXDN)] {
+            let mut c = Channel::new(n, 146_520_000, 146_520_000);
+            c.name = format!("C{n}");
+            set_kind(&mut c, k, Mode::Dmr, &[]);
+            cp.channels.push(c);
+        }
+        let none: Vec<String> = Vec::new();
+        assert!(radio_problems(&cp, None).is_empty());
+        let one = vec!["P25".to_string()];
+        let p = radio_problems(&cp, Some(&one));
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].number, p[0].level), (Some(2), Level::Warning));
+        assert!(p[0].message.contains("doesn't run NXDN"), "{}", p[0].message);
+        assert_eq!(radio_problems(&cp, Some(&none)).len(), 2);
+    }
     use super::*;
     use crate::fields::put_freq;
     use crate::records::{blank_channel, decode_channel, Contact, Zone};

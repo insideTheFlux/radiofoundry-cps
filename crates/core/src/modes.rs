@@ -49,6 +49,69 @@ pub fn kind_name(kind: u8) -> &'static str {
 /// Kinds a new channel can be made in this editor.
 pub const EDITABLE_KINDS: [u8; 5] = [KIND_P25, KIND_NXDN, KIND_P25_TRUNK, KIND_T3, KIND_AES];
 
+/// The firmware feature (VERSION's `features=`) that runs a channel kind; `None` for a kind this editor doesn't know.
+pub fn kind_feature(kind: u8) -> Option<&'static str> {
+    match kind {
+        KIND_T3 => Some("DMR_TRUNK"),
+        KIND_P25 => Some("P25"),
+        KIND_P25_TRUNK => Some("P25_TRUNK"),
+        KIND_NXDN => Some("NXDN"),
+        KIND_AES => Some("DMR_AES"),
+        _ => None,
+    }
+}
+
+/// The feature that runs a system type (the same names as the kinds that use the type).
+pub fn type_feature(type_id: u8) -> Option<&'static str> {
+    match type_id {
+        1 => kind_feature(KIND_T3),
+        3 => kind_feature(KIND_P25_TRUNK),
+        4 => kind_feature(KIND_NXDN),
+        5 => kind_feature(KIND_AES),
+        _ => None,
+    }
+}
+
+/// The system type a kind's channels name; `None` for a kind without one (conventional P25).
+pub fn kind_system_type(kind: u8) -> Option<u8> {
+    match kind {
+        KIND_T3 => Some(1),
+        KIND_P25_TRUNK => Some(3),
+        KIND_NXDN => Some(4),
+        KIND_AES => Some(5),
+        _ => None,
+    }
+}
+
+/// Whether a radio with these features runs a kind; `None` features (no radio to ask) say yes.
+pub fn radio_runs(features: Option<&[String]>, kind: u8) -> bool {
+    features.is_none_or(|f| kind_feature(kind).is_some_and(|k| f.iter().any(|x| x == k)))
+}
+
+/// The kinds a new channel may be made in: those the radio's features name and those the codeplug already has. With no
+/// radio's features, all of them.
+pub fn offered_kinds(cp: &crate::model::Codeplug, features: Option<&[String]>) -> Vec<u8> {
+    EDITABLE_KINDS
+        .into_iter()
+        .filter(|&k| radio_runs(features, k) || cp.channels.iter().any(|c| c.kind() == k))
+        .collect()
+}
+
+/// The system types a new system may take, the same way: a type the radio runs, one a kind offered here uses, or one the
+/// codeplug already has.
+pub fn offered_types(cp: &crate::model::Codeplug, features: Option<&[String]>) -> Vec<u8> {
+    let Some(f) = features else { return vec![3, 1, 4, 5] };
+    let kinds = offered_kinds(cp, features);
+    [3u8, 1, 4, 5]
+        .into_iter()
+        .filter(|&t| {
+            type_feature(t).is_some_and(|n| f.iter().any(|x| x == n))
+                || kinds.iter().any(|&k| kind_system_type(k) == Some(t))
+                || cp.systems.iter().any(|s| s.type_id == t)
+        })
+        .collect()
+}
+
 // --- Bytes ---
 
 pub(crate) fn u8_at(b: &[u8], o: usize) -> u8 {
@@ -720,6 +783,38 @@ pub fn encode_modes(
 
 #[cfg(test)]
 mod tests {
+
+    fn feats(list: &str) -> Vec<String> {
+        list.split(',').filter(|s| !s.is_empty()).map(String::from).collect()
+    }
+
+    fn plan() -> crate::model::Codeplug {
+        crate::model::Codeplug::decode(&crate::Image::blank())
+    }
+
+    #[test]
+    fn a_radio_offers_the_modes_its_features_name_and_those_the_codeplug_has() {
+        let mut cp = plan();
+        // no radio: everything
+        assert_eq!(offered_kinds(&cp, None).len(), 5);
+        assert_eq!(offered_types(&cp, None).len(), 4);
+        // a radio with FM and DMR only: no mode, no system type
+        let plain = feats("FM,DMR,CPS_FAST");
+        assert!(offered_kinds(&cp, Some(&plain)).is_empty());
+        assert!(offered_types(&cp, Some(&plain)).is_empty());
+        // P25 and NXDN: those kinds; NXDN brings its system type, conventional P25 has none
+        let some = feats("FM,DMR,P25,NXDN");
+        assert_eq!(offered_kinds(&cp, Some(&some)), vec![KIND_P25, KIND_NXDN]);
+        assert_eq!(offered_types(&cp, Some(&some)), vec![4]);
+        // a channel already of a kind the radio lacks keeps that kind offered, and its type with it
+        let mut c = Channel::new(1, 146_520_000, 146_520_000);
+        set_kind(&mut c, KIND_T3, Mode::Dmr, &[]);
+        cp.channels.push(c);
+        assert_eq!(offered_kinds(&cp, Some(&plain)), vec![KIND_T3]);
+        assert_eq!(offered_types(&cp, Some(&plain)), vec![1]);
+        assert!(radio_runs(None, KIND_AES) && !radio_runs(Some(&plain), KIND_AES));
+        assert!(radio_runs(Some(&feats("DMR_AES")), KIND_AES));
+    }
     use super::*;
 
     fn me(

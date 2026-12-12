@@ -5,6 +5,37 @@
 
 use eframe::egui::{self, Color32, Response, Stroke, Ui};
 
+/// The channel kinds and system types the connected radio runs, plus those the codeplug already has (the web editor's
+/// rule): published once a frame by the app, read by the pickers that offer a mode.
+#[derive(Clone)]
+struct Offered {
+    kinds: Vec<u8>,
+    types: Vec<u8>,
+}
+
+fn offered_id() -> egui::Id {
+    egui::Id::unique("offered-modes")
+}
+
+/// Publishes what the pickers offer for this codeplug and the features of the radio it came from (`None`: all).
+pub fn publish_offered(ctx: &egui::Context, cp: &rfcps_core::Codeplug, features: Option<&[String]>) {
+    let o = Offered {
+        kinds: rfcps_core::modes::offered_kinds(cp, features),
+        types: rfcps_core::modes::offered_types(cp, features),
+    };
+    ctx.data_mut(|d| d.insert_temp(offered_id(), o));
+}
+
+/// The kinds a channel's mode picker offers besides FM and DMR; every kind until the app publishes.
+pub fn offered_kinds(ui: &Ui) -> Vec<u8> {
+    ui.data(|d| d.get_temp::<Offered>(offered_id())).map_or_else(|| rfcps_core::modes::EDITABLE_KINDS.to_vec(), |o| o.kinds)
+}
+
+/// The system types the Systems tab offers to add; every type until the app publishes.
+pub fn offered_types(ui: &Ui) -> Vec<u8> {
+    ui.data(|d| d.get_temp::<Offered>(offered_id())).map_or_else(|| vec![3, 1, 4, 5], |o| o.types)
+}
+
 /// A frequency in MHz as typed text, so a drag of the mouse can't change it. Returns the new frequency (Hz, on a
 /// 10 Hz grid) when the typed text is a frequency in 30 to 1000 MHz; other text is outlined in red and not applied.
 pub fn freq_edit(ui: &mut Ui, id: egui::Id, hz: u64, enabled: bool) -> (Response, Option<u64>) {
