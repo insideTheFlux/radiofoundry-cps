@@ -30,7 +30,9 @@ fn main() {
     };
     if let Some(img) = port.strip_prefix("fake:") {
         let bytes = std::fs::read(img).unwrap_or_else(|e| die(&e));
-        let mut radio = Radio::new(FakeRadio::new(Image::from_bytes(&bytes).bytes()));
+        let mut fake = FakeRadio::new(Image::from_bytes(&bytes).bytes());
+        fake.patch_blocks = true;
+        let mut radio = Radio::new(fake);
         let backup = dir.join("rehearsal-before.bin");
         std::fs::write(&backup, Image::from_bytes(&bytes).bytes()).unwrap();
         let b = backup.display().to_string();
@@ -106,7 +108,7 @@ fn run<P: Read + Write>(radio: &mut Radio<P>, dir: &Path, step: &str, a: &[Strin
     let jobs = radio.plan_write(&to_send).unwrap_or_else(|e| die(&e));
     println!("blocks to write: {:?}", jobs.iter().map(|(a, _)| format!("{a:#x}")).collect::<Vec<_>>());
     let report = radio.write_image(&base, &edited, &mut |d, t| println!("  block {d}/{t}")).unwrap_or_else(|e| die(&e));
-    println!("wrote {} block(s), read back and verified", report.blocks);
+    println!("wrote {} block(s), {} of them as patches ({} stream bytes), read back and verified", report.blocks, report.patched, report.stream_bytes);
 
     // read the radio again and say what it holds now
     let now = radio.read_image(&mut |_, _| {}).unwrap_or_else(|e| die(&e));
