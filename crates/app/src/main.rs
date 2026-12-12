@@ -96,6 +96,7 @@ enum Choose {
     ImportQdmr,
     ImportCsv,
     ImportStock,
+    ImportStockTyt,
     ExportQdmr,
     ExportCsv,
     ExportChirp,
@@ -265,6 +266,9 @@ impl App {
             Choose::ImportStock => self.run_import("Import stock DM-32UV codeplug", "stock DM-32UV import", |cp| {
                 exchange::import_stock_file(cp, &first)
             }),
+            Choose::ImportStockTyt => self.run_import("Import stock TYT-family codeplug", "stock TYT-family import", |cp| {
+                exchange::import_stock_tyt_file(cp, &first)
+            }),
             Choose::ExportQdmr | Choose::ExportCsv | Choose::ExportChirp => {
                 let Some(doc) = &self.doc else { return };
                 let (title, r) = match what {
@@ -385,6 +389,12 @@ impl App {
     fn import_stock_dialog(&mut self) {
         self.pick(Choose::ImportStock, |d| {
             d.add_filter("Stock DM-32UV backup", &["zip", "bin"]).pick_file().into_iter().collect()
+        });
+    }
+
+    fn import_stock_tyt_dialog(&mut self) {
+        self.pick(Choose::ImportStockTyt, |d| {
+            d.add_filter("Stock TYT-family codeplug", &["bin", "rdt"]).pick_file().into_iter().collect()
         });
     }
 
@@ -525,6 +535,10 @@ impl App {
                 if ui.button("Stock DM-32UV backup…").clicked() {
                     ui.close();
                     self.import_stock_dialog();
+                }
+                if ui.button("Stock TYT-family codeplug…").clicked() {
+                    ui.close();
+                    self.import_stock_tyt_dialog();
                 }
             });
             ui.add_enabled_ui(self.doc.is_some(), |ui| {

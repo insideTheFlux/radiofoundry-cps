@@ -5,7 +5,7 @@
 //! returns the lines to show the person (what came in, and what could not).
 
 use rfcps_core::csv::{self, TableKind};
-use rfcps_core::{chirp, qdmr, stock_dm32, Codeplug};
+use rfcps_core::{chirp, qdmr, stock_dm32, stock_tyt, Codeplug};
 use std::io::Read;
 use std::path::Path;
 
@@ -128,6 +128,30 @@ pub fn import_stock_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, 
     Ok(lines)
 }
 
+/// The biggest stock TYT-family file read: a whole 16 MB SPI flash dump fits with room to spare.
+const MAX_STOCK_FILE: u64 = 64 * 1024 * 1024;
+
+/// Imports a stock TYT-family codeplug: the radio's SPI flash (or the codeplug part of it), or an MD-380 `.rdt` file.
+pub fn import_stock_tyt_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, String> {
+    let len = std::fs::metadata(path)
+        .map_err(|e| format!("Could not open {}: {e}", path.display()))?
+        .len();
+    if len > MAX_STOCK_FILE {
+        return Err(format!("{} is too big to be a stock codeplug.", path.display()));
+    }
+    let data = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let Some(family) = stock_tyt::detect(&data) else {
+        return Err("That is not a stock TYT-family codeplug: no stock channels were found in it.".into());
+    };
+    let r = stock_tyt::import_stock(cp, &data, family);
+    let mut lines = vec![format!(
+        "Imported {} channel(s), {} contact(s), {} RX group list(s) and {} zone(s) from the stock {} codeplug. Everything that was here is replaced.",
+        r.channels, r.contacts, r.rx_lists, r.zones, family.name()
+    )];
+    lines.extend(r.notes.iter().map(|(n, c)| n.text(*c)));
+    Ok(lines)
+}
+
 /// Writes every table as a CSV file into `dir`.
 pub fn export_csv_folder(cp: &Codeplug, dir: &Path) -> Result<Vec<String>, String> {
     let mut lines = Vec::new();
@@ -206,10 +230,50 @@ mod tests {
     }
 
     #[test]
+    fn a_stock_tyt_file_is_imported_and_another_file_is_refused() {
+        let dir = std::env::temp_dir().join(format!("rfcps-tyt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // an MD-380 image with one FM channel, built by hand from the spec: unused records as stock software leaves them
+        let mut b = vec![0xFFu8; 0x40000];
+        for i in 0..1000 {
+            let a = 0x1EE00 + i * 64;
+            b[a..a + 0x0F].fill(0);
+            b[a] = 0x43;
+            b[a + 0x20..a + 64].fill(0);
+        }
+        let a = 0x1EE00;
+        b[a..a + 64].fill(0);
+        b[a] = 1 | 0x60;
+        b[a + 0x0F] = 0xFF;
+        b[a + 0x10..a + 0x14].copy_from_slice(&[0x00, 0x00, 0x52, 0x14]); // 145.200 MHz
+        b[a + 0x14..a + 0x18].copy_from_slice(&[0x00, 0x00, 0x52, 0x14]);
+        for (i, c) in "Simplex".encode_utf16().enumerate() {
+            b[a + 0x20 + 2 * i] = c as u8;
+            b[a + 0x21 + 2 * i] = (c >> 8) as u8;
+        }
+        let good = dir.join("md380.bin");
+        std::fs::write(&good, &b).unwrap();
+        let mut cp = Codeplug::decode(&Image::blank());
+        let lines = import_stock_tyt_file(&mut cp, &good).unwrap();
+        assert!(lines[0].contains("1 channel(s)") && lines[0].contains("MD-380 family"), "{lines:?}");
+        assert_eq!(cp.channels[0].name, "Simplex");
+        assert_eq!(cp.channels[0].rx_hz, 145_200_000);
+        // a file that is no stock codeplug is refused and changes nothing
+        let blank = dir.join("blank.bin");
+        std::fs::write(&blank, vec![0xFFu8; 0x1A0000]).unwrap();
+        let before = cp.channels.len();
+        let err = import_stock_tyt_file(&mut cp, &blank).unwrap_err();
+        assert!(err.contains("not a stock TYT-family codeplug"), "{err}");
+        assert_eq!(cp.channels.len(), before);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn a_missing_or_wrong_file_is_an_error_not_a_panic() {
         let mut cp = Codeplug::decode(&Image::blank());
         assert!(import_chirp_file(&mut cp, Path::new("/nonexistent/x.csv")).is_err());
         assert!(import_stock_file(&mut cp, Path::new("/nonexistent/x.zip")).is_err());
+        assert!(import_stock_tyt_file(&mut cp, Path::new("/nonexistent/x.bin")).is_err());
     }
 
     #[test]

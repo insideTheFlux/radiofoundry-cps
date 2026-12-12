@@ -32,6 +32,7 @@ editor's own model: 39 channels, 7 zones, 10 contacts and 2 RX lists.
 | `qdmr_js.mjs` | `RFCPS_QDMR_DIR` | its qdmr YAML export, and an export imported again |
 | `edit_kv.mjs` | `RFCPS_KV_DIR` | the settings-area sectors for fixed key edits, with the radio-merge case |
 | `edit_modes.mjs` | `RFCPS_MODES_DIR` | whole images for P25 and NXDN channel edits |
+| `stock_tyt_js.mjs` | `RFCPS_STOCKTYT_DIR` | made-up stock TYT-family codeplugs, the codeplug image the web editor makes of each, and its notes |
 | `edit_systems.mjs` | `RFCPS_SYS_DIR` | whole images for P25 trunked system edits |
 | `edit_t3.mjs` | `RFCPS_T3_DIR` | whole images for DMR Tier III system edits |
 | `edit_aprs.mjs` | `RFCPS_APRS_DIR` | whole images for DTMF contact and APRS configuration edits |

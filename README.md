@@ -46,7 +46,7 @@ each release's notes say which RadioFoundry commit it matches (0.5.9: `a4b7d594f
   is flagged before a write, and **Cut to fit** keeps the records that fit.
 - Writes to the radio safely: a list of what will change, a backup of the radio's codeplug first, only the changed
   blocks, a refusal if the radio changed since it was read, and a read-back check.
-- Imports a stock DM-32UV backup (the web installer's `.zip`), qdmr YAML codeplugs, CHIRP CSV and CSV tables; exports qdmr YAML, CSV tables and CHIRP CSV. A qdmr file carries the systems and channel modes in a `radioFoundry` block that qdmr ignores (keys are never written).
+- Imports a stock DM-32UV backup (the web installer's `.zip`), a stock TYT-family codeplug (the MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt` file; checked against the web editor on made-up files, not yet on a real radio's), qdmr YAML codeplugs, CHIRP CSV and CSV tables; exports qdmr YAML, CSV tables and CHIRP CSV. A qdmr file carries the systems and channel modes in a `radioFoundry` block that qdmr ignores (keys are never written).
   CSV, CHIRP and qdmr files are the web editor's: they work in both editors.
 
 ## Screenshots
@@ -117,7 +117,7 @@ program makes SmartScreen ask "Run anyway?" once.
 
 | Crate | Holds |
 |---|---|
-| `rfcps-core` | the codeplug as data: the image format, validation, diff, CSV, CHIRP, qdmr YAML and the stock DM-32UV import. No I/O |
+| `rfcps-core` | the codeplug as data: the image format, validation, diff, CSV, CHIRP, qdmr YAML and the stock DM-32UV and TYT-family imports. No I/O |
 | `rfcps-link` | the serial link: the debug link's frames, the fast codeplug read and write, and a software radio for tests |
 | `rfcps` | the window |
 

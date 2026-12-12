@@ -1054,3 +1054,67 @@ fn the_id_database_in_format_c_matches_the_web_editor() {
         }
     }
 }
+
+/// Stock TYT-family codeplugs (RadioFoundry's `codeplug-stock-tyt.md`): the web editor's import of made-up stock images
+/// and this port's give the same codeplug image, byte for byte, with the same notes, and recognize the same family.
+/// `RFCPS_STOCKTYT_DIR` holds the stock images and what the web editor made of them (`stock_tyt_js.mjs`, see
+/// `docs/testing.md`).
+#[test]
+fn stock_tyt_import_matches_the_web_editor() {
+    use rfcps_core::stock_dm32::Note;
+    use rfcps_core::stock_tyt::{self, Family};
+    let Ok(dir) = std::env::var("RFCPS_STOCKTYT_DIR") else {
+        eprintln!("RFCPS_STOCKTYT_DIR not set: skipped");
+        return;
+    };
+    let code = |n: Note| match n {
+        Note::Shortened => "shortened",
+        Note::TooManyChannels => "too_many_channels",
+        Note::BadFrequency => "bad_frequency",
+        Note::ScanLists => "scan_lists",
+        Note::TooManyRxLists => "too_many_rxLists",
+        Note::TooManyContacts => "too_many_contacts",
+        Note::ListCut => "list_cut",
+        Note::ZoneCut => "zone_cut",
+        Note::TooManyZones => "too_many_zones",
+        Note::TotOff => "tot_off",
+        Note::SettingsArea => "settings_area",
+        other => panic!("a note the web editor has no code for: {other:?}"),
+    };
+    let index: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(format!("{dir}/index.json")).unwrap()).unwrap();
+    let mut checked = 0;
+    for f in index.as_array().unwrap() {
+        let name = f["name"].as_str().unwrap();
+        let stock = std::fs::read(format!("{dir}/{name}.bin")).unwrap();
+        let family = match f["family"].as_str() {
+            Some("tyt-uv380") => Some(Family::Uv380),
+            Some("tyt-md380") => Some(Family::Md380),
+            None => None,
+            Some(other) => panic!("{name}: family {other}"),
+        };
+        assert_eq!(stock_tyt::detect(&stock), family, "{name}: the family");
+        let Some(family) = family else { continue };
+        let base = Image::blank();
+        let mut cp = Codeplug::decode(&base);
+        let report = stock_tyt::import_stock(&mut cp, &stock, family);
+        let got = cp.encode(&base);
+        let want = std::fs::read(format!("{dir}/{name}.expected.bin")).unwrap();
+        let diff: Vec<usize> = (0..want.len()).filter(|&i| got.bytes()[i] != want[i]).collect();
+        assert!(diff.is_empty(), "{name}: {} bytes differ, first at {:#x}", diff.len(), diff[0]);
+        let mut mine: Vec<(String, u64)> = report.notes.iter().map(|(n, c)| (code(*n).to_string(), *c as u64)).collect();
+        let theirs: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(format!("{dir}/{name}.notes.json")).unwrap()).unwrap();
+        let mut theirs: Vec<(String, u64)> = theirs
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["code"].as_str().unwrap().to_string(), n["n"].as_u64().unwrap()))
+            .collect();
+        mine.sort();
+        theirs.sort();
+        assert_eq!(mine, theirs, "{name}: the notes");
+        checked += 1;
+    }
+    assert!(checked >= 4, "only {checked} fixtures were checked");
+}
