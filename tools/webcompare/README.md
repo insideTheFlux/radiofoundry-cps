@@ -31,6 +31,7 @@ editor's own model: 39 channels, 7 zones, 10 contacts and 2 RX lists.
 | `chirp_js.mjs` | `RFCPS_CHIRP_CSV` | its CHIRP CSV export |
 | `qdmr_js.mjs` | `RFCPS_QDMR_DIR` | its qdmr YAML export, and an export imported again |
 | `edit_kv.mjs` | `RFCPS_KV_DIR` | the settings-area sectors for fixed key edits, with the radio-merge case |
+| `patch_js.mjs` | `RFCPS_PATCH_DIR` | patch blocks both ways: the web editor's LZ4 patches decode in Rust, and this editor's decode with the web editor's decoder (`gen`, the lz4_spec test, `check`) |
 | `edit_modes.mjs` | `RFCPS_MODES_DIR` | whole images for P25 and NXDN channel edits |
 | `edit_systems.mjs` | `RFCPS_SYS_DIR` | whole images for P25 trunked system edits |
 | `edit_t3.mjs` | `RFCPS_T3_DIR` | whole images for DMR Tier III system edits |

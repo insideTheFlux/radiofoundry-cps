@@ -24,6 +24,16 @@ pub struct WriteReport {
     pub blocks: usize,
     /// LZ4 stream bytes sent.
     pub stream_bytes: usize,
+    /// Of the blocks written, how many went as patches of what the radio held (cps-fast.md 3.7).
+    pub patched: usize,
+}
+
+/// A block to send, and the radio's bytes of it now when the host knows them (a patch is made against those).
+#[derive(Clone, Debug)]
+pub struct Job {
+    pub addr: usize,
+    pub data: Vec<u8>,
+    pub base: Option<Vec<u8>>,
 }
 
 /// The block of the settings area (codeplug-settings.md): one 4 KB sector no region covers.
@@ -55,6 +65,11 @@ fn with_area(mut v: Vec<usize>) -> Vec<usize> {
     v.sort_unstable();
     v.dedup();
     v
+}
+
+/// A copy of `block` when its CRC-32 is `crc` (what the radio's SUMS said), else `None`: only then is it the radio's.
+fn known_block(block: Option<&[u8]>, crc: u32) -> Option<Vec<u8>> {
+    block.filter(|b| b.len() == BLOCK && crc32fast::hash(b) == crc).map(<[u8]>::to_vec)
 }
 
 fn same_but_vfo(a: &[u8], b: &[u8], base: usize) -> bool {
@@ -97,26 +112,45 @@ impl<P: Read + Write> Radio<P> {
     /// The blocks to send: each block the regions touch where what the image says differs from what the radio holds.
     /// A block the regions only partly cover keeps the radio's bytes outside them.
     pub fn plan_write(&mut self, image: &Image) -> Result<Vec<(usize, Vec<u8>)>> {
+        Ok(self
+            .plan_write_jobs(image, None)?
+            .into_iter()
+            .map(|j| (j.addr, j.data))
+            .collect())
+    }
+
+    /// `plan_write`, with each block's base where the host knows what the radio holds: a blank block, one it just
+    /// read to merge, or the block of `seen` (the image the edits started from) when its CRC-32 is the radio's.
+    pub fn plan_write_jobs(&mut self, image: &Image, seen: Option<&Image>) -> Result<Vec<Job>> {
         let addrs = with_area(blocks_of(&REGIONS));
         let sums = self.sums_of(&addrs)?;
         let mut jobs = Vec::new();
         for a in addrs {
             let (crc, blank) = sums[&a];
-            let want = if a == AREA_BLOCK || covers(&REGIONS, a) {
-                image.view(a, BLOCK).to_vec()
+            let (want, mut base) = if a == AREA_BLOCK || covers(&REGIONS, a) {
+                (image.view(a, BLOCK).to_vec(), None)
             } else {
-                let mut merged = self.block_bytes(a, blank)?;
+                let held = self.block_bytes(a, blank)?;
+                let mut merged = held.clone();
                 for &(s, e) in &REGIONS {
                     let (lo, hi) = (s.max(a), e.min(a + BLOCK));
                     if lo < hi {
                         merged[lo - a..hi - a].copy_from_slice(&image.bytes()[lo..hi]);
                     }
                 }
-                merged
+                (merged, Some(held))
             };
-            if crc32fast::hash(&want) != crc {
-                jobs.push((a, want));
+            if crc32fast::hash(&want) == crc {
+                continue;
             }
+            if base.is_none() {
+                base = if blank {
+                    Some(vec![0xFF; BLOCK])
+                } else {
+                    known_block(seen.map(|i| i.view(a, BLOCK)), crc)
+                };
+            }
+            jobs.push(Job { addr: a, data: want, base });
         }
         Ok(jobs)
     }
@@ -181,20 +215,25 @@ impl<P: Read + Write> Radio<P> {
             return Err(LinkError::RadioChanged(changed.len()));
         }
         let image = &self.image_for_write(base, image)?;
-        let jobs = self.plan_write(image)?;
+        let jobs = self.plan_write_jobs(image, Some(base))?;
         if jobs.is_empty() {
             return Ok(WriteReport {
                 blocks: 0,
                 stream_bytes: 0,
+                patched: 0,
             });
         }
         let staged = info.staged_writes && jobs.len() <= usize::from(info.stage_max);
         self.codeplug_begin(staged)?;
-        let mut bytes = 0;
-        for (i, (a, data)) in jobs.iter().enumerate() {
+        let (mut bytes, mut patched) = (0, 0);
+        for (i, job) in jobs.iter().enumerate() {
             progress(i, jobs.len());
-            match self.codeplug_write_block(*a as u32, data, usize::from(info.data_per_write)) {
-                Ok(n) => bytes += n,
+            let base = job.base.as_deref().filter(|_| info.patch_blocks);
+            match self.codeplug_write_block_from(job.addr as u32, &job.data, usize::from(info.data_per_write), base) {
+                Ok((n, was_patch)) => {
+                    bytes += n;
+                    patched += usize::from(was_patch);
+                }
                 Err(e) => {
                     let _ = self.codeplug_abort();
                     return Err(e);
@@ -210,6 +249,7 @@ impl<P: Read + Write> Radio<P> {
         Ok(WriteReport {
             blocks: jobs.len(),
             stream_bytes: bytes,
+            patched,
         })
     }
 
@@ -218,34 +258,61 @@ impl<P: Read + Write> Radio<P> {
     /// changes the header's block is in the list (iddb-compact.md 4.3). The database is never read back first: it can
     /// be megabytes.
     pub fn plan_iddb(&mut self, image: &Image) -> Result<Vec<(usize, Vec<u8>)>> {
+        Ok(self
+            .plan_iddb_jobs(image, &HashMap::new())?
+            .into_iter()
+            .map(|j| (j.addr, j.data))
+            .collect())
+    }
+
+    /// `plan_iddb`, with each block's base where the host knows what the radio holds: a blank block, one it read to
+    /// merge, or one in `known` (an older copy of the radio's database, by address) whose CRC-32 is the radio's.
+    pub fn plan_iddb_jobs(&mut self, image: &Image, known: &HashMap<usize, Vec<u8>>) -> Result<Vec<Job>> {
         let ranges = iddb::ranges(image.bytes());
         let addrs = blocks_of(&ranges);
         let sums = self.sums_of(&addrs)?;
+        let held_base = |a: usize, crc: u32, blank: bool| -> Option<Vec<u8>> {
+            if blank {
+                Some(vec![0xFF; BLOCK])
+            } else {
+                known_block(known.get(&a).map(Vec::as_slice), crc)
+            }
+        };
         let mut jobs = Vec::new();
         for a in addrs {
             let (crc, blank) = sums[&a];
             let want = |lo: usize, hi: usize| -> Vec<u8> {
                 (lo..hi).map(|i| image.bytes().get(i).copied().unwrap_or(0xFF)).collect()
             };
-            let next = if covers(&ranges, a) {
-                want(a, a + BLOCK)
+            let (next, base) = if covers(&ranges, a) {
+                (want(a, a + BLOCK), held_base(a, crc, blank))
             } else {
-                let mut merged = self.block_bytes(a, blank)?;
+                let held = self.block_bytes(a, blank)?;
+                let mut merged = held.clone();
                 for &(s, e) in &ranges {
                     let (lo, hi) = (s.max(a), e.min(a + BLOCK));
                     if lo < hi {
                         merged[lo - a..hi - a].copy_from_slice(&want(lo, hi));
                     }
                 }
-                merged
+                (merged, Some(held))
             };
             if crc32fast::hash(&next) != crc {
-                jobs.push((a, next));
+                jobs.push(Job { addr: a, data: next, base });
             }
         }
         let head = iddb::AREA1 / BLOCK * BLOCK;
-        if !jobs.is_empty() && !jobs.iter().any(|(a, _)| *a == head) {
-            jobs.insert(0, (head, image.view(head, BLOCK).to_vec()));
+        if !jobs.is_empty() && !jobs.iter().any(|j| j.addr == head) {
+            let (crc, blank) = match sums.get(&head) {
+                Some(&s) => s,
+                None => self.sums_of(&[head])?[&head],
+            };
+            let base = if blank {
+                Some(vec![0xFF; BLOCK])
+            } else {
+                known_block(known.get(&head).map(Vec::as_slice), crc)
+            };
+            jobs.insert(0, Job { addr: head, data: image.view(head, BLOCK).to_vec(), base });
         }
         Ok(jobs)
     }
@@ -259,33 +326,50 @@ impl<P: Read + Write> Radio<P> {
         image: &Image,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<WriteReport> {
+        self.write_iddb_with(image, &HashMap::new(), progress)
+    }
+
+    /// `write_iddb`, sending a block as a patch of its entry in `known` (an older copy of the radio's database, by
+    /// block address) when the radio takes patches and that copy's CRC-32 is the radio's.
+    pub fn write_iddb_with(
+        &mut self,
+        image: &Image,
+        known: &HashMap<usize, Vec<u8>>,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<WriteReport> {
         let info = self.checked_info()?;
         let need = iddb::end(image.bytes());
         if need > info.image_end as usize {
             return Err(LinkError::IddbTooBig(need, info.image_end));
         }
-        let jobs = self.plan_iddb(image)?;
+        let jobs = self.plan_iddb_jobs(image, known)?;
         if jobs.is_empty() {
             return Ok(WriteReport {
                 blocks: 0,
                 stream_bytes: 0,
+                patched: 0,
             });
         }
         let head = iddb::AREA1 / BLOCK * BLOCK;
-        let (heads, rest): (Vec<_>, Vec<_>) = jobs.iter().cloned().partition(|(a, _)| *a == head);
-        let (_, last) = heads.into_iter().next().expect("the header's block is planned");
-        let mut first = last.clone();
+        let (heads, rest): (Vec<_>, Vec<_>) = jobs.iter().cloned().partition(|j| j.addr == head);
+        let last = heads.into_iter().next().expect("the header's block is planned");
+        let mut first = last.data.clone();
         first[iddb::AREA1 - head..iddb::AREA1 - head + 0x20].fill(0xFF);
-        let order: Vec<(usize, Vec<u8>)> = std::iter::once((head, first))
+        // the header's block goes twice: its second write is a patch of the first
+        let order: Vec<Job> = std::iter::once(Job { addr: head, data: first.clone(), base: last.base.clone() })
             .chain(rest)
-            .chain(std::iter::once((head, last)))
+            .chain(std::iter::once(Job { addr: head, data: last.data.clone(), base: Some(first) }))
             .collect();
         self.codeplug_begin(false)?;
-        let mut bytes = 0;
-        for (i, (a, data)) in order.iter().enumerate() {
+        let (mut bytes, mut patched) = (0, 0);
+        for (i, job) in order.iter().enumerate() {
             progress(i, order.len());
-            match self.codeplug_write_block(*a as u32, data, usize::from(info.data_per_write)) {
-                Ok(n) => bytes += n,
+            let base = job.base.as_deref().filter(|_| info.patch_blocks);
+            match self.codeplug_write_block_from(job.addr as u32, &job.data, usize::from(info.data_per_write), base) {
+                Ok((n, was_patch)) => {
+                    bytes += n;
+                    patched += usize::from(was_patch);
+                }
                 Err(e) => {
                     let _ = self.codeplug_abort();
                     return Err(e);
@@ -294,11 +378,11 @@ impl<P: Read + Write> Radio<P> {
         }
         progress(order.len(), order.len());
         self.codeplug_commit(Duration::from_secs(10))?;
-        let addrs: Vec<usize> = jobs.iter().map(|(a, _)| *a).collect();
+        let addrs: Vec<usize> = jobs.iter().map(|j| j.addr).collect();
         let sums = self.sums_of(&addrs)?;
         let bad = jobs
             .iter()
-            .filter(|(a, d)| sums[a].0 != crc32fast::hash(d))
+            .filter(|j| sums[&j.addr].0 != crc32fast::hash(&j.data))
             .count();
         if bad > 0 {
             return Err(LinkError::VerifyFailed(bad));
@@ -306,6 +390,7 @@ impl<P: Read + Write> Radio<P> {
         Ok(WriteReport {
             blocks: order.len(),
             stream_bytes: bytes,
+            patched,
         })
     }
 }
