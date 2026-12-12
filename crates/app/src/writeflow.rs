@@ -206,21 +206,7 @@ impl Flow {
                                 // so the same codeplug can go to the next radio without closing the editor
                                 d.offer_next_radio();
                             }
-                            let mut text = if w.blocks == 0 {
-                                "The radio already holds this codeplug; nothing needed writing, so no backup was made.".to_string()
-                            } else {
-                                format!("The radio now holds this codeplug ({} block(s) written and read back to verify). Backup of the old codeplug: {}", w.blocks, w.backup.display())
-                            };
-                            if let Some(note) = &w.iddb_note {
-                                text += &format!(" {note}");
-                            }
-                            if let Some(n) = w.iddb_blocks {
-                                text += &if n == 0 {
-                                    " The radio already held this ID database.".to_string()
-                                } else {
-                                    format!(" The ID database was written ({n} block(s), read back to verify).")
-                                };
-                            }
+                            let text = write_done_text(&w);
                             status = Some(text.clone());
                             State::Done { ok: true, text }
                         }
@@ -259,6 +245,31 @@ impl Flow {
     }
 }
 
+/// What the green bar and the "Written" box say after a write: one line for the result, then the backup's path on its
+/// own line (it is long), then the ID database notes, one per line, so the window needs no extra width.
+fn write_done_text(w: &crate::worker::WriteDone) -> String {
+    let mut lines = vec![if w.blocks == 0 {
+        "The radio already holds this codeplug; nothing needed writing, so no backup was made.".to_string()
+    } else {
+        format!(
+            "The radio now holds this codeplug ({} block(s) written and read back to verify).\nBackup of the old codeplug: {}",
+            w.blocks,
+            w.backup.display()
+        )
+    }];
+    if let Some(note) = &w.iddb_note {
+        lines.push(note.clone());
+    }
+    if let Some(n) = w.iddb_blocks {
+        lines.push(if n == 0 {
+            "The radio already held this ID database.".to_string()
+        } else {
+            format!("The ID database was written ({n} block(s), read back to verify).")
+        });
+    }
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,5 +284,45 @@ mod tests {
         d.cp.channels.push(rfcps_core::records::Channel::new(1, 146_520_000, 146_520_000));
         f.request(&d);
         assert!(matches!(f.state, State::Confirm(_, _, false, false)));
+    }
+
+    use crate::worker::WriteDone;
+
+    fn done(blocks: usize) -> WriteDone {
+        WriteDone {
+            blocks,
+            iddb_blocks: None,
+            iddb_note: None,
+            backup: "/home/u/RadioFoundry-CPS/backups/codeplug-20261212-012848-ttyUSB0.bin".into(),
+        }
+    }
+
+    #[test]
+    fn the_backup_path_is_on_its_own_line() {
+        let t = write_done_text(&done(1));
+        let lines: Vec<&str> = t.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with("read back to verify)."));
+        assert!(!lines[0].contains("backups"));
+        assert!(lines[1].starts_with("Backup of the old codeplug: "));
+        assert!(lines[1].ends_with("ttyUSB0.bin"));
+    }
+
+    #[test]
+    fn nothing_to_write_has_one_line_and_no_backup() {
+        let t = write_done_text(&done(0));
+        assert_eq!(t.lines().count(), 1);
+        assert!(!t.contains("backups"));
+    }
+
+    #[test]
+    fn id_database_lines_follow_one_per_line() {
+        let mut w = done(1);
+        w.iddb_blocks = Some(3);
+        w.iddb_note = Some("Compact format.".into());
+        let t = write_done_text(&w);
+        assert_eq!(t.lines().count(), 4);
+        assert!(t.lines().nth(2) == Some("Compact format."));
+        assert!(t.lines().nth(3).unwrap().starts_with("The ID database was written (3 block(s)"));
     }
 }
