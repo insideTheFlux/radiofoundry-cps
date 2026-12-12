@@ -39,6 +39,7 @@ node qdmr_js.mjs "$out/base.bin" "$out/qdmr" >/dev/null
 echo "-- settings area, modes, systems"
 node edit_kv.mjs "$out/base.bin" "$out/kv" >/dev/null
 node edit_modes.mjs "$out/base.bin" "$out/modes" >/dev/null
+node chirp_img_js.mjs "$out/chirpimg" >/dev/null
 node edit_systems.mjs "$out/base.bin" "$out/sys" >/dev/null
 node edit_t3.mjs "$out/base.bin" "$out/t3" >/dev/null
 
@@ -71,6 +72,7 @@ RFCPS_CHIRP_CSV="$out/chirp.csv" \
 RFCPS_QDMR_DIR="$out/qdmr" \
 RFCPS_KV_DIR="$out/kv" \
 RFCPS_MODES_DIR="$out/modes" \
+RFCPS_CHIRPIMG_DIR="$out/chirpimg" \
 RFCPS_SYS_DIR="$out/sys" \
 RFCPS_T3_DIR="$out/t3" \
 RFCPS_APRS_DIR="$out/aprs" \

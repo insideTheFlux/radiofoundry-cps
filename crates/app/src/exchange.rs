@@ -5,14 +5,20 @@
 //! returns the lines to show the person (what came in, and what could not).
 
 use rfcps_core::csv::{self, TableKind};
-use rfcps_core::{chirp, qdmr, stock_dm32, Codeplug};
+use rfcps_core::{chirp, chirp_img, qdmr, stock_dm32, Codeplug};
 use std::io::Read;
 use std::path::Path;
 
 pub fn import_chirp_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
-    let r = chirp::import_chirp(cp, &text, "CHIRP")?;
+    // a CHIRP image (.img) is the radio's memory and a footer; the CSV is text
+    let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let r = if chirp_img::is_chirp_img(&bytes) {
+        chirp_img::import_chirp_img(cp, &bytes, "CHIRP")?
+    } else {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        chirp::import_chirp(cp, &text, "CHIRP")?
+    };
     let mut lines = vec![format!("Imported {} FM channel(s) in {} zone(s). The channels and zones that were here are replaced; contacts and settings are kept.", r.channels, r.zones)];
     lines.extend(r.notes.iter().map(|(n, c)| n.text(*c)));
     Ok(lines)
@@ -202,6 +208,44 @@ mod tests {
         let mut again = Codeplug::decode(&Image::blank());
         import_csv_files(&mut again, &files).unwrap();
         assert_eq!(again.channels.len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_chirp_image_is_imported_and_another_radios_is_refused() {
+        let dir = std::env::temp_dir().join(format!("rfcps-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // a UV-5R image by the spec: memory (0xFF), one channel 146.520 MHz simplex named "SIMPLEX", then the footer
+        let image = |model: &str| {
+            let mut b = vec![0xFFu8; 0x194A];
+            b[8..12].copy_from_slice(&[0x00, 0x20, 0x65, 0x14]);
+            b[12..16].copy_from_slice(&[0x00, 0x20, 0x65, 0x14]);
+            b[8 + 8..8 + 14].fill(0);
+            b[8 + 15] = 0x44;
+            b[0x1008..0x1008 + 7].copy_from_slice(b"SIMPLEX");
+            b.extend_from_slice(&[0x63, 0x68, 0x69, 0x72, 0x70, 0xEE, 0x69, 0x6D, 0x67, 0x00, 0x01]);
+            let json = format!(r#"{{"rclass":"BaofengUV5RGeneric","vendor":"Baofeng","model":"{model}"}}"#);
+            // base64 of the JSON, written out here so the test needs no encoder
+            const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            for c in json.as_bytes().chunks(3) {
+                let n = c.iter().fold(0u32, |a, &x| (a << 8) | u32::from(x)) << (8 * (3 - c.len()));
+                for i in 0..=c.len() {
+                    b.push(T[((n >> (18 - 6 * i)) & 63) as usize]);
+                }
+            }
+            b
+        };
+        let good = dir.join("radio.img");
+        std::fs::write(&good, image("UV-5R")).unwrap();
+        let mut cp = Codeplug::decode(&Image::blank());
+        let lines = import_chirp_file(&mut cp, &good).unwrap();
+        assert!(lines[0].starts_with("Imported 1 FM channel"), "{lines:?}");
+        assert_eq!((cp.channels[0].name.as_str(), cp.channels[0].rx_hz), ("SIMPLEX", 146_520_000));
+        let other = dir.join("other.img");
+        std::fs::write(&other, image("UV-82")).unwrap();
+        let err = import_chirp_file(&mut cp, &other).unwrap_err();
+        assert!(err.contains("image for Baofeng UV-82"), "{err}");
+        assert_eq!(cp.channels.len(), 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 

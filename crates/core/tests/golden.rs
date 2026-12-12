@@ -1054,3 +1054,69 @@ fn the_id_database_in_format_c_matches_the_web_editor() {
         }
     }
 }
+
+/// CHIRP images of a UV-5R (RadioFoundry's `hardware-uv5r-chirp-image.md`): the web editor's import of made-up images and
+/// this port's give the same codeplug image, byte for byte, with the same notes, and refuse the same files.
+/// `RFCPS_CHIRPIMG_DIR` holds the images and what the web editor made of them (`chirp_img_js.mjs`, see `docs/testing.md`).
+#[test]
+fn chirp_image_import_matches_the_web_editor() {
+    use rfcps_core::chirp::Note;
+    use rfcps_core::chirp_img;
+    let Ok(dir) = std::env::var("RFCPS_CHIRPIMG_DIR") else {
+        eprintln!("RFCPS_CHIRPIMG_DIR not set: skipped");
+        return;
+    };
+    let code = |n: Note| match n {
+        Note::Shortened => "shortened",
+        Note::BadFrequency => "bad_frequency",
+        Note::BadTone => "bad_tone",
+        Note::TooManyChannels => "too_many_channels",
+        Note::TooManyZones => "too_many_zones",
+        other => panic!("a note the web editor's image import has no code for: {other:?}"),
+    };
+    let index: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(format!("{dir}/index.json")).unwrap()).unwrap();
+    let (mut imported, mut refused) = (0, 0);
+    for f in index.as_array().unwrap() {
+        let name = f["name"].as_str().unwrap();
+        let bytes = std::fs::read(format!("{dir}/{name}.img")).unwrap();
+        let base = Image::blank();
+        let mut cp = Codeplug::decode(&base);
+        let before = cp.channels.len();
+        let res = chirp_img::import_chirp_img(&mut cp, &bytes, "CHIRP");
+        if let Some(err) = f["error"].as_str() {
+            let e = res.expect_err(name);
+            // the web editor's error code and the words this editor's message has for it
+            let want = match err {
+                "not_chirp" => "not a CHIRP image",
+                "img_footer" => "can't be read",
+                "img_model" => "Only the Baofeng UV-5R's CHIRP image",
+                "img_class" => "another kind of radio",
+                "img_size" => "cut short",
+                "empty" => "no FM channel",
+                other => panic!("{name}: error code {other}"),
+            };
+            assert!(e.contains(want), "{name}: {e}");
+            assert_eq!(cp.channels.len(), before, "{name}: a refused file changes nothing");
+            refused += 1;
+            continue;
+        }
+        let report = res.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let got = cp.encode(&base);
+        let want = std::fs::read(format!("{dir}/{name}.expected.bin")).unwrap();
+        let diff: Vec<usize> = (0..want.len()).filter(|&i| got.bytes()[i] != want[i]).collect();
+        assert!(diff.is_empty(), "{name}: {} bytes differ, first at {:#x}", diff.len(), diff[0]);
+        let mut mine: Vec<(String, u64)> = report.notes.iter().map(|(n, c)| (code(*n).to_string(), *c as u64)).collect();
+        let mut theirs: Vec<(String, u64)> = f["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["code"].as_str().unwrap().to_string(), n["n"].as_u64().unwrap()))
+            .collect();
+        mine.sort();
+        theirs.sort();
+        assert_eq!(mine, theirs, "{name}: the notes");
+        imported += 1;
+    }
+    assert!(imported >= 2 && refused >= 5, "checked {imported} imports and {refused} refusals");
+}

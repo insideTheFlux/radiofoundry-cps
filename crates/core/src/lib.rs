@@ -6,6 +6,7 @@
 //! Formats follow RadioFoundry's `docs/spec/` (open-firmware-cps.md 7).
 
 pub mod chirp;
+pub mod chirp_img;
 pub mod csv;
 pub mod diff;
 pub mod fields;
