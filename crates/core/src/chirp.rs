@@ -10,6 +10,7 @@
 use crate::csv::parse;
 use crate::fields::parse_tone;
 use crate::model::Codeplug;
+use crate::freqs::{listen_band, ListenBand};
 use crate::records::{Channel, Mode, Zone, MAX_CHANNELS, MAX_ZONES};
 use std::collections::HashMap;
 
@@ -155,7 +156,7 @@ impl Note {
     pub fn text(self, n: usize) -> String {
         match self {
             Note::Unreadable => format!("{n} row(s) were unreadable and were left out."),
-            Note::Mode => format!("{n} row(s) were not FM or NFM and were left out."),
+            Note::Mode => format!("{n} row(s) were not FM, NFM or airband AM (108 to 137 MHz) and were left out."),
             Note::BadFrequency => format!("{n} row(s) had a frequency that could not be used."),
             Note::BadTone => format!("{n} tone(s) the radio can't hold were left out."),
             Note::Shortened => {
@@ -230,7 +231,7 @@ pub(crate) fn import_rows(
             continue;
         }
         let mode = get(r, "mode").to_uppercase();
-        if mode != "FM" && mode != "NFM" {
+        if mode != "FM" && mode != "NFM" && mode != "AM" {
             add(&mut notes, Note::Mode);
             continue;
         }
@@ -238,10 +239,17 @@ pub(crate) fn import_rows(
             add(&mut notes, Note::BadFrequency);
             continue;
         };
+        // The radio takes AM from the frequency: airband memories (108 up to 137 MHz) are RX-only channels with TX on
+        // RX, and any offset or tone in the file is ignored. AM anywhere else can't be held.
+        let air = mode == "AM" && listen_band(rx_hz) == Some(ListenBand::Air);
+        if mode == "AM" && !air {
+            add(&mut notes, Note::Mode);
+            continue;
+        }
         let mut tx_hz = rx_hz;
         let off = mhz(get(r, "offset"));
         // A repeater channel without a usable transmit frequency is receive only: simplex would transmit on its output
-        let duplex = get(r, "duplex");
+        let duplex = if air { "off" } else { get(r, "duplex") };
         let mut rx_only = duplex == "off";
         if matches!(duplex, "+" | "-" | "split") {
             // split: the offset column holds the transmit frequency
@@ -258,7 +266,9 @@ pub(crate) fn import_rows(
                 }
             }
         }
-        let (tx_tone, rx_tone) = if r.contains_key("_tx") {
+        let (tx_tone, rx_tone) = if air {
+            (String::new(), String::new())
+        } else if r.contains_key("_tx") {
             (get(r, "_tx").to_string(), get(r, "_rx").to_string())
         } else {
             match tones(r) {
@@ -474,13 +484,25 @@ pub fn export_chirp(cp: &Codeplug) -> (String, usize) {
         } else {
             "split"
         };
-        let t = tone_columns(c);
+        // Airband memories go out as AM, RX only, with no offset and no tone, the way the web editor writes them
+        let air = listen_band(c.rx_hz) == Some(ListenBand::Air);
+        let t = if air {
+            tone_columns(&Channel {
+                tx_tone: String::new(),
+                rx_tone: String::new(),
+                ..c.clone()
+            })
+        } else {
+            tone_columns(c)
+        };
         rows.push(vec![
             c.number.to_string(),
             c.name.clone(),
             mhz_text(c.rx_hz),
-            if c.rx_only { "off" } else { duplex }.into(),
-            if duplex == "split" {
+            if c.rx_only || air { "off" } else { duplex }.into(),
+            if air {
+                mhz_text(0)
+            } else if duplex == "split" {
                 mhz_text(c.tx_hz)
             } else {
                 mhz_text(diff.unsigned_abs())
@@ -492,7 +514,14 @@ pub fn export_chirp(cp: &Codeplug) -> (String, usize) {
             t.pol,
             t.rx_dtcs,
             t.cross,
-            if c.bw == 25.0 { "FM" } else { "NFM" }.into(),
+            if air {
+                "AM"
+            } else if c.bw == 25.0 {
+                "FM"
+            } else {
+                "NFM"
+            }
+            .into(),
             "5.00".into(),
             if c.all_skip { "S" } else { "" }.into(),
             watts(c.power).into(),
@@ -530,6 +559,38 @@ mod tests {
 6,Listen,162.400000,off,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,,\r\n\
 7,Digital,445.000000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,DV,5.00,,,\r\n\
 8,Reverse,146.0,,0,TSQL-R,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,,\r\n";
+
+    const AIR: &str = "Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,RxDtcsCode,CrossMode,Mode,TStep,Skip,Power,Comment\r\n\
+0,Tower,118.300000,+,0.600000,Tone,100.0,88.5,023,NN,023,Tone->Tone,AM,5.00,,,\r\n\
+1,Edge,136.975000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,AM,5.00,,,\r\n\
+2,Above,137.000000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,AM,5.00,,,\r\n\
+3,Ham AM,29.000000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,AM,5.00,,,\r\n\
+4,Sideband,118.500000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,USB,5.00,,,\r\n\
+5,Fm,146.520000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,,\r\n";
+
+    #[test]
+    fn airband_am_imports_rx_only_and_exports_as_am() {
+        let mut cp = Codeplug::decode(&Image::blank());
+        let r = import_chirp(&mut cp, AIR, "Air").unwrap();
+        // Tower and Edge are airband AM; 137.000 MHz, AM at 29 MHz and SSB are left out
+        assert_eq!(r.channels, 3);
+        assert_eq!(r.notes, vec![(Note::Mode, 3)]);
+        let t = cp.channels.iter().find(|c| c.name == "Tower").unwrap();
+        assert_eq!((t.rx_hz, t.tx_hz, t.rx_only), (118_300_000, 118_300_000, true));
+        assert!(t.tx_tone.is_empty() && t.rx_tone.is_empty());
+        assert!(cp.channels.iter().any(|c| c.name == "Edge"));
+        let (text, _) = export_chirp(&cp);
+        let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split(',').collect()).collect();
+        let tower = rows.iter().find(|r| r[1] == "Tower").unwrap();
+        // Duplex, Offset, Tone, Mode
+        assert_eq!((tower[3], tower[4], tower[5], tower[12]), ("off", "0.000000", "", "AM"));
+        let fm = rows.iter().find(|r| r[1] == "Fm").unwrap();
+        assert_eq!(fm[12], "FM");
+        // and it comes back in unchanged
+        let mut again = Codeplug::decode(&Image::blank());
+        import_chirp(&mut again, &text, "Air").unwrap();
+        assert_eq!(again.channels.len(), 3);
+    }
 
     #[test]
     fn recognizes_a_chirp_header() {
