@@ -5,6 +5,7 @@
 //! The Channels tab: a compact table, and a form for the selected channel with the fields that apply to its mode
 //! (the layout of the web editor's channel form).
 
+use crate::bulkui::{self, TableState};
 use crate::theme;
 use crate::widgets::{checked_text, freq_edit, name_edit, offered_kinds, tx_freq_edit, tx_refusal};
 use eframe::egui::{self, RichText, Ui};
@@ -44,7 +45,8 @@ struct Choices {
     aprs: Vec<(u8, String)>,
 }
 
-pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) {
+pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut TableState) {
+    st.prune(|n| cp.channels.iter().any(|c| c.number == n));
     ui.horizontal(|ui| {
         if ui
             .add_enabled(
@@ -78,6 +80,9 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) {
                     *selected = Some(n);
                 }
             }
+        }
+        if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Channels, st, *selected) {
+            *selected = Some(n);
         }
         ui.label(
             egui::RichText::new(format!(
@@ -114,7 +119,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) {
     egui::Panel::left("channel_table")
         .resizable(false)
         .exact_size(table_w)
-        .show(ui, |ui| table(ui, cp, selected, &choices));
+        .show(ui, |ui| table(ui, cp, selected, &choices, st));
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical()
             .id_salt("channel_detail")
@@ -126,7 +131,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) {
     });
 }
 
-fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &Choices) {
+fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &Choices, st: &mut TableState) {
     let height = ui.available_height();
     egui::ScrollArea::horizontal()
         .auto_shrink([false, false])
@@ -137,6 +142,7 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                 .sense(egui::Sense::click())
                 .max_scroll_height(height)
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .column(Column::exact(28.0))
                 .column(Column::exact(40.0))
                 .column(Column::exact(180.0))
                 .column(Column::exact(100.0))
@@ -147,6 +153,10 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                 .column(Column::exact(80.0))
                 .column(Column::exact(130.0))
                 .header(24.0, |mut h| {
+                    h.col(|ui| {
+                        let all: Vec<u16> = cp.channels.iter().map(|c| c.number).collect();
+                        bulkui::all_check(ui, st, &all);
+                    });
                     for t in [
                         "#",
                         "Name",
@@ -170,6 +180,7 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                         row.set_selected(*selected == Some(number));
                         let c = &mut cp.channels[i];
                         let mut hit = false;
+                        row.col(|ui| bulkui::row_check(ui, st, number, "channel"));
                         row.col(|ui| {
                             ui.label(number.to_string());
                         });

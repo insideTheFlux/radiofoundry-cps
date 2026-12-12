@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bulkui;
 mod channels;
 mod cli;
 mod contacts;
@@ -61,6 +62,8 @@ struct App {
     tab: Tab,
     zone: usize,
     channel: Option<u16>,
+    /// Checked records and the Bulk Edit form of each table.
+    tables: bulkui::Tables,
     contact: Option<u16>,
     iddb: iddbtab::IdDbUi,
     /// What the last read learned about the radio (for the ID database).
@@ -144,6 +147,7 @@ impl App {
             show_problems: true,
             notice: None,
             confirm_new: false,
+            tables: bulkui::Tables::default(),
             confirm_keys: None,
             banner: None,
             chooser: None,
@@ -1013,7 +1017,7 @@ impl eframe::App for App {
             let before = doc.cp.clone();
             let gen_before = doc.generation;
             match self.tab {
-                Tab::Channels => channels::show(ui, &mut doc.cp, &mut self.channel),
+                Tab::Channels => channels::show(ui, &mut doc.cp, &mut self.channel, self.tables.of(rfcps_core::bulk::Table::Channels)),
                 Tab::Zones => zones::show(ui, &mut doc.cp, &mut self.zone),
                 Tab::Contacts => {
                     if contacts::show(ui, &mut doc.cp, &mut self.contact) {

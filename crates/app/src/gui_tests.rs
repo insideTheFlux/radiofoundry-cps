@@ -1470,3 +1470,51 @@ fn a_codeplug_with_no_radio_offers_every_mode() {
     }
     assert!(h.state().problems.iter().all(|x| !x.message.contains("doesn't run")));
 }
+
+fn open_tab(h: &mut H, prefix: &str) {
+    click_prefix(h, prefix);
+}
+
+#[test]
+fn channels_duplicate_and_bulk_edit_through_the_check_boxes() {
+    let mut h = harness_with_doc();
+    open_tab(&mut h, "Channels");
+    click(&mut h, "Add channel");
+    click(&mut h, "Add channel");
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.channels.len(), 2);
+    // nothing checked: Bulk Edit waits, Duplicate acts on the selected channel
+    assert!(disabled(&h, "Bulk Edit"));
+    click(&mut h, "Duplicate");
+    {
+        let ch = &h.state().doc.as_ref().unwrap().cp.channels;
+        assert_eq!(ch.len(), 3);
+        assert!(ch[2].name.ends_with(" +"), "{}", ch[2].name);
+    }
+    // check two rows and bulk edit their power
+    click(&mut h, "Pick channel 1");
+    click(&mut h, "Pick channel 2");
+    click(&mut h, "Bulk Edit (2)");
+    click(&mut h, "Bulk edit field");
+    h.get_all_by_label("RX Tone").last().unwrap().click();
+    h.run();
+    h.get_by_label("Bulk edit value").click();
+    h.get_by_label("Bulk edit value").type_text("nonsense");
+    h.run();
+    click(&mut h, "Apply");
+    // a refused value changes nothing and the form stays open with the reason
+    assert!(h.state().doc.as_ref().unwrap().cp.channels.iter().all(|c| c.rx_tone.is_empty()));
+    assert!(h.query_by_label_contains("is not a CTCSS tone").is_some());
+    // cancel, open it again and give a tone: the two checked channels get it and the third does not
+    click(&mut h, "Cancel");
+    click(&mut h, "Bulk Edit (2)");
+    click(&mut h, "Bulk edit field");
+    h.get_all_by_label("RX Tone").last().unwrap().click();
+    h.run();
+    h.get_by_label("Bulk edit value").click();
+    h.get_by_label("Bulk edit value").type_text("100");
+    h.run();
+    click(&mut h, "Apply");
+    let tones: Vec<String> = h.state().doc.as_ref().unwrap().cp.channels.iter().map(|c| c.rx_tone.clone()).collect();
+    assert_eq!(tones, vec!["100.0", "100.0", ""]);
+    assert!(h.query_by_label("Apply").is_none(), "the form closes");
+}

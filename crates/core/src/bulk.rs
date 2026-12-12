@@ -17,7 +17,7 @@ use crate::records::{
 };
 use crate::Codeplug;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Table {
     Channels,
     Zones,
