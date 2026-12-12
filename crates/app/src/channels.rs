@@ -6,7 +6,7 @@
 //! (the layout of the web editor's channel form).
 
 use crate::theme;
-use crate::widgets::{checked_text, freq_edit, name_edit, tx_freq_edit, tx_refusal};
+use crate::widgets::{checked_text, freq_edit, name_edit, offered_kinds, tx_freq_edit, tx_refusal};
 use eframe::egui::{self, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use rfcps_core::fields::parse_tone;
@@ -292,7 +292,7 @@ fn mode_combo(ui: &mut Ui, c: &mut Channel, systems: &[System], salt: (&str, u16
             if ui.selectable_label(kind == 0 && c.mode == Mode::Dmr, "DMR").clicked() {
                 modes::set_kind(c, 0, Mode::Dmr, systems);
             }
-            for k in modes::EDITABLE_KINDS {
+            for k in offered_kinds(ui) {
                 if ui.selectable_label(kind == k, modes::kind_name(k)).clicked() {
                     modes::set_kind(c, k, Mode::Dmr, systems);
                 }

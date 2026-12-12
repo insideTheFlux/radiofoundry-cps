@@ -37,6 +37,9 @@ pub struct Doc {
     /// The ID database was changed here and the radio has not been sent it (an undo or redo of it sets this too: the
     /// radio may hold either state, and a write sends only the blocks that differ).
     pub iddb_pending: bool,
+    /// The firmware features of the radio this codeplug was read from (VERSION's `features=`), which say the channel
+    /// modes it runs. `None` for a file, a new codeplug, or a radio that did not say: every mode is then offered.
+    pub radio_features: Option<Vec<String>>,
 }
 
 impl Doc {
@@ -56,6 +59,7 @@ impl Doc {
             unsaved_at: None,
             from_file: false,
             iddb_pending: false,
+            radio_features: None,
         }
     }
 

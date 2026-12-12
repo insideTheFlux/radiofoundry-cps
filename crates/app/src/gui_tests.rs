@@ -1394,3 +1394,79 @@ fn the_channel_form_puts_the_channel_in_a_zone_and_takes_it_out() {
     click(&mut h, "In zone Home, channel 1");
     assert!(zones(&h).is_empty());
 }
+
+// --- A radio's features: only the modes it runs are offered ---
+
+/// Like `harness_with_channel`, with the codeplug marked as read from a radio with these firmware features.
+fn harness_from_radio(features: &str, tweak: impl FnOnce(&mut Codeplug)) -> H {
+    let base = Image::blank();
+    let mut cp = Codeplug::decode(&base);
+    let mut c = Channel::new(1, 146_520_000, 146_520_000);
+    c.name = "Simplex".into();
+    cp.channels.push(c);
+    tweak(&mut cp);
+    let img = cp.encode(&base);
+    let mut app = App::with_ports(Vec::new());
+    app.open_image(img.bytes(), "radio.bin".into());
+    app.doc.as_mut().unwrap().radio_features = Some(features.split(',').map(String::from).collect());
+    app.channel = Some(1);
+    let mut h = Harness::builder().with_size(egui::vec2(1240.0, 1400.0)).build_eframe(move |cc| {
+        theme::apply(&cc.egui_ctx);
+        app
+    });
+    h.run();
+    h
+}
+
+#[test]
+fn a_radio_without_the_trunked_modes_has_no_systems_tab_and_offers_only_what_it_runs() {
+    // FM, DMR and conventional P25 only: no Systems tab, and P25 is the only extra mode
+    let mut h = harness_from_radio("FM,DMR,P25,CPS_FAST", |_| {});
+    assert!(h.query_by_label_contains("Systems").is_none());
+    h.get_by_role_and_label(Role::ComboBox, "Mode").click();
+    h.step();
+    h.run();
+    h.get_by_label("P25");
+    for gone in ["NXDN", "T3", "P25T", "AES"] {
+        assert!(h.query_by_label(gone).is_none(), "{gone} is offered");
+    }
+}
+
+#[test]
+fn a_radio_that_runs_nxdn_offers_it_and_the_systems_tab_for_its_system() {
+    let mut h = harness_from_radio("FM,DMR,NXDN,CPS_FAST", |_| {});
+    h.get_by_label_contains("Systems").click();
+    h.run();
+    h.get_by_label("Add NXDN conventional system");
+    for gone in ["Add P25 trunked system", "Add DMR Tier III system", "Add DMR AES-256 system"] {
+        assert!(h.query_by_label(gone).is_none(), "{gone} is offered");
+    }
+}
+
+#[test]
+fn a_mode_the_codeplug_already_has_stays_offered_and_is_warned_about() {
+    let mut h = harness_from_radio("FM,DMR,CPS_FAST", |cp| {
+        modes::set_kind(&mut cp.channels[0], modes::KIND_P25, rfcps_core::records::Mode::Dmr, &[]);
+    });
+    h.get_by_role_and_label(Role::ComboBox, "Mode").click();
+    h.step();
+    h.run();
+    // the picker shows its current value and lists it again as an entry
+    assert_eq!(h.get_all_by_label("P25").count(), 2);
+    assert!(h.query_by_label("NXDN").is_none());
+    let p = &h.state().problems;
+    assert!(p.iter().any(|x| x.message.contains("doesn't run P25")), "{:?}", p.iter().map(|x| &x.message).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_codeplug_with_no_radio_offers_every_mode() {
+    let mut h = harness_with_channel(|_| {});
+    h.get_by_label_contains("Systems");
+    h.get_by_role_and_label(Role::ComboBox, "Mode").click();
+    h.step();
+    h.run();
+    for m in ["P25", "NXDN", "T3", "P25T", "AES"] {
+        h.get_by_label(m);
+    }
+    assert!(h.state().problems.iter().all(|x| !x.message.contains("doesn't run")));
+}

@@ -36,12 +36,16 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) {
         ui.vertical(|ui| {
             ui.set_width(230.0);
             let n_entries: usize = cp.systems.iter().map(|s| s.entries.len()).sum();
+            let offered = crate::widgets::offered_types(ui);
             for (label, type_id) in [
                 ("Add P25 trunked system", SYSTEM_P25_TRUNK),
                 ("Add DMR Tier III system", SYSTEM_T3),
                 ("Add NXDN conventional system", SYSTEM_NXDN),
                 ("Add DMR AES-256 system", SYSTEM_AES),
-            ] {
+            ]
+            .into_iter()
+            .filter(|(_, t)| offered.contains(t))
+            {
                 if ui.add_enabled(cp.systems.len() < MAX_SYSTEMS, egui::Button::new(label)).clicked() {
                     let mut s = System::new(type_id, &format!("System {}", cp.systems.len() + 1));
                     s.name.truncate(16);

@@ -28,6 +28,7 @@ mod gui_tests;
 use doc::Doc;
 use eframe::egui;
 use rfcps_core::freqs;
+use rfcps_core::modes;
 use rfcps_core::problems::{self, Level, Problem, Table};
 use rfcps_core::Image;
 use rfcps_link::PortInfo;
@@ -63,6 +64,8 @@ struct App {
     iddb: iddbtab::IdDbUi,
     /// What the last read learned about the radio (for the ID database).
     radio_facts: worker::RadioFacts,
+    /// The features the running read reported, until its codeplug becomes the document.
+    pending_features: Option<Vec<String>>,
     list: usize,
     /// The selected system's number (the Systems tab).
     system: Option<u16>,
@@ -127,6 +130,7 @@ impl App {
             contact: None,
             iddb: iddbtab::IdDbUi::default(),
             radio_facts: worker::RadioFacts::default(),
+            pending_features: None,
             list: 0,
             system: None,
             dtmf: None,
@@ -157,6 +161,7 @@ impl App {
         while let Ok(m) = rx.try_recv() {
             match m {
                 Msg::Facts(f) => self.radio_facts = f,
+                Msg::Features(f) => self.pending_features = f,
                 Msg::Progress(d, t) => self.progress = (d, t),
                 Msg::Done(r) => done = Some(r),
             }
@@ -166,7 +171,9 @@ impl App {
             match r {
                 Ok(img) => {
                     let n = img.len();
-                    self.doc = Some(Doc::from_image(img, format!("radio on {}", self.port)));
+                    let mut doc = Doc::from_image(img, format!("radio on {}", self.port));
+                    doc.radio_features = self.pending_features.take();
+                    self.doc = Some(doc);
                     self.doc_serial += 1;
                     self.zone = 0;
                     self.status = format!("Read the codeplug from {} ({} bytes).", self.port, n);
@@ -629,12 +636,16 @@ impl eframe::App for App {
             let key = (self.doc_serial, d.generation);
             if key != self.problems_key {
                 self.problems = problems::validate(&d.cp, None);
+                self.problems.extend(problems::radio_problems(&d.cp, d.radio_features.as_deref()));
                 self.problems.extend(problems::area_problems(&d.cp, &d.base));
                 self.problems_key = key;
             }
         } else {
             self.problems.clear();
             self.problems_key = (u64::MAX, u64::MAX);
+        }
+        if let Some(d) = &self.doc {
+            widgets::publish_offered(ui.ctx(), &d.cp, d.radio_features.as_deref());
         }
         if let Some((title, lines)) = self.notice.clone() {
             let mut close = false;
@@ -937,6 +948,12 @@ impl eframe::App for App {
                 return;
             }
             let Some(doc) = &mut self.doc else { return };
+            // like the web editor: no Systems tab for a radio that runs no trunked or conventional-system mode, unless
+            // the codeplug has a system
+            let show_systems = !modes::offered_types(&doc.cp, doc.radio_features.as_deref()).is_empty() || !doc.cp.systems.is_empty();
+            if !show_systems && self.tab == Tab::Systems {
+                self.tab = Tab::Channels;
+            }
             ui.horizontal(|ui| {
                 let cp = &doc.cp;
                 ui.selectable_value(
@@ -966,11 +983,13 @@ impl eframe::App for App {
                     format!("DTMF  {}", cp.dtmf_contacts.len()),
                 );
                 ui.selectable_value(&mut self.tab, Tab::Aprs, format!("APRS  {}", cp.aprs.len()));
-                ui.selectable_value(
-                    &mut self.tab,
-                    Tab::Systems,
-                    format!("Systems  {}", cp.systems.len()),
-                );
+                if show_systems {
+                    ui.selectable_value(
+                        &mut self.tab,
+                        Tab::Systems,
+                        format!("Systems  {}", cp.systems.len()),
+                    );
+                }
                 ui.selectable_value(&mut self.tab, Tab::General, "General");
             });
             ui.separator();
