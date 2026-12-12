@@ -64,6 +64,8 @@ pub struct WriteDone {
     pub blocks: usize,
     /// Blocks of the ID database sent (the header's counts twice); `None` when it was not part of the write.
     pub iddb_blocks: Option<usize>,
+    /// Of those, how many went as patches of the copy kept from the last write (cps-fast.md 3.7).
+    pub iddb_patched: usize,
     /// Something to tell about how the database was written.
     pub iddb_note: Option<String>,
     pub backup: std::path::PathBuf,
@@ -107,12 +109,15 @@ pub fn stamp() -> String {
 }
 
 /// The ID database goes in a session of its own after the codeplug (iddb-compact.md 4.3). It is not part of the backup:
-/// it can be megabytes, and the radio keeps its own copy only until it is replaced.
+/// it can be megabytes, and the radio keeps its own copy only until it is replaced. `cache` is the folder that keeps the
+/// last database written, so a refresh can go as patches of it (`iddb_cache`); `None` keeps none. Returns the blocks sent,
+/// how many were patches, and a note.
 fn send_iddb<P: std::io::Read + std::io::Write>(
     radio: &mut rfcps_link::Radio<P>,
     image: &Image,
     say: &dyn Fn(WriteMsg),
-) -> Result<(usize, Option<String>), String> {
+    cache: Option<&std::path::Path>,
+) -> Result<(usize, usize, Option<String>), String> {
     use rfcps_core::iddb;
     let mut note = None;
     let mut image = std::borrow::Cow::Borrowed(image);
@@ -134,10 +139,20 @@ fn send_iddb<P: std::io::Read + std::io::Write>(
         }
     }
     say(WriteMsg::Phase("Writing the ID database…".into()));
-    radio
-        .write_iddb(&image, &mut |d, t| say(WriteMsg::Progress(d, t)))
-        .map(|r| (r.blocks, note))
-        .map_err(|e| format!("{e}. The codeplug itself was written before the ID database."))
+    let end = radio.checked_info().ok().map(|i| i.image_end);
+    let known = match (cache, end) {
+        (Some(dir), Some(end)) => crate::iddb_cache::load(dir, end),
+        _ => Default::default(),
+    };
+    let report = radio
+        .write_iddb_with(&image, &known, &mut |d, t| say(WriteMsg::Progress(d, t)))
+        .map_err(|e| format!("{e}. The codeplug itself was written before the ID database."))?;
+    // the radio holds this database now (the write was read back): keep it for the next refresh. A failure to keep it
+    // costs only the saving.
+    if let (Some(dir), Some(end)) = (cache, end) {
+        let _ = crate::iddb_cache::save(dir, end, &image);
+    }
+    Ok((report.blocks, report.patched, note))
 }
 
 /// Writes a codeplug to a radio on a new thread: the radio's current codeplug is read and saved first (and the write
@@ -173,10 +188,11 @@ pub fn write_radio(
             // The ID database goes in a session of its own after the codeplug (iddb-compact.md 4.3). It is not part of
             // the backup: it can be megabytes, and the radio keeps its own copy only until it is replaced.
             if differs.is_empty() {
-                let (iddb_blocks, iddb_note) = if iddb { let (b, n) = send_iddb(&mut radio, &image, &say)?; (Some(b), n) } else { (None, None) };
+                let (iddb_blocks, iddb_patched, iddb_note) = if iddb { let (b, p, n) = send_iddb(&mut radio, &image, &say, Some(&data_dir()))?; (Some(b), p, n) } else { (None, 0, None) };
                 return Ok(WriteDone {
                     blocks: 0,
                     iddb_blocks,
+                    iddb_patched,
                     iddb_note,
                     backup: std::path::PathBuf::new(),
                 });
@@ -204,10 +220,11 @@ pub fn write_radio(
                         backup.display()
                     )
                 })?;
-            let (iddb_blocks, iddb_note) = if iddb { let (b, n) = send_iddb(&mut radio, &image, &say)?; (Some(b), n) } else { (None, None) };
+            let (iddb_blocks, iddb_patched, iddb_note) = if iddb { let (b, p, n) = send_iddb(&mut radio, &image, &say, Some(&data_dir()))?; (Some(b), p, n) } else { (None, 0, None) };
             Ok(WriteDone {
                 blocks: report.blocks,
                 iddb_blocks,
+                iddb_patched,
                 iddb_note,
                 backup,
             })
@@ -237,10 +254,83 @@ mod tests {
         Radio::new(f)
     }
 
+    fn big_db(change: bool) -> Image {
+        let mut recs: Vec<Record> = (0..3000).map(|i| Record { id: 5000 + i, text: format!("K{i}ABC Name {i}") }).collect();
+        if change {
+            recs[10].text = "Changed Name".into();
+            recs.remove(40);
+        }
+        let mut img = Image::blank();
+        iddb::write(&mut img, &recs, Options { format: b'C', ..Default::default() }).unwrap();
+        img
+    }
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("rfcps-worker-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn a_refresh_goes_as_patches_of_the_database_written_before() {
+        let dir = temp_dir("refresh");
+        let mut r = radio("FM,DMR,CPS_FAST,IDDB_COMPACT");
+        r.port_mut().patch_blocks = true;
+        let (first_blocks, first_patched, _) = super::send_iddb(&mut r, &big_db(false), &|_| {}, Some(&dir)).unwrap();
+        assert!(first_blocks > 2);
+        assert_eq!(first_patched, 0, "nothing was kept yet, so the first write is plain");
+        let end = r.checked_info().unwrap().image_end;
+        assert!(crate::iddb_cache::file(&dir, end).exists(), "the written database is kept");
+        let next = big_db(true);
+        let (blocks, patched, _) = super::send_iddb(&mut r, &next, &|_| {}, Some(&dir)).unwrap();
+        assert!(patched > 0 && blocks > 2, "{patched} of {blocks} as patches");
+        let got = Image::from_bytes(r.port_mut().image());
+        assert_eq!(iddb::read(got.bytes()), iddb::read(next.bytes()));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_radio_without_patches_or_a_cache_is_sent_plain_blocks() {
+        let dir = temp_dir("plain");
+        // no patches on the radio: the cache is kept but not used as a base
+        let mut r = radio("FM,DMR,CPS_FAST,IDDB_COMPACT");
+        super::send_iddb(&mut r, &big_db(false), &|_| {}, Some(&dir)).unwrap();
+        let (_, patched, _) = super::send_iddb(&mut r, &big_db(true), &|_| {}, Some(&dir)).unwrap();
+        assert_eq!(patched, 0);
+        // a radio that takes patches but no cache folder
+        let mut r = radio("FM,DMR,CPS_FAST,IDDB_COMPACT");
+        r.port_mut().patch_blocks = true;
+        super::send_iddb(&mut r, &big_db(false), &|_| {}, None).unwrap();
+        let (_, patched, _) = super::send_iddb(&mut r, &big_db(true), &|_| {}, None).unwrap();
+        assert!(patched <= 1, "only the header block's second write may be a patch: {patched}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_cache_of_another_database_is_not_trusted() {
+        let dir = temp_dir("stale");
+        let mut r = radio("FM,DMR,CPS_FAST,IDDB_COMPACT");
+        r.port_mut().patch_blocks = true;
+        super::send_iddb(&mut r, &big_db(false), &|_| {}, Some(&dir)).unwrap();
+        let end = r.checked_info().unwrap().image_end;
+        // the radio's database is replaced by something else (another program wrote it): the kept copy no longer matches
+        let mut other = Image::blank();
+        let recs: Vec<Record> = (0..3000).map(|i| Record { id: 9000 + i, text: format!("X{i}ZZZ Other {i}") }).collect();
+        iddb::write(&mut other, &recs, Options { format: b'C', ..Default::default() }).unwrap();
+        r.write_iddb(&other, &mut |_, _| {}).unwrap();
+        assert!(crate::iddb_cache::file(&dir, end).exists());
+        let next = big_db(true);
+        let (_, patched, _) = super::send_iddb(&mut r, &next, &|_| {}, Some(&dir)).unwrap();
+        assert!(patched <= 1, "{patched}");
+        let got = Image::from_bytes(r.port_mut().image());
+        assert_eq!(iddb::read(got.bytes()), iddb::read(next.bytes()), "the write is right whatever the copy said");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn a_compact_database_goes_to_an_old_radio_as_format_n() {
         let mut r = radio("FM,DMR,CPS_FAST");
-        let (blocks, note) = super::send_iddb(&mut r, &compact_image(), &|_| {}).unwrap();
+        let (blocks, _, note) = super::send_iddb(&mut r, &compact_image(), &|_| {}, None).unwrap();
         assert!(blocks > 0);
         assert!(note.unwrap().contains("older ID database format"));
         let got = Image::from_bytes(r.port_mut().image());
@@ -252,7 +342,7 @@ mod tests {
     #[test]
     fn a_compact_database_goes_to_a_radio_that_reads_it_as_it_is() {
         let mut r = radio("FM,DMR,CPS_FAST,IDDB_COMPACT");
-        let (_, note) = super::send_iddb(&mut r, &compact_image(), &|_| {}).unwrap();
+        let (_, _, note) = super::send_iddb(&mut r, &compact_image(), &|_| {}, None).unwrap();
         assert!(note.is_none());
         let got = Image::from_bytes(r.port_mut().image());
         assert_eq!(iddb::read_header(got.bytes()).unwrap().format, b'C');

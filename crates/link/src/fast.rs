@@ -15,6 +15,10 @@ const OP_SUMS: u8 = 1;
 const OP_READ: u8 = 2;
 const FORMAT_LZ4: u8 = 1;
 const FORMAT_BLANK: u8 = 2;
+/// An LZ4 stream coded against the block's current contents on the radio (cps-fast.md 3.7).
+const FORMAT_PATCH: u8 = 3;
+/// A patch whose base is not the block the radio holds, or that changed before END.
+const REASON_BASE: u8 = 10;
 
 /// The EEPROM image's size (cps-fast.md 3.1); the gap up to `FL` is never served.
 const EEPROM_IMAGE: u32 = 0x10000;
@@ -27,6 +31,8 @@ pub struct Info {
     pub version: u8,
     pub staged_writes: bool,
     pub flash_writable: bool,
+    /// INFO flag bit 2: the radio takes patch blocks (cps-fast.md 3.7).
+    pub patch_blocks: bool,
     pub block: u16,
     pub sums_per_request: u8,
     pub data_per_write: u8,
@@ -131,6 +137,7 @@ impl<P: Read + Write> Radio<P> {
             version: d[0],
             staged_writes: d[1] & 1 != 0,
             flash_writable: d[1] & 2 != 0,
+            patch_blocks: d[1] & 4 != 0,
             block: rd16(&d, 2),
             sums_per_request: d[4],
             data_per_write: d[5],
@@ -269,6 +276,14 @@ pub const STATE_DONE: u8 = 4;
 /// a full or busy staging area, a flash failure (cps-fast.md 6).
 const FINAL_REASONS: [u8; 6] = [1, 2, 3, 4, 5, 9];
 
+/// What a BLOCK carries: a blank block, an LZ4 stream, or a patch (with the CRC-32 of its base).
+#[derive(Clone, Copy)]
+enum Kind {
+    Blank,
+    Lz4,
+    Patch(u32),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub state: u8,
@@ -298,20 +313,56 @@ impl<P: Read + Write> Radio<P> {
         data: &[u8],
         data_per_write: usize,
     ) -> Result<usize> {
+        self.codeplug_write_block_from(addr, data, data_per_write, None)
+            .map(|(n, _)| n)
+    }
+
+    /// `codeplug_write_block`, as a patch of `base` (the radio's bytes of this block, which the caller knows by their
+    /// CRC-32) when that is shorter than the plain stream. A radio that refuses the base (the block is not what the
+    /// host saw, or changed while the patch decoded) gets the block plain. Pass a base only to a radio whose INFO says
+    /// it takes patches. Returns the stream bytes sent and whether they were a patch.
+    pub fn codeplug_write_block_from(
+        &mut self,
+        addr: u32,
+        data: &[u8],
+        data_per_write: usize,
+        base: Option<&[u8]>,
+    ) -> Result<(usize, bool)> {
         if data.len() != BLOCK {
             return Err(LinkError::Protocol("a block is 4096 bytes".into()));
         }
         let blank = data.iter().all(|&b| b == 0xFF);
-        let stream = if blank {
+        let plain = if blank {
             Vec::new()
         } else {
             lz4_flex::block::compress(data)
         };
+        // a patch is made only for a block of known bytes, and sent only when it is shorter than the plain stream
+        let patch = base
+            .filter(|b| !blank && b.len() == BLOCK)
+            .map(|b| (lz4_flex::block::compress_with_dict(data, b), crc32fast::hash(b)))
+            .filter(|(p, _)| p.len() < plain.len());
+        let mut patch = patch;
         let crc = crc32fast::hash(data);
         let mut last = LinkError::Protocol("no attempt".into());
-        for _ in 0..3 {
-            match self.send_block(addr, blank, &stream, crc, data_per_write) {
-                Ok(()) => return Ok(stream.len()),
+        // three attempts, and one more for the plain block a refused patch is followed by
+        for _ in 0..4 {
+            let sent = match &patch {
+                Some((p, base_crc)) => self.send_block(addr, Kind::Patch(*base_crc), p, crc, data_per_write),
+                None if blank => self.send_block(addr, Kind::Blank, &plain, crc, data_per_write),
+                None => self.send_block(addr, Kind::Lz4, &plain, crc, data_per_write),
+            };
+            match sent {
+                Ok(()) => {
+                    return Ok(match patch {
+                        Some((p, _)) => (p.len(), true),
+                        None => (plain.len(), false),
+                    })
+                }
+                Err(LinkError::Status {
+                    status: 7,
+                    reason: Some(REASON_BASE),
+                }) if patch.is_some() => patch = None,
                 Err(LinkError::Status {
                     status: 7,
                     reason: Some(r),
@@ -330,15 +381,22 @@ impl<P: Read + Write> Radio<P> {
     fn send_block(
         &mut self,
         addr: u32,
-        blank: bool,
+        kind: Kind,
         stream: &[u8],
         crc: u32,
         per: usize,
     ) -> Result<()> {
         let mut h = le32(addr).to_vec();
-        h.push(if blank { FORMAT_BLANK } else { FORMAT_LZ4 });
+        h.push(match kind {
+            Kind::Blank => FORMAT_BLANK,
+            Kind::Lz4 => FORMAT_LZ4,
+            Kind::Patch(_) => FORMAT_PATCH,
+        });
         h.extend_from_slice(&(stream.len() as u16).to_le_bytes());
         h.extend_from_slice(&le32(crc));
+        if let Kind::Patch(base_crc) = kind {
+            h.extend_from_slice(&le32(base_crc));
+        }
         self.codeplug(OP_BLOCK, &h)?;
         for (i, piece) in stream.chunks(per).enumerate() {
             let mut d = ((i * per) as u16).to_le_bytes().to_vec();

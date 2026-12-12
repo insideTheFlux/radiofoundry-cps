@@ -41,6 +41,7 @@ node edit_kv.mjs "$out/base.bin" "$out/kv" >/dev/null
 node edit_modes.mjs "$out/base.bin" "$out/modes" >/dev/null
 node chirp_img_js.mjs "$out/chirpimg" >/dev/null
 node stock_tyt_js.mjs "$out/stocktyt" >/dev/null
+node patch_js.mjs gen "$out/patch" >/dev/null
 node edit_systems.mjs "$out/base.bin" "$out/sys" >/dev/null
 node edit_t3.mjs "$out/base.bin" "$out/t3" >/dev/null
 
@@ -92,7 +93,10 @@ for seed in $(seq 1 "${DIFF_SEEDS:-3}"); do
 done
 RFCPS_IMAGE="$out/base.bin" \
   cargo test -p rfcps a_real_image_draws_on_every_tab 2>&1 | tee -a "$out/app.log" | grep -E "^test |test result|panicked" || true
-cargo test -p rfcps-link --test lz4_spec 2>&1 | tee "$out/lz4.log" | grep -E "^test |test result" || true
+RFCPS_PATCH_DIR="$out/patch" \
+  cargo test -p rfcps-link --test lz4_spec 2>&1 | tee "$out/lz4.log" | grep -E "^test |test result" || true
+# the patches made here, decoded by the web editor's decoder
+(cd "$here" && node patch_js.mjs check "$out/patch") || { echo "SOME TESTS FAILED: the web editor's decoder does not take this editor's patches" >&2; exit 1; }
 
 passed=$(cat "$out/golden.log" "$out/app.log" "$out/differential.log" "$out/lz4.log" | sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' | awk '{n+=$1} END {print n+0}')
 if grep -q "FAILED\|panicked" "$out/golden.log" "$out/app.log" "$out/differential.log" "$out/lz4.log" || ! grep -q "test result: ok" "$out/golden.log" "$out/app.log" "$out/differential.log" "$out/lz4.log"; then

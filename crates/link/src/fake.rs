@@ -15,6 +15,8 @@ struct Open {
     addr: usize,
     format: u8,
     crc: u32,
+    /// A patch's base CRC-32.
+    base_crc: u32,
     stream: Vec<u8>,
 }
 
@@ -48,6 +50,12 @@ pub struct FakeRadio {
     pub serve_iddb: bool,
     /// The blocks written so far, in order.
     pub written_blocks: Vec<usize>,
+    /// Take patch blocks (INFO flag bit 2); a radio without it refuses format 3 as a bad argument.
+    pub patch_blocks: bool,
+    /// The blocks that arrived as patches, in order.
+    pub patched_blocks: Vec<usize>,
+    /// Change the block at this address the moment its patch's BLOCK is accepted (the VFO moving while a patch decodes).
+    pub change_before_end: Option<usize>,
     /// Handle this many requests without sending their replies, as the AT32 AT-D578UV loses the reply to the first
     /// request after a program opens its port.
     pub drop_replies: usize,
@@ -76,6 +84,9 @@ impl FakeRadio {
             features: "FM,DMR,CPS_FAST".into(),
             serve_iddb: false,
             written_blocks: Vec::new(),
+            patch_blocks: false,
+            patched_blocks: Vec::new(),
+            change_before_end: None,
             drop_replies: 0,
             drop_reply_to: None,
             hold_reply_to: None,
@@ -149,7 +160,7 @@ impl FakeRadio {
                 let (ver, ee, fl, end) =
                     self.info_layout
                         .unwrap_or((1, 0x10000, 0x20000, self.image.len() as u32));
-                let mut r = vec![0, ver, 2 | u8::from(self.stage_max > 0)];
+                let mut r = vec![0, ver, 2 | u8::from(self.stage_max > 0) | (u8::from(self.patch_blocks) << 2)];
                 r.extend_from_slice(&(BLOCK as u16).to_le_bytes());
                 r.extend_from_slice(&[16, 61]);
                 r.extend_from_slice(&1000u16.to_le_bytes());
@@ -235,22 +246,38 @@ impl FakeRadio {
                 r.extend_from_slice(&(if p[1] == 1 { self.stage_max } else { 0 }).to_le_bytes());
                 self.reply(cmd, seq, r);
             }
-            (0x1C, Some(4)) if p.len() == 12 => {
+            (0x1C, Some(4)) if p.len() == 12 || p.len() == 16 => {
                 let addr = u32::from_le_bytes([p[1], p[2], p[3], p[4]]) as usize;
                 let allowed = self.block(addr).is_some();
-                let Some(sess) = self.session.as_mut() else {
+                if self.session.is_none() {
                     return self.reply(cmd, seq, vec![7, 6]);
-                };
+                }
                 if !allowed {
                     return self.reply(cmd, seq, vec![7, 1]);
                 }
                 let crc = u32::from_le_bytes([p[8], p[9], p[10], p[11]]);
+                let format = p[5];
+                let patch = format == 3;
+                // a patch needs 4 more bytes and a radio that takes patches; any other format has exactly 12
+                if patch != (p.len() == 16) || (patch && !self.patch_blocks) {
+                    return self.reply(cmd, seq, vec![2]);
+                }
+                let base_crc = if patch { u32::from_le_bytes([p[12], p[13], p[14], p[15]]) } else { 0 };
+                if patch && crc32fast::hash(&self.image[addr..addr + BLOCK]) != base_crc {
+                    return self.reply(cmd, seq, vec![7, 10]);
+                }
+                let sess = self.session.as_mut().expect("checked above");
                 sess.open = Some(Open {
                     addr,
-                    format: p[5],
+                    format,
                     crc,
+                    base_crc,
                     stream: Vec::new(),
                 });
+                if patch && self.change_before_end == Some(addr) {
+                    self.change_before_end = None;
+                    self.image[addr] ^= 0xFF;
+                }
                 self.reply(cmd, seq, vec![0]);
             }
             (0x1C, Some(5)) if p.len() >= 3 => {
@@ -282,6 +309,16 @@ impl FakeRadio {
                 };
                 let data = if open.format == 2 {
                     vec![0xFF; BLOCK]
+                } else if open.format == 3 {
+                    // the base is read again as the stream decodes: a block that changed since BLOCK is refused as BASE
+                    let base = &self.image[open.addr..open.addr + BLOCK];
+                    if crc32fast::hash(base) != open.base_crc {
+                        return self.reply(cmd, seq, vec![7, 10]);
+                    }
+                    match lz4_flex::block::decompress_with_dict(&open.stream, BLOCK, base) {
+                        Ok(d) if d.len() == BLOCK => d,
+                        _ => return self.reply(cmd, seq, vec![7, 8]),
+                    }
                 } else {
                     match lz4_flex::block::decompress(&open.stream, BLOCK) {
                         Ok(d) if d.len() == BLOCK => d,
@@ -290,6 +327,9 @@ impl FakeRadio {
                 };
                 if crc32fast::hash(&data) != open.crc {
                     return self.reply(cmd, seq, vec![7, 7]);
+                }
+                if open.format == 3 {
+                    self.patched_blocks.push(open.addr);
                 }
                 let sess = self.session.as_mut().unwrap();
                 sess.blocks += 1;

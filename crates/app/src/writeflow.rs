@@ -264,7 +264,8 @@ fn write_done_text(w: &crate::worker::WriteDone) -> String {
         lines.push(if n == 0 {
             "The radio already held this ID database.".to_string()
         } else {
-            format!("The ID database was written ({n} block(s), read back to verify).")
+            let patched = if w.iddb_patched > 0 { format!(", {} of them as patches", w.iddb_patched) } else { String::new() };
+            format!("The ID database was written ({n} block(s){patched}, read back to verify).")
         });
     }
     lines.join("\n")
@@ -292,9 +293,19 @@ mod tests {
         WriteDone {
             blocks,
             iddb_blocks: None,
+            iddb_patched: 0,
             iddb_note: None,
             backup: "/home/u/RadioFoundry-CPS/backups/codeplug-20261212-012848-ttyUSB0.bin".into(),
         }
+    }
+
+    #[test]
+    fn the_id_database_line_says_how_many_blocks_were_patches() {
+        let mut w = done(0);
+        w.iddb_blocks = Some(19);
+        assert!(write_done_text(&w).ends_with("The ID database was written (19 block(s), read back to verify)."));
+        w.iddb_patched = 9;
+        assert!(write_done_text(&w).ends_with("The ID database was written (19 block(s), 9 of them as patches, read back to verify)."));
     }
 
     #[test]
