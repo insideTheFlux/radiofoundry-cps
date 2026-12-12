@@ -3,6 +3,7 @@
 
 //! The DTMF tab: a table of DTMF contacts (a name and a code of up to 16 digits).
 
+use crate::bulkui::{self, TableState};
 use crate::theme;
 use crate::widgets::{checked_text, name_edit};
 use eframe::egui::{self, Ui};
@@ -10,7 +11,8 @@ use egui_extras::{Column, TableBuilder};
 use rfcps_core::records::{valid_dtmf, DtmfContact, MAX_DTMF};
 use rfcps_core::Codeplug;
 
-pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>) {
+pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut TableState) {
+    st.prune(|n| cp.dtmf_contacts.iter().any(|d| u16::from(d.number) == n));
     ui.horizontal(|ui| {
         if ui
             .add_enabled(cp.dtmf_contacts.len() < MAX_DTMF, egui::Button::new("Add DTMF contact"))
@@ -26,6 +28,9 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>) {
                 cp.dtmf_contacts.retain(|d| d.number != n);
             }
         }
+        if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Dtmf, st, selected.map(u16::from)) {
+            *selected = Some(n as u8);
+        }
         ui.label(
             egui::RichText::new(format!("{} of {} DTMF contacts", cp.dtmf_contacts.len(), MAX_DTMF))
                 .color(theme::palette(ui).muted),
@@ -39,10 +44,15 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>) {
         .sense(egui::Sense::click())
         .max_scroll_height(height)
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        .column(Column::exact(28.0))
         .column(Column::exact(46.0))
         .column(Column::exact(190.0))
         .column(Column::exact(240.0))
         .header(24.0, |mut h| {
+            h.col(|ui| {
+                let all: Vec<u16> = cp.dtmf_contacts.iter().map(|d| u16::from(d.number)).collect();
+                bulkui::all_check(ui, st, &all);
+            });
             for t in ["#", "Name", "Code (0-9, A-D, *, #)"] {
                 h.col(|ui| {
                     ui.strong(t);
@@ -56,6 +66,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>) {
                 row.set_selected(*selected == Some(n));
                 let d = &mut cp.dtmf_contacts[i];
                 let mut hit = false;
+                row.col(|ui| bulkui::row_check(ui, st, u16::from(n), "DTMF contact"));
                 row.col(|ui| {
                     ui.label(n.to_string());
                 });

@@ -4,6 +4,7 @@
 //! The Contacts tab: a table of talkgroups, private calls and the all call.
 
 use crate::theme;
+use crate::bulkui::{self, TableState};
 use crate::widgets::{checked_text, name_edit};
 use eframe::egui::{self, Ui};
 use egui_extras::{Column, TableBuilder};
@@ -19,7 +20,8 @@ fn type_label(t: CallType) -> &'static str {
 }
 
 /// Returns true when the person pressed "Add from RadioID" (the ID Database tab is where that is done).
-pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) -> bool {
+pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut TableState) -> bool {
+    st.prune(|n| cp.contacts.iter().any(|c| c.number == n));
     let mut to_radioid = false;
     ui.horizontal(|ui| {
         if ui
@@ -58,6 +60,9 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) -> bool 
                 }
             }
         }
+        if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Contacts, st, *selected) {
+            *selected = Some(n);
+        }
         if ui.button("Add from RadioID").clicked() {
             to_radioid = true;
         }
@@ -78,12 +83,17 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) -> bool 
         .sense(egui::Sense::click())
         .max_scroll_height(height)
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        .column(Column::exact(28.0))
         .column(Column::exact(46.0))
         .column(Column::exact(190.0))
         .column(Column::exact(120.0))
         .column(Column::exact(100.0))
         .column(Column::exact(92.0))
         .header(24.0, |mut h| {
+            h.col(|ui| {
+                let all: Vec<u16> = cp.contacts.iter().map(|c| c.number).collect();
+                bulkui::all_check(ui, st, &all);
+            });
             for t in ["#", "Name", "DMR ID", "Call Type", "Timeslot"] {
                 h.col(|ui| {
                     ui.strong(t);
@@ -97,6 +107,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) -> bool 
                 row.set_selected(*selected == Some(n));
                 let c = &mut cp.contacts[i];
                 let mut hit = false;
+                row.col(|ui| bulkui::row_check(ui, st, n, "contact"));
                 row.col(|ui| {
                     ui.label(n.to_string());
                 });

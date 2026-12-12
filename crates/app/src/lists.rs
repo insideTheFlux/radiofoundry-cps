@@ -3,13 +3,15 @@
 
 //! The RX Group Lists tab: named lists of contacts (talkgroups) a DMR channel listens to.
 
+use crate::bulkui::{self, TableState};
 use crate::theme;
 use crate::widgets::name_edit;
 use eframe::egui::{self, RichText, Ui};
 use rfcps_core::records::{RxList, MAX_RX_LISTS};
 use rfcps_core::Codeplug;
 
-pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize) {
+pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut TableState) {
+    st.prune(|n| cp.rx_lists.iter().any(|l| u16::from(l.number) == n));
     if *selected >= cp.rx_lists.len() {
         *selected = cp.rx_lists.len().saturating_sub(1);
     }
@@ -23,11 +25,20 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize) {
                     *selected = cp.rx_lists.len() - 1;
                 }
             }
+            let sel = cp.rx_lists.get(*selected).map(|l| u16::from(l.number));
+            if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::RxLists, st, sel) {
+                if let Some(i) = cp.rx_lists.iter().position(|l| u16::from(l.number) == n) {
+                    *selected = i;
+                }
+            }
             ui.label(RichText::new(format!("{} of {} lists", cp.rx_lists.len(), MAX_RX_LISTS)).color(muted));
             ui.separator();
             egui::ScrollArea::vertical().id_salt("list_list").show(ui, |ui| {
                 for (i, l) in cp.rx_lists.iter().enumerate() {
-                    ui.selectable_value(selected, i, format!("{}  ({})", l.name, l.contacts.len()));
+                    ui.horizontal(|ui| {
+                        bulkui::row_check(ui, st, u16::from(l.number), "RX group list");
+                        ui.selectable_value(selected, i, format!("{}  ({})", l.name, l.contacts.len()));
+                    });
                 }
             });
         });

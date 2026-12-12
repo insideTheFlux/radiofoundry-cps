@@ -4,24 +4,13 @@
 //! The APRS tab: the beacon configurations a channel can use (open-firmware-cps.md 7.3.8). A list on the left and the
 //! selected configuration's form on the right. A configuration transmits only when a channel uses it.
 
+use crate::bulkui::{self, TableState};
 use crate::theme;
 use crate::widgets::{checked_text, name_edit, parse_mhz};
+use rfcps_core::bulk::path_ok;
 use eframe::egui::{self, RichText, Ui};
 use rfcps_core::records::{Aprs, APRS_COMMENT_MAX, APRS_NAME_MAX, MAX_APRS};
 use rfcps_core::Codeplug;
-
-/// A path: up to six letters or digits, and an SSID of 0-15 after a dash; empty is none.
-fn path_ok(s: &str) -> Option<String> {
-    let t = s.trim().to_uppercase();
-    if t.is_empty() {
-        return Some(t);
-    }
-    let (call, ssid) = t.split_once('-').map_or((t.as_str(), None), |(c, d)| (c, Some(d)));
-    let ok = (1..=6).contains(&call.chars().count())
-        && call.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-        && ssid.is_none_or(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()) && d.parse::<u8>().is_ok_and(|v| v <= 15));
-    ok.then_some(t)
-}
 
 /// One printable character.
 fn char_ok(s: &str) -> Option<char> {
@@ -38,7 +27,8 @@ fn group(ui: &mut Ui, title: &str) {
     ui.separator();
 }
 
-pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>) {
+pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut TableState) {
+    st.prune(|n| cp.aprs.iter().any(|a| u16::from(a.number) == n));
     if selected.is_some_and(|n| !cp.aprs.iter().any(|a| a.number == n)) {
         *selected = None;
     }
@@ -54,10 +44,23 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>) {
                     *selected = Some(n);
                 }
             }
+            ui.horizontal(|ui| {
+                if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Aprs, st, selected.map(u16::from)) {
+                    *selected = Some(n as u8);
+                }
+            });
             ui.label(format!("{} of {MAX_APRS} configurations", cp.aprs.len()));
             ui.separator();
+            let all: Vec<u16> = cp.aprs.iter().map(|a| u16::from(a.number)).collect();
+            ui.horizontal(|ui| {
+                bulkui::all_check(ui, st, &all);
+                ui.label("All");
+            });
             for a in &cp.aprs {
-                ui.selectable_value(selected, Some(a.number), format!("{}  {}", a.number, a.name));
+                ui.horizontal(|ui| {
+                    bulkui::row_check(ui, st, u16::from(a.number), "APRS configuration");
+                    ui.selectable_value(selected, Some(a.number), format!("{}  {}", a.number, a.name));
+                });
             }
         });
         ui.separator();

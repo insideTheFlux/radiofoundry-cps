@@ -58,6 +58,12 @@ pub fn follow_listen(c: &mut Channel) {
     }
 }
 
+/// "146.52" or "146,52" MHz as Hz on a 10 Hz grid, or `None` if it is no frequency in 30 to 1000 MHz.
+pub fn parse_mhz(text: &str) -> Option<u64> {
+    let mhz: f64 = text.trim().replace(',', ".").parse().ok()?;
+    ((30.0..=1000.0).contains(&mhz)).then(|| (mhz * 1e5).round() as u64 * 10)
+}
+
 /// Sets the receive frequency.
 pub fn set_rx(c: &mut Channel, new_rx: u64) {
     let simplex = c.tx_hz == c.rx_hz;
