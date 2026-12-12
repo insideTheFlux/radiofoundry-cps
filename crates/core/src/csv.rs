@@ -1153,6 +1153,8 @@ pub fn import_table(
                     None => Channel::new(0, 146_520_000, 146_520_000),
                 };
                 let mut skip = false;
+                // whether this row gave a usable TX frequency, and whether it gave a TX cell that could not be read
+                let (mut tx_given, mut tx_bad) = (false, false);
                 for (c, ix) in &found {
                     let s = row.get(*ix).map_or("", |s| s.as_str());
                     if c.key == "number" {
@@ -1161,7 +1163,11 @@ pub fn import_table(
                         }
                         continue;
                     }
-                    if let Err(e) = set_channel(&mut work, c.key, s, &snapshot) {
+                    let set = set_channel(&mut work, c.key, s, &snapshot);
+                    if c.key == "txHz" {
+                        (tx_given, tx_bad) = (set.is_ok(), set.is_err());
+                    }
+                    if let Err(e) = set {
                         let lost = fresh && t.required().contains(&c.key);
                         problems.push(CsvProblem {
                             row: i + 1,
@@ -1185,9 +1191,14 @@ pub fn import_table(
                     continue;
                 }
                 if fresh {
-                    // a new channel's TX follows RX unless the file gave one
-                    if !found.iter().any(|(c, _)| c.key == "txHz") {
+                    // A new channel's TX follows RX unless the row gave one, never the blank channel's default (web
+                    // editor, RadioFoundry #1506). A TX cell that is empty or can't be read is listed above and
+                    // leaves the channel receive only.
+                    if !tx_given {
                         work.tx_hz = work.rx_hz;
+                        if tx_bad {
+                            work.rx_only = true;
+                        }
                     }
                     added += 1;
                 } else {
@@ -1814,6 +1825,57 @@ mod tests {
             .any(|p| p.column == "TX Contact" && p.message.contains("Nobody")));
         // a new channel's TX follows RX when the file has no TX column
         assert_eq!(by("New DMR").tx_hz, 446_000_000);
+    }
+
+    // The web editor's rule (RadioFoundry #1506): a new channel the file gave no TX frequency transmits where it
+    // listens, never on the blank channel's default; a TX cell that is empty or unreadable lists a problem and makes
+    // the channel receive only; an existing channel keeps its TX frequency either way.
+    #[test]
+    fn a_new_channel_without_a_tx_frequency_transmits_where_it_listens() {
+        let mut cp = Codeplug::decode(&Image::blank());
+        let r = import_table(
+            &mut cp,
+            "Name,RX Frequency\nCalling,145.500\n",
+            Some(TableKind::Channels),
+        )
+        .unwrap();
+        assert_eq!(r.added, 1);
+        let c = &cp.channels[0];
+        assert_eq!((c.rx_hz, c.tx_hz, c.rx_only), (145_500_000, 145_500_000, false));
+    }
+
+    #[test]
+    fn a_new_channel_with_an_empty_or_bad_tx_cell_is_receive_only() {
+        for cell in ["", "abc"] {
+            let mut cp = Codeplug::decode(&Image::blank());
+            let csv = format!("Name,RX Frequency,TX Frequency,RX Only\nCalling,145.500,{cell},No\n");
+            let r = import_table(&mut cp, &csv, Some(TableKind::Channels)).unwrap();
+            assert_eq!(r.added, 1, "cell {cell:?}");
+            assert!(
+                r.problems.iter().any(|p| p.column.starts_with("TX Frequency") && !p.skipped),
+                "cell {cell:?}: {:?}",
+                r.problems.iter().map(|p| (&p.column, &p.message)).collect::<Vec<_>>()
+            );
+            let c = &cp.channels[0];
+            assert_eq!(c.tx_hz, 145_500_000, "cell {cell:?}");
+            assert!(c.rx_only, "cell {cell:?}");
+        }
+    }
+
+    #[test]
+    fn an_existing_channel_keeps_its_tx_frequency_when_the_cell_is_empty() {
+        let mut cp = Codeplug::decode(&Image::blank());
+        let mut ch = Channel::new(1, 444_000_000, 449_000_000);
+        ch.name = "Rpt".into();
+        cp.channels.push(ch);
+        import_table(
+            &mut cp,
+            "Name,RX Frequency,TX Frequency\nRpt,444.1,\n",
+            Some(TableKind::Channels),
+        )
+        .unwrap();
+        let c = cp.channels.iter().find(|c| c.name == "Rpt").unwrap();
+        assert_eq!((c.rx_hz, c.tx_hz, c.rx_only), (444_100_000, 449_000_000, false));
     }
 
     #[test]
