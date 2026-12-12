@@ -1018,17 +1018,17 @@ impl eframe::App for App {
             let gen_before = doc.generation;
             match self.tab {
                 Tab::Channels => channels::show(ui, &mut doc.cp, &mut self.channel, self.tables.of(rfcps_core::bulk::Table::Channels)),
-                Tab::Zones => zones::show(ui, &mut doc.cp, &mut self.zone),
+                Tab::Zones => zones::show(ui, &mut doc.cp, &mut self.zone, self.tables.of(rfcps_core::bulk::Table::Zones)),
                 Tab::Contacts => {
-                    if contacts::show(ui, &mut doc.cp, &mut self.contact) {
+                    if contacts::show(ui, &mut doc.cp, &mut self.contact, self.tables.of(rfcps_core::bulk::Table::Contacts)) {
                         self.tab = Tab::IdDb;
                         self.iddb.show_actions();
                     }
                 }
                 Tab::IdDb => iddbtab::show(ui, doc, &mut self.iddb, self.radio_facts),
-                Tab::Lists => lists::show(ui, &mut doc.cp, &mut self.list),
-                Tab::Dtmf => dtmf::show(ui, &mut doc.cp, &mut self.dtmf),
-                Tab::Aprs => aprs::show(ui, &mut doc.cp, &mut self.aprs),
+                Tab::Lists => lists::show(ui, &mut doc.cp, &mut self.list, self.tables.of(rfcps_core::bulk::Table::RxLists)),
+                Tab::Dtmf => dtmf::show(ui, &mut doc.cp, &mut self.dtmf, self.tables.of(rfcps_core::bulk::Table::Dtmf)),
+                Tab::Aprs => aprs::show(ui, &mut doc.cp, &mut self.aprs, self.tables.of(rfcps_core::bulk::Table::Aprs)),
                 Tab::Systems => systems::show(ui, &mut doc.cp, &mut self.system),
                 Tab::General => {
                     let newer = rfcps_core::kv::decode_area(doc.base.bytes()).state

@@ -17,6 +17,8 @@ use std::collections::{BTreeSet, HashMap};
 pub struct TableState {
     pub checked: BTreeSet<u16>,
     form: Option<Form>,
+    /// The table's length when last drawn, for tables whose records are named by position.
+    len: usize,
 }
 
 #[derive(Default)]
@@ -41,6 +43,15 @@ impl TableState {
     /// Drops the checks of records that are gone.
     pub fn prune(&mut self, exists: impl Fn(u16) -> bool) {
         self.checked.retain(|id| exists(*id));
+    }
+
+    /// For a table whose records are named by position (zones): the checks no longer name the same records once the
+    /// length changes, so they are dropped.
+    pub fn by_position(&mut self, len: usize) {
+        if self.len != len {
+            self.checked.clear();
+            self.len = len;
+        }
     }
 
     fn targets(&self, selected: Option<u16>) -> Vec<u16> {

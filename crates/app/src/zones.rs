@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 insideTheFlux
 
+use crate::bulkui::{self, TableState};
 use crate::widgets::name_edit;
 use eframe::egui::{self, Ui};
 use rfcps_core::records::{Zone, MAX_ZONES};
 use rfcps_core::Codeplug;
 
-pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize) {
+pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut TableState) {
+    st.by_position(cp.zones.len());
     if *selected >= cp.zones.len() {
         *selected = cp.zones.len().saturating_sub(1);
     }
@@ -24,17 +26,25 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize) {
                 });
                 *selected = cp.zones.len() - 1;
             }
+            // Zones have no field to set on all of them: Duplicate only
+            let sel = (!cp.zones.is_empty()).then_some(*selected as u16);
+            if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Zones, st, sel) {
+                *selected = usize::from(n);
+            }
             ui.label(format!("{} of {} zones", cp.zones.len(), MAX_ZONES));
             ui.separator();
             egui::ScrollArea::vertical()
                 .id_salt("zone_list")
                 .show(ui, |ui| {
                     for (i, z) in cp.zones.iter().enumerate() {
-                        ui.selectable_value(
-                            selected,
-                            i,
-                            format!("{}  ({})", z.name, z.channels.len()),
-                        );
+                        ui.horizontal(|ui| {
+                            bulkui::row_check(ui, st, i as u16, "zone");
+                            ui.selectable_value(
+                                selected,
+                                i,
+                                format!("{}  ({})", z.name, z.channels.len()),
+                            );
+                        });
                     }
                 });
         });

@@ -388,7 +388,6 @@ mod tests {
         assert_eq!(duplicate(&mut cp, Table::Channels, &[1]).len(), 1);
         assert_eq!(cp.channels.last().unwrap().name, "Sixteen chars!!!");
         // fill the table, then nothing is copied
-        let mut cp = cp;
         while cp.channels.len() < MAX_CHANNELS {
             let n = lowest_free(|n| cp.channels.iter().any(|c| c.number == n), MAX_CHANNELS).unwrap();
             cp.channels.push(Channel::new(n, 146_520_000, 146_520_000));

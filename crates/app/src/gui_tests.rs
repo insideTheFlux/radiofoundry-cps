@@ -1518,3 +1518,32 @@ fn channels_duplicate_and_bulk_edit_through_the_check_boxes() {
     assert_eq!(tones, vec!["100.0", "100.0", ""]);
     assert!(h.query_by_label("Apply").is_none(), "the form closes");
 }
+
+#[test]
+fn zones_only_duplicate_and_contacts_bulk_edit() {
+    let mut h = harness_with_doc();
+    open_tab(&mut h, "Zones");
+    click(&mut h, "Add zone");
+    // a zone has no field to set on all of them
+    assert!(h.query_by_label_contains("Bulk Edit").is_none());
+    click(&mut h, "Duplicate");
+    {
+        let z = &h.state().doc.as_ref().unwrap().cp.zones;
+        assert_eq!(z.len(), 2);
+        assert!(z[1].name.ends_with(" +"), "{}", z[1].name);
+    }
+    open_tab(&mut h, "Contacts");
+    click(&mut h, "Add contact");
+    click(&mut h, "Add contact");
+    click(&mut h, "Pick all");
+    click(&mut h, "Bulk Edit (2)");
+    click(&mut h, "Bulk edit field");
+    h.get_all_by_label("Call Type").last().unwrap().click();
+    h.run();
+    click(&mut h, "Bulk edit value");
+    h.get_all_by_label("Private").last().unwrap().click();
+    h.run();
+    click(&mut h, "Apply");
+    let c = &h.state().doc.as_ref().unwrap().cp.contacts;
+    assert!(c.iter().all(|c| c.call_type == rfcps_core::records::CallType::Private));
+}
