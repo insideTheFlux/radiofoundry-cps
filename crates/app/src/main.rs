@@ -716,8 +716,10 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let port = self.port.clone();
         if let Some(msg) = self.flow.show(&ctx, &port, self.doc.as_mut()) {
-            self.banner = Some((!msg.starts_with("Write failed"), msg.clone()));
-            self.status = msg;
+            // The green bar carries the whole result; the bottom bar would only repeat it (and its path forces the
+            // window wide), so it drops what it said before.
+            self.banner = Some((!msg.starts_with("Write failed"), msg));
+            self.status.clear();
         }
         // Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) outside a text field
         let (z, y, shift) = ui.input(|i| {
