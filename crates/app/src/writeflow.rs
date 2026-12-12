@@ -218,7 +218,7 @@ impl Flow {
                                 text += &if n == 0 {
                                     " The radio already held this ID database.".to_string()
                                 } else {
-                                    format!(" The ID database was written ({n} block(s), read back to verify).")
+                                    format!(" The ID database was written ({n} block(s){}, read back to verify).", if w.iddb_patched > 0 { format!(", {} of them as patches of the last one written", w.iddb_patched) } else { String::new() })
                                 };
                             }
                             status = Some(text.clone());

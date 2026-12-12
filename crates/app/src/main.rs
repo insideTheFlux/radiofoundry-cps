@@ -17,6 +17,7 @@ mod aprs;
 mod dtmf;
 mod systems;
 mod theme;
+mod iddb_cache;
 mod widgets;
 mod worker;
 mod writeflow;

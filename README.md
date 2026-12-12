@@ -44,6 +44,9 @@ each release's notes say which RadioFoundry commit it matches (0.5.9: `a4b7d594f
   codeplug. The download is the only network use: one request to radioid.net, and only when you press the button. A
   database whose header the editor cannot read is shown and can be removed; one that is too big for the radio's image
   is flagged before a write, and **Cut to fit** keeps the records that fit.
+  On a radio whose firmware takes patch blocks, a refresh sends only what changed since the last database written: the
+  editor keeps a copy of it in `~/RadioFoundry-CPS/iddb-cache-*.bin` (public RadioID data, a megabyte or two; delete it any
+  time), and uses a block of it only where its checksum is the radio's.
 - Writes to the radio safely: a list of what will change, a backup of the radio's codeplug first, only the changed
   blocks, a refusal if the radio changed since it was read, and a read-back check.
 - Imports a stock DM-32UV backup (the web installer's `.zip`), qdmr YAML codeplugs, CHIRP CSV and CSV tables; exports qdmr YAML, CSV tables and CHIRP CSV. A qdmr file carries the systems and channel modes in a `radioFoundry` block that qdmr ignores (keys are never written).
