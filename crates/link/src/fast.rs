@@ -39,12 +39,24 @@ pub struct Info {
 }
 
 impl Info {
+    /// Every field of the INFO reply on one line.
+    pub fn summary(&self) -> String {
+        format!(
+            "version {}, staged writes {}, flash writable {}, block {}, sums per request {}, data per write {}, stream per read {}, EEPROM image {:#x} at {:#x}, flash image from {:#x}, image end {:#x}, stage max {}",
+            self.version, self.staged_writes, self.flash_writable, self.block, self.sums_per_request,
+            self.data_per_write, self.stream_per_read, self.eeprom_size, self.eeprom_base, self.flash_start,
+            self.image_end, self.stage_max
+        )
+    }
+
     /// Does the radio's image have the layout this editor assumes (the EEPROM image at 0, the flash image at `FL`, both
     /// inside the radio's image, 4 KB blocks, protocol version 1)? An editor that read or wrote a radio with another
     /// layout would take the wrong blocks, so every read and write checks this first.
     pub fn check_layout(&self) -> Result<()> {
         let end = editor_blocks().into_iter().max().map_or(0, |a| a + BLOCK) as u32;
-        let bad = |what: String| Err(LinkError::Layout(what));
+        // What the radio said, whole: a report of a refused radio is only useful with it (INFO has no model name)
+        let said = self.summary();
+        let bad = |what: String| Err(LinkError::Layout(format!("{what}. The radio's INFO reply: {said}")));
         if self.version != 1 {
             return bad(format!(
                 "fast protocol version {} (this editor speaks 1)",

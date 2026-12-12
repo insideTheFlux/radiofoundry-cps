@@ -36,7 +36,7 @@ impl std::fmt::Display for LinkError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             LinkError::Io(e) => write!(f, "serial port: {e}"),
-            LinkError::Layout(m) => write!(f, "this radio's codeplug layout is not supported: {m}"),
+            LinkError::Layout(m) => write!(f, "this radio's codeplug layout is not supported: {m}. Nothing was read or written. If you would like it supported, please report this message with the radio's model and firmware version."),
             LinkError::IddbTooBig(need, end) => write!(
                 f,
                 "the ID database needs the radio's image up to {need:#x}, which ends at {end:#x}"

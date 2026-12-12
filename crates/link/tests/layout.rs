@@ -61,3 +61,12 @@ fn the_refusal_says_what_differs() {
     let e = r.read_image(&mut |_, _| {}).unwrap_err().to_string();
     assert!(e.contains("flash image starts at 0x40000"), "{e}");
 }
+
+#[test]
+fn the_refusal_carries_the_whole_info_reply_and_asks_for_a_report() {
+    let mut r = radio((1, 0x10000, 0x40000, 0x120000));
+    let e = r.read_image(&mut |_, _| {}).unwrap_err().to_string();
+    assert!(e.contains("INFO reply: version 1,"), "{e}");
+    assert!(e.contains("flash image from 0x40000") && e.contains("image end 0x120000"), "{e}");
+    assert!(e.contains("Nothing was read or written") && e.contains("model and firmware version"), "{e}");
+}
