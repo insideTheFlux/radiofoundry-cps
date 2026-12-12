@@ -14,6 +14,12 @@ and the backup restored, ending byte for byte as it began); 0.5.4 changes only t
 (not tried on a radio), and 0.5.7 settles the port after opening it, so a radio that loses the first reply still reads (checked
 on an AT-D578UV III PLUS), and 0.5.8 adds moving a channel up or down and picking its zones on its form (tried on Windows) and lets Windows read and write an AnyTone AT-D578UV III PLUS (AT32 version) (checked, and the DM-32UV on Windows too). Windows was not checked again for 0.5.3 to 0.5.7; 0.5.8 was checked on Windows 11.
 
+## What you should know
+
+- Writes only changed blocks, backup first. Other firmware untested.
+- Written from RadioFoundry's `docs/spec/` and the web editor's code. Nothing here is taken from any other radio's
+  firmware or CPS source (see [NOTICE.md](NOTICE.md)).
+
 ## Download
 
 Get the [latest release](https://github.com/insideTheFlux/radiofoundry-cps/releases/latest): `rfcps-*-linux-x86_64.tar.gz`
