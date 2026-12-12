@@ -325,6 +325,8 @@ pub enum Note {
     DcsPolarity,
     ZoneCut,
     TooManyZones,
+    TotOff,
+    SettingsArea,
 }
 
 impl Note {
@@ -341,6 +343,8 @@ impl Note {
             Note::DcsPolarity => format!("{n} DCS tone(s) were set to normal polarity (N): the stock polarity isn't read yet. Check any that should be inverted."),
             Note::ZoneCut => format!("{n} zone(s) had more than 80 channels and were cut."),
             Note::TooManyZones => format!("{n} zone(s) did not fit and were left out."),
+            Note::TotOff => format!("{n} channel(s) had no TX timeout (off). A channel can't turn it off in RadioFoundry, so they use the radio's TX timeout (Settings > Talk & listen > TX timeout, which can be Off)."),
+            Note::SettingsArea => "Zones and RX group lists the original firmware kept where RadioFoundry now keeps its settings; they are gone from the radio. The backup made when RadioFoundry was installed still has them.".to_string(),
         }
     }
 }
@@ -355,10 +359,10 @@ pub struct Report {
 }
 
 #[derive(Default)]
-struct Notes(Vec<(Note, usize)>);
+pub(crate) struct Notes(pub(crate) Vec<(Note, usize)>);
 
 impl Notes {
-    fn add(&mut self, n: Note, by: usize) {
+    pub(crate) fn add(&mut self, n: Note, by: usize) {
         match self.0.iter_mut().find(|(k, _)| *k == n) {
             Some((_, c)) => *c += by,
             None => self.0.push((n, by)),
@@ -367,7 +371,7 @@ impl Notes {
 }
 
 /// At most `max` rows, those in `wanted` first, the rest in table order; the kept rows in table order.
-fn keep_wanted<T: Clone>(
+pub(crate) fn keep_wanted<T: Clone>(
     rows: Vec<T>,
     max: usize,
     index: impl Fn(&T) -> usize,
@@ -394,7 +398,7 @@ fn keep_wanted<T: Clone>(
     keep.into_iter().map(|i| rows[i].clone()).collect()
 }
 
-fn shorten(notes: &mut Notes, t: &str, max: usize) -> String {
+pub(crate) fn shorten(notes: &mut Notes, t: &str, max: usize) -> String {
     if t.chars().count() <= max {
         return t.to_string();
     }

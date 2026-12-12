@@ -23,7 +23,7 @@ with a message that says what differs. Nothing is read or written.
 | The INFO reply | image end, staging area, data per write | read from the radio each time; the ID database takes its room from the image end |
 | The VERSION features | P25, NXDN, DMR trunking, AES, `IDDB_COMPACT` | read once when the codeplug is read from the radio. `IDDB_COMPACT` chooses the database format. The mode picker, the Systems tab and its add buttons offer only the modes the radio runs plus those the codeplug already has (as the web editor does), and a channel of a mode the radio lacks gets a warning. A codeplug opened from a file offers every mode |
 | `crates/core/src/image.rs`, `records.rs` | the regions a read takes and every record's address | the open-firmware layout, so expected to be shared; not checked on another radio |
-| `crates/core/src/stock_dm32.rs` | the import of the stock DM-32UV backup | each radio family has its own stock format; only this one is imported |
+| `crates/core/src/stock_dm32.rs`, `stock_tyt.rs` | the imports of a stock DM-32UV backup and of a stock TYT-family codeplug (MD-UV380 and MD-380 families) | each radio family has its own stock format; only these two are imported. The TYT one is checked against the web editor on made-up files, not on a real radio's |
 | `crates/link/src/radio.rs` | the USB chips offered as likely radios (CH340, CH9102) | a cable with another chip is still listed under "show all ports" |
 | `crates/core/src/freqs.rs`, `problems.rs` | band limits and checks | there is no per-radio band check: the editor passes no band list to `validate`, and the web editor's check is not fed one either (its radio table has the bands as display text only). The listen-only bands (air band, broadcast FM) are fixed ranges |
 
