@@ -366,7 +366,18 @@ fn the_chirp_export_matches_the_web_editor() {
     };
     let cp = Codeplug::decode(&Image::from_bytes(&std::fs::read(img_path).unwrap()));
     let (text, dmr) = rfcps_core::chirp::export_chirp(&cp);
-    assert_eq!(text, std::fs::read_to_string(csv).unwrap());
+    // Air-band channels (108-137 MHz) are left out, as in differential.rs: the CPS exports them as AM, receive only,
+    // ahead of the web editor (web PR #1772). Take this out when #1772 is merged.
+    let without_air = |csv: &str| -> String {
+        csv.lines()
+            .filter(|l| {
+                let mhz = l.split(',').nth(2).and_then(|f| f.parse::<f64>().ok());
+                mhz.is_none_or(|m| rfcps_core::freqs::listen_band((m * 1e6).round() as u64) != Some(rfcps_core::freqs::ListenBand::Air))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(without_air(&text), without_air(&std::fs::read_to_string(csv).unwrap()));
     eprintln!("chirp export identical to the web editor's ({dmr} DMR channel(s) left out)");
 }
 
