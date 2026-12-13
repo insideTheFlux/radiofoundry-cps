@@ -1,5 +1,44 @@
 # Changes
 
+## 0.6.0
+
+Same editor as 0.5.9 plus the additions below. It is level with the web Codeplug Editor as of RadioFoundry
+`dd35ee19e` (2026-12-12) in everything but the air band's CHIRP export (below). The comparison tests (30 tests,
+3 x 100 random-edit cases, 0 mismatches) pass against it, and the decode, round-trip and export tests also pass on
+real codeplugs from two radios.
+
+### Added
+
+- **Duplicate and Bulk Edit on every table**, as in the web editor. Each table (Channels, Contacts, DTMF, APRS, Zones,
+  RX Lists) has a check box on every row and a "Pick all" box. Duplicate copies the checked rows, or the selected row,
+  to the lowest free numbers, with " +" added to the name. Bulk Edit sets one field on every checked row, and stops
+  at the first value it refuses. Zones and RX Lists have Duplicate only. Each is one undo step.
+- **Import a Baofeng UV-5R CHIRP image (.img).**
+- **Import a stock TYT-family codeplug** (MD-UV380 and MD-380 families).
+- **Air band AM in CHIRP CSV.** An AM channel on 108-137 MHz imports as a receive-only channel and exports as AM.
+  The web editor does not do this yet (web PR #1772), so exports of air-band channels differ from the web
+  editor's until it does.
+- **Patch blocks.** A changed block is sent as a patch of what the radio holds, and the ID database refresh the same
+  way, so writes are shorter. The result says how many blocks went as patches.
+- **Only the modes the connected radio runs** are offered in the mode lists.
+
+### Changed
+
+- **CSV import:** a new channel with an empty or unreadable TX cell is receive only, on its RX frequency.
+- **A radio that refuses the connection:** the message carries the radio's whole INFO reply and asks for a report.
+- **After a write**, the result goes to the green bar only, in two lines.
+- **README:** a short "What you should know" before the download: only changed blocks are written, other firmware is
+  untested, and the clean-room statement.
+
+### Radios
+
+- **Baofeng DM-32UV and AnyTone AT-D578UV III PLUS** (both on RadioFoundry firmware): read twice with identical
+  results, and a write test of the table edits and of Duplicate and Bulk Edit passed on each, with a fresh read after
+  the restore byte-identical to the backup. The ID database refresh as patches passed on the DM-32UV, with the saved
+  blocks put back. One radio of each, one tester.
+- The new tables and dialogs were tried on Linux only. The Windows and macOS builds are made by the release
+  workflow and have not been looked at with the new screens.
+
 ## 0.5.9
 
 Same editor as 0.5.8, now also as a macOS app. It is level with the web Codeplug Editor as of RadioFoundry `a4b7d594f`

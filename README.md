@@ -29,7 +29,7 @@ right-click it and choose Open the first time. It was tried on one Intel Mac (ma
 read and write. On Apple Silicon one outside tester ran it on an Apple M4 with a TYT MD-UV390 and reports that it works and reads
 the radio; writes and other radios have not been reported.
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md). It keeps pace with RadioFoundry's web Codeplug Editor;
-each release's notes say which RadioFoundry commit it matches (0.5.9: `a4b7d594f`).
+each release's notes say which RadioFoundry commit it matches (0.6.0: `dd35ee19e`, 0.5.9: `a4b7d594f`).
 
 ## What it does
 
