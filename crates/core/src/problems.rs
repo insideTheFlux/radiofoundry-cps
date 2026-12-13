@@ -687,7 +687,7 @@ pub fn radio_problems(cp: &Codeplug, features: Option<&[String]>) -> Vec<Problem
                 item: c.name.clone(),
                 message: format!(
                     "The connected radio's firmware doesn't run {}: the radio shows this channel as a mode not in this build and stays silent on it.",
-                    crate::modes::kind_name(k)
+                    crate::modes::kind_label(k)
                 ),
             });
         }

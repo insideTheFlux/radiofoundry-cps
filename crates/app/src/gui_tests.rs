@@ -874,7 +874,7 @@ fn a_blocked_p25_system_is_listen_only_and_says_why() {
 #[test]
 fn a_channel_is_put_on_a_system_and_follows_its_control_channel() {
     let mut h = harness_with_channel(|cp| cp.systems.push(system_with_control()));
-    pick(&mut h, "Mode", "P25T");
+    pick(&mut h, "Mode", "P25 Trunking");
     let c = channel(&h);
     assert_eq!(c.kind(), modes::KIND_P25_TRUNK);
     // On the first system, its record the control channel's frequencies and a receive-only stand-in.
@@ -989,7 +989,7 @@ fn a_tier_iii_system_is_added_edited_and_given_a_key() {
 #[test]
 fn a_tier_iii_channel_is_put_on_a_system_and_may_transmit_as_in_the_web_editor() {
     let mut h = harness_with_channel(|cp| cp.systems.push(t3_system_with_channel()));
-    pick(&mut h, "Mode", "T3");
+    pick(&mut h, "Mode", "DMR Tier III Trunking");
     let c = channel(&h);
     assert_eq!(c.kind(), modes::KIND_T3);
     let t = c.tagged.as_ref().unwrap();
@@ -1104,7 +1104,7 @@ fn an_aes_channel_picks_its_system_and_key_and_keeps_its_dmr_fields() {
         cp.systems.push(s);
         sys::number_systems(&mut cp.systems);
     });
-    pick(&mut h, "Mode", "AES");
+    pick(&mut h, "Mode", "DMR AES-256");
     let t = channel(&h).tagged.clone().unwrap();
     // It starts on the first AES system, with no key, and transmits (as the web editor starts one)
     assert_eq!((t.kind, t.system, t.tx), (modes::KIND_AES, 0, true));
@@ -1465,7 +1465,7 @@ fn a_codeplug_with_no_radio_offers_every_mode() {
     h.get_by_role_and_label(Role::ComboBox, "Mode").click();
     h.step();
     h.run();
-    for m in ["P25", "NXDN", "T3", "P25T", "AES"] {
+    for m in ["P25", "NXDN", "DMR Tier III Trunking", "P25 Trunking", "DMR AES-256"] {
         h.get_by_label(m);
     }
     assert!(h.state().problems.iter().all(|x| !x.message.contains("doesn't run")));

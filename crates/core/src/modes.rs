@@ -46,6 +46,18 @@ pub fn kind_name(kind: u8) -> &'static str {
     }
 }
 
+/// A kind's name as the web editor shows it (the mode list, messages); `kind_name` is the radio's short one.
+pub fn kind_label(kind: u8) -> &'static str {
+    match kind {
+        KIND_T3 => "DMR Tier III Trunking",
+        KIND_P25 => "P25",
+        KIND_P25_TRUNK => "P25 Trunking",
+        KIND_NXDN => "NXDN",
+        KIND_AES => "DMR AES-256",
+        _ => "?",
+    }
+}
+
 /// Kinds a new channel can be made in this editor.
 pub const EDITABLE_KINDS: [u8; 5] = [KIND_P25, KIND_NXDN, KIND_P25_TRUNK, KIND_T3, KIND_AES];
 
