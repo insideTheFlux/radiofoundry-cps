@@ -304,7 +304,7 @@ fn mode_combo(ui: &mut Ui, c: &mut Channel, systems: &[System], salt: (&str, u16
                 modes::set_kind(c, 0, Mode::Dmr, systems);
             }
             for k in offered_kinds(ui) {
-                if ui.selectable_label(kind == k, modes::kind_name(k)).clicked() {
+                if ui.selectable_label(kind == k, modes::kind_label(k)).clicked() {
                     modes::set_kind(c, k, Mode::Dmr, systems);
                 }
             }
@@ -1002,11 +1002,11 @@ fn mode_group(ui: &mut Ui, c: &mut Channel, systems: &[System], choices: &Choice
             trunk_group(ui, c, systems, choices, "DMR Tier III", rfcps_core::systems::SYSTEM_T3, None);
         }
         _ => {
-            group(ui, modes::kind_name(kind));
+            group(ui, modes::kind_label(kind));
             ui.label(
                 RichText::new(format!(
                     "This channel is of a mode ({}) this editor does not edit. It is kept as it is.",
-                    if modes::kind_name(kind) == "?" { format!("kind {kind}") } else { modes::kind_name(kind).to_string() }
+                    if modes::kind_label(kind) == "?" { format!("kind {kind}") } else { modes::kind_label(kind).to_string() }
                 ))
                 .color(muted),
             );
