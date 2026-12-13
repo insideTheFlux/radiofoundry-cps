@@ -21,6 +21,8 @@ real codeplugs from two radios.
 - **Patch blocks.** A changed block is sent as a patch of what the radio holds, and the ID database refresh the same
   way, so writes are shorter. The result says how many blocks went as patches.
 - **Only the modes the connected radio runs** are offered in the mode lists.
+- **Mode names as in the web editor.** The mode list and the messages say "DMR Tier III Trunking", "P25 Trunking" and
+  "DMR AES-256"; the box that shows a channel's mode and the exports keep the short names (T3, P25T, AES).
 
 ### Changed
 
