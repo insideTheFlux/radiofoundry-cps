@@ -95,8 +95,13 @@ pub fn changes(old: &Codeplug, new: &Codeplug) -> Vec<Change> {
     if k0.sig != k1.sig {
         gf.push("signaling tones");
     }
-    if old.mode_settings != new.mode_settings {
+    if (old.mode_settings.p25_unit_id, old.mode_settings.nxdn_unit_id)
+        != (new.mode_settings.p25_unit_id, new.mode_settings.nxdn_unit_id)
+    {
         gf.push("unit IDs");
+    }
+    if old.mode_settings.ysf_callsign != new.mode_settings.ysf_callsign {
+        gf.push("YSF callsign");
     }
     if !gf.is_empty() {
         out.push(Change {

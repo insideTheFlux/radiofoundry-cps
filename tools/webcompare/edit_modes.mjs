@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 insideTheFlux
-// The web editor's whole images for fixed P25 and NXDN channel edits (RFCPS_MODES_DIR).
+// The web editor's whole images for fixed P25, NXDN and YSF channel edits (RFCPS_MODES_DIR).
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 const J = `${process.env.RFOUNDRY_DIR || process.env.HOME + "/rfoundry"}/site/static/js/codeplug`;
 const { CodeplugImage } = await import(`${J}/image.js`);
@@ -22,6 +22,10 @@ setKind(m, c5, 4);
 Object.assign(c5.params, { rate9600: false, squelch: 1, rxRan: 5, txRan: 9 });
 m.modeSettings[2] = { unitId: 3100001 };
 m.modeSettings[4] = { unitId: 4242 };
+const c7 = ch(m, 7);
+setKind(m, c7, 103);
+Object.assign(c7.params, { txDgid: 12, rxDgid: 0, txVw: true });
+m.modeSettings[103] = { callsign: "N0CALL" };
 const b1 = save("modes1.bin", m);
 
 // 2: from that image: the tagged channel 3 renamed, tagged channel 5 deleted, P25 unit ID removed
@@ -29,11 +33,15 @@ m = load(Uint8Array.from(b1));
 ch(m, 3).name = "Renamed_P25";
 m.channels = m.channels.filter((c) => c.number !== 5);
 m.modeSettings[2] = { unitId: 0 };
+m.modeSettings[103] = { callsign: "" };
 const b2 = save("modes2.bin", m);
 
 // 3: from image 1: channel 3 made a plain FM channel again, channel 5's TX RAN edited
 m = load(Uint8Array.from(b1));
 setKind(m, ch(m, 3), 0, "fm");
 ch(m, 5).params.txRan = 12;
+ch(m, 7).params.rxDgid = 5;
+ch(m, 7).params.txVw = false;
+m.modeSettings[103] = { callsign: "W1AW-7" };
 save("modes3.bin", m);
 console.log("done");

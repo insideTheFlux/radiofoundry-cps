@@ -776,6 +776,30 @@ fn the_unit_ids_are_set_on_the_general_tab() {
     assert_eq!(h.state().doc.as_ref().unwrap().cp.mode_settings.nxdn_unit_id, 4242);
 }
 
+#[test]
+fn a_channel_is_made_ysf_and_its_fields_are_edited() {
+    let mut h = harness_with_channel(|_| {});
+    pick(&mut h, "Mode", "YSF");
+    assert_eq!(channel(&h).kind(), modes::KIND_YSF);
+    retype(&mut h, "TX DG-ID", "12");
+    retype(&mut h, "RX DG-ID", "100"); // above 99: not applied
+    retype(&mut h, "RX DG-ID", "3");
+    pick(&mut h, "TX voice", "VW");
+    let t = channel(&h).tagged.as_ref().unwrap();
+    assert_eq!(t.params, Params::Ysf(modes::YsfChan { tx_dgid: 12, rx_dgid: 3, tx_vw: true }));
+    assert!(t.tx, "a YSF channel starts allowed to transmit");
+}
+
+#[test]
+fn the_ysf_callsign_is_set_on_the_general_tab() {
+    let mut h = harness_on_general();
+    h.get_by_role_and_label(Role::TextInput, "YSF callsign");
+    type_into(&mut h, "YSF callsign", "TOOLONGCALLSIGN"); // 15 characters: not applied
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.mode_settings.ysf_callsign, "");
+    retype(&mut h, "YSF callsign", "n0call-1");
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.mode_settings.ysf_callsign, "N0CALL-1");
+}
+
 // --- Systems: the Systems tab, and a channel on a system ---
 
 use rfcps_core::systems::{self as sys, EntryBody, SysEntry, System, SystemFields};

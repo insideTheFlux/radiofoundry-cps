@@ -33,6 +33,7 @@ pub const KIND_P25: u8 = 2;
 pub const KIND_P25_TRUNK: u8 = 3;
 pub const KIND_NXDN: u8 = 4;
 pub const KIND_AES: u8 = 5;
+pub const KIND_YSF: u8 = 103;
 
 /// The short name of a kind as the radio shows it; "?" for one this editor doesn't know.
 pub fn kind_name(kind: u8) -> &'static str {
@@ -42,6 +43,7 @@ pub fn kind_name(kind: u8) -> &'static str {
         KIND_P25_TRUNK => "P25T",
         KIND_NXDN => "NXDN",
         KIND_AES => "AES",
+        KIND_YSF => "YSF",
         _ => "?",
     }
 }
@@ -54,12 +56,13 @@ pub fn kind_label(kind: u8) -> &'static str {
         KIND_P25_TRUNK => "P25 Trunking",
         KIND_NXDN => "NXDN",
         KIND_AES => "DMR AES-256",
+        KIND_YSF => "YSF",
         _ => "?",
     }
 }
 
 /// Kinds a new channel can be made in this editor.
-pub const EDITABLE_KINDS: [u8; 5] = [KIND_P25, KIND_NXDN, KIND_P25_TRUNK, KIND_T3, KIND_AES];
+pub const EDITABLE_KINDS: [u8; 6] = [KIND_P25, KIND_NXDN, KIND_P25_TRUNK, KIND_T3, KIND_AES, KIND_YSF];
 
 /// The firmware feature (VERSION's `features=`) that runs a channel kind; `None` for a kind this editor doesn't know.
 pub fn kind_feature(kind: u8) -> Option<&'static str> {
@@ -69,6 +72,7 @@ pub fn kind_feature(kind: u8) -> Option<&'static str> {
         KIND_P25_TRUNK => Some("P25_TRUNK"),
         KIND_NXDN => Some("NXDN"),
         KIND_AES => Some("DMR_AES"),
+        KIND_YSF => Some("YSF"),
         _ => None,
     }
 }
@@ -360,6 +364,58 @@ pub struct AesChan {
     pub key_id: Option<u8>,
 }
 
+pub const DGID_MAX: u8 = 99;
+pub const YSF_CALL_LEN: usize = 10;
+const YSF_FLAG_VW: u8 = 0x01;
+
+/// A YSF channel (ysf-codeplug.md 2): the transmit and receive DG-IDs (0 to 99; receive 0 hears every DG-ID) and the
+/// voice PTT sends, DN or VW (full rate).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct YsfChan {
+    pub tx_dgid: u8,
+    pub rx_dgid: u8,
+    pub tx_vw: bool,
+}
+
+pub fn decode_ysf(b: &[u8]) -> YsfChan {
+    let dg = |o: usize| {
+        let v = u8_at(b, o);
+        if v <= DGID_MAX {
+            v
+        } else {
+            0
+        }
+    };
+    YsfChan { tx_dgid: dg(0), rx_dgid: dg(1), tx_vw: u8_at(b, 2) & YSF_FLAG_VW != 0 }
+}
+
+pub fn encode_ysf(p: &YsfChan, prev: Option<&[u8]>) -> Vec<u8> {
+    let mut v = grow(prev, 3);
+    v[0] = if p.tx_dgid <= DGID_MAX { p.tx_dgid } else { 0 };
+    v[1] = if p.rx_dgid <= DGID_MAX { p.rx_dgid } else { 0 };
+    // The other flag bits are written 0 (ysf-codeplug.md 2)
+    v[2] = u8::from(p.tx_vw) * YSF_FLAG_VW;
+    v
+}
+
+/// Whether `s` is a YSF callsign: up to 10 of 0-9, A-Z, `-` and `/` (ysf-codeplug.md 1).
+pub fn ysf_callsign_ok(s: &str) -> bool {
+    s.len() <= YSF_CALL_LEN && s.bytes().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase() || c == b'-' || c == b'/')
+}
+
+/// The callsign a radio-wide record holds: its bytes up to the first NUL, trailing spaces dropped; empty when it holds
+/// another character (no callsign, and YSF does not transmit).
+pub fn decode_ysf_callsign(b: &[u8]) -> String {
+    let end = b.iter().take(YSF_CALL_LEN).position(|&c| c == 0).unwrap_or(b.len().min(YSF_CALL_LEN));
+    let s: String = b[..end].iter().map(|&c| char::from(c)).collect();
+    let s = s.trim_end_matches(' ');
+    if ysf_callsign_ok(s) {
+        s.to_string()
+    } else {
+        String::new()
+    }
+}
+
 pub fn decode_aes(b: &[u8]) -> AesChan {
     AesChan { key_id: (b.len() >= 2 && b[0] == systems::AES_ALG).then(|| b[1]) }
 }
@@ -377,6 +433,7 @@ pub enum Params {
     P25(P25Conv),
     Nxdn(NxdnConv),
     Aes(AesChan),
+    Ysf(YsfChan),
     /// A P25 trunked channel (p25-codeplug.md 4): follow every group of the system.
     P25Trunk(P25TrunkChan),
     /// A Tier III channel (dmr-trunking-codeplug.md 4): no parameter block, so the block as stored is kept.
@@ -397,6 +454,7 @@ pub fn decode_params(kind: u8, block: &[u8]) -> Params {
         KIND_P25 => Params::P25(decode_p25(block)),
         KIND_NXDN => Params::Nxdn(decode_nxdn(block)),
         KIND_AES => Params::Aes(decode_aes(block)),
+        KIND_YSF => Params::Ysf(decode_ysf(block)),
         KIND_P25_TRUNK => Params::P25Trunk(P25TrunkChan { follow_all: u8_at(block, 0) & 1 != 0 }),
         KIND_T3 => Params::T3,
         _ => Params::Unknown,
@@ -409,6 +467,7 @@ fn encode_params(p: &Params, prev: Option<&[u8]>) -> Option<Vec<u8>> {
         Params::P25(x) => Some(encode_p25(x, prev)),
         Params::Nxdn(x) => Some(encode_nxdn(x, prev)),
         Params::Aes(x) => Some(encode_aes(x, prev)),
+        Params::Ysf(x) => Some(encode_ysf(x, prev)),
         Params::P25Trunk(x) => {
             let mut v = grow(prev, 1);
             v[0] = (v[0] & !1) | u8::from(x.follow_all);
@@ -426,6 +485,7 @@ pub fn new_params(kind: u8) -> Params {
         KIND_P25 => Params::P25(P25Conv::default()),
         KIND_NXDN => Params::Nxdn(NxdnConv::default()),
         KIND_AES => Params::Aes(AesChan::default()),
+        KIND_YSF => Params::Ysf(YsfChan::default()),
         KIND_P25_TRUNK => Params::P25Trunk(P25TrunkChan::default()),
         KIND_T3 => Params::T3,
         _ => Params::Unknown,
@@ -508,7 +568,7 @@ pub fn stand_in(c: &mut Channel, systems: &[System]) {
 /// Whether a kind keeps its own frequencies in the record: the conventional kinds do; one that follows a system
 /// takes the system's control channel's.
 pub fn own_freqs(kind: u8) -> bool {
-    matches!(kind, KIND_P25 | KIND_NXDN | KIND_AES)
+    matches!(kind, KIND_P25 | KIND_NXDN | KIND_AES | KIND_YSF)
 }
 
 /// Channel `c` made of `kind` (0: plain, in `mode`). Fields of the kind it had are dropped; transmit allowed carries
@@ -543,7 +603,7 @@ pub fn set_kind(c: &mut Channel, kind: u8, mode: Mode, systems: &[System]) {
         system,
         // Transmit allowed starts as the channel's own where the kind transmits by default (a Tier III site grants
         // every transmission); a P25 trunked channel starts receive only.
-        tx: matches!(kind, KIND_P25 | KIND_NXDN | KIND_T3 | KIND_AES) && tx,
+        tx: matches!(kind, KIND_P25 | KIND_NXDN | KIND_T3 | KIND_AES | KIND_YSF) && tx,
         base_own: false,
         fallback: Fallback::None,
         no_fallback: false,
@@ -604,6 +664,9 @@ pub struct ModeSettings {
     pub p25_unit_id: u32,
     /// NXDN (kind 4): 1 to 65519.
     pub nxdn_unit_id: u16,
+    /// YSF (kind 103, ysf-codeplug.md 1): the callsign, empty = none (YSF does not transmit). The radio ID is never
+    /// stored: every radio makes its own.
+    pub ysf_callsign: String,
 }
 
 pub fn decode_settings(entries: &[Entry]) -> ModeSettings {
@@ -611,9 +674,11 @@ pub fn decode_settings(entries: &[Entry]) -> ModeSettings {
     let nxdn = kv::get_value(entries, SETTING_KEY + u16::from(KIND_NXDN));
     let id = p25.filter(|b| b.len() >= 4).map_or(0, |b| u32_at(b, 0));
     let nid = nxdn.filter(|b| b.len() >= 2).map_or(0, |b| u16_at(b, 0));
+    let ysf = kv::get_value(entries, SETTING_KEY + u16::from(KIND_YSF));
     ModeSettings {
         p25_unit_id: if (1..=P25_UNIT_MAX).contains(&id) { id } else { 0 },
         nxdn_unit_id: if (1..=NXDN_UNIT_MAX).contains(&u32::from(nid)) { nid } else { 0 },
+        ysf_callsign: ysf.map_or_else(String::new, decode_ysf_callsign),
     }
 }
 
@@ -775,6 +840,19 @@ pub fn mode_entries(
             set(&mut out, key, &v);
         }
     }
+    let call = settings.ysf_callsign.trim().to_ascii_uppercase();
+    if have.ysf_callsign != call {
+        let key = SETTING_KEY + u16::from(KIND_YSF);
+        if call.is_empty() {
+            del(&mut out, key);
+        } else {
+            // written over the stored record: bytes past the callsign are kept
+            let mut v = grow(kv::get_value(&out, key), YSF_CALL_LEN);
+            v[..YSF_CALL_LEN].fill(0);
+            v[..call.len().min(YSF_CALL_LEN)].copy_from_slice(&call.as_bytes()[..call.len().min(YSF_CALL_LEN)]);
+            set(&mut out, key, &v);
+        }
+    }
     out
 }
 
@@ -808,7 +886,7 @@ mod tests {
     fn a_radio_offers_the_modes_its_features_name_and_those_the_codeplug_has() {
         let mut cp = plan();
         // no radio: everything
-        assert_eq!(offered_kinds(&cp, None).len(), 5);
+        assert_eq!(offered_kinds(&cp, None).len(), 6);
         assert_eq!(offered_types(&cp, None).len(), 4);
         // a radio with FM and DMR only: no mode, no system type
         let plain = feats("FM,DMR,CPS_FAST");
@@ -818,6 +896,10 @@ mod tests {
         let some = feats("FM,DMR,P25,NXDN");
         assert_eq!(offered_kinds(&cp, Some(&some)), vec![KIND_P25, KIND_NXDN]);
         assert_eq!(offered_types(&cp, Some(&some)), vec![4]);
+        // YSF is a kind with no system type
+        let ysf = feats("FM,DMR,YSF");
+        assert_eq!(offered_kinds(&cp, Some(&ysf)), vec![KIND_YSF]);
+        assert!(offered_types(&cp, Some(&ysf)).is_empty());
         // a channel already of a kind the radio lacks keeps that kind offered, and its type with it
         let mut c = Channel::new(1, 146_520_000, 146_520_000);
         set_kind(&mut c, KIND_T3, Mode::Dmr, &[]);
@@ -836,6 +918,59 @@ mod tests {
         base: impl FnOnce() -> HashMap<u16, String>,
     ) -> Vec<Entry> {
         mode_entries(&ModesIn { channels, settings, systems: &[], orphans: &[] }, entries, base)
+    }
+
+    #[test]
+    fn the_ysf_block_reads_and_writes_by_the_spec() {
+        // A zeroed block, or none, sends DN with DG-ID 0 and hears every DG-ID; a block of two octets sends DN.
+        assert_eq!(decode_ysf(&[]), YsfChan::default());
+        assert_eq!(decode_ysf(&[0; 3]), YsfChan::default());
+        assert_eq!(decode_ysf(&[5, 7]), YsfChan { tx_dgid: 5, rx_dgid: 7, tx_vw: false });
+        // Bit 0 of the flags is VW; the other bits are not read. A DG-ID above 99 reads as 0.
+        assert_eq!(decode_ysf(&[99, 100, 0xFF]), YsfChan { tx_dgid: 99, rx_dgid: 0, tx_vw: true });
+        assert!(!decode_ysf(&[1, 2, 0xFE]).tx_vw);
+        let p = YsfChan { tx_dgid: 12, rx_dgid: 0, tx_vw: true };
+        assert_eq!(encode_ysf(&p, None), vec![12, 0, 1]);
+        // Written over a stored block, the bytes past the three stay, and the other flag bits are written 0.
+        assert_eq!(encode_ysf(&p, Some(&[1, 2, 0xFE, 9, 9])), vec![12, 0, 1, 9, 9]);
+        // A DG-ID the field can't hold is written as 0.
+        assert_eq!(encode_ysf(&YsfChan { tx_dgid: 100, rx_dgid: 255, tx_vw: false }, None), vec![0, 0, 0]);
+    }
+
+    #[test]
+    fn the_ysf_callsign_reads_by_the_spec() {
+        assert_eq!(decode_ysf_callsign(b"N0CALL\0\0\0\0"), "N0CALL");
+        assert_eq!(decode_ysf_callsign(b"W1AW-7    "), "W1AW-7", "padded with spaces");
+        assert_eq!(decode_ysf_callsign(b"0123456789"), "0123456789");
+        // Another character (a lower case letter): no callsign. Bytes past offset 10 are not part of it.
+        assert_eq!(decode_ysf_callsign(b"n0call"), "");
+        assert_eq!(decode_ysf_callsign(b"AB/CD-1\0\x01\x02\x03extra"), "AB/CD-1");
+        assert_eq!(decode_ysf_callsign(&[]), "");
+        assert!(ysf_callsign_ok("DL/K4G") && !ysf_callsign_ok("TOOLONGCALL1") && !ysf_callsign_ok("ab"));
+    }
+
+    #[test]
+    fn a_ysf_channel_and_the_callsign_round_trip_and_the_callsign_goes_when_emptied() {
+        use crate::records::Mode;
+        let mut c = Channel::new(1, 146_520_000, 146_520_000);
+        c.name = "Fusion".into();
+        set_kind(&mut c, KIND_YSF, Mode::Dmr, &[]);
+        let t = c.tagged.as_ref().unwrap();
+        assert!(t.tx && own_freqs(KIND_YSF), "a YSF channel transmits and keeps its own frequencies");
+        assert_eq!(t.params, Params::Ysf(YsfChan::default()));
+        c.tagged.as_mut().unwrap().params = Params::Ysf(YsfChan { tx_dgid: 12, rx_dgid: 3, tx_vw: true });
+        let s = ModeSettings { ysf_callsign: "n0call".into(), ..Default::default() };
+        let e1 = me(std::slice::from_ref(&c), &s, &[], HashMap::new);
+        // the callsign is stored in capitals, in a record of kind 103
+        assert_eq!(kv::get_value(&e1, SETTING_KEY + 103).map(|v| &v[..10]), Some(&b"N0CALL\0\0\0\0"[..]));
+        let back = decode_settings(&e1);
+        assert_eq!(back.ysf_callsign, "N0CALL");
+        let tag = decode_tag(kv::get_value(&e1, TAG_KEY).unwrap()).unwrap();
+        assert_eq!((tag.kind, tag.system, tag.flags & TAG_TX), (KIND_YSF, 0xFF, TAG_TX));
+        assert_eq!(decode_params(tag.kind, &tag.params), Params::Ysf(YsfChan { tx_dgid: 12, rx_dgid: 3, tx_vw: true }));
+        // emptied, the record goes
+        let e2 = me(std::slice::from_ref(&c), &ModeSettings::default(), &e1, HashMap::new);
+        assert!(kv::get_value(&e2, SETTING_KEY + 103).is_none());
     }
 
     #[test]
@@ -1029,7 +1164,7 @@ mod tests {
 
     #[test]
     fn the_unit_ids_round_trip_and_zero_removes_the_key() {
-        let s = ModeSettings { p25_unit_id: 3_100_001, nxdn_unit_id: 4242 };
+        let s = ModeSettings { p25_unit_id: 3_100_001, nxdn_unit_id: 4242, ..Default::default() };
         let e = me(&[], &s, &[], HashMap::new);
         assert_eq!(decode_settings(&e), s);
         assert_eq!(kv::get_value(&e, SETTING_KEY + 2), Some(&3_100_001u32.to_le_bytes()[..]));
