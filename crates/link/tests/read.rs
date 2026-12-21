@@ -204,3 +204,38 @@ fn a_held_reply_is_let_through_by_the_nudge() {
     plain.read_image(&mut |_, _| {}).unwrap();
     assert_eq!(radio.port_mut().requests, plain.port_mut().requests + 1, "one ping more, nothing sent twice");
 }
+
+/// Stop ends a read at its next block, and the same radio reads the whole image on the next try (a read opens no
+/// session, so nothing is left to close).
+#[test]
+fn a_stopped_read_ends_at_the_next_block_and_the_next_read_completes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let base = image();
+    let mut radio = Radio::new(FakeRadio::new(base.bytes()));
+    let stop = AtomicBool::new(false);
+    let mut seen = 0;
+    let r = radio.read_image_until(
+        &mut |done, _| {
+            seen = done;
+            if done == 3 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        },
+        &stop,
+    );
+    assert!(matches!(r, Err(LinkError::Stopped)), "stopped, not a failure");
+    assert_eq!(seen, 3, "no block was started after Stop");
+    let got = radio.read_image(&mut |_, _| {}).unwrap();
+    assert_eq!(got.bytes(), base.bytes());
+}
+
+/// A flag set before the first block reads nothing.
+#[test]
+fn a_read_stopped_before_it_starts_reads_no_block() {
+    use std::sync::atomic::AtomicBool;
+    let mut radio = Radio::new(FakeRadio::new(image().bytes()));
+    let mut steps = 0;
+    let r = radio.read_image_until(&mut |_, _| steps += 1, &AtomicBool::new(true));
+    assert!(matches!(r, Err(LinkError::Stopped)));
+    assert_eq!(steps, 0);
+}

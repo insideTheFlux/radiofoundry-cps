@@ -5,7 +5,9 @@
 
 use eframe::egui;
 use rfcps_core::Image;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 
 /// What a read learned about the radio besides its codeplug, for the ID database: whether its firmware reads a format C
 /// database (`None`: it did not say) and where its image ends.
@@ -24,7 +26,7 @@ pub enum Msg {
 }
 
 /// Reads a radio's codeplug on a new thread. The receiver gets progress and then the result.
-pub fn read_radio(port: String, ctx: egui::Context) -> Receiver<Msg> {
+pub fn read_radio(port: String, ctx: egui::Context, stop: Arc<AtomicBool>) -> Receiver<Msg> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let result = (|| {
@@ -33,10 +35,13 @@ pub fn read_radio(port: String, ctx: egui::Context) -> Receiver<Msg> {
                 format!("{e} (is it a RadioFoundry radio, switched on, on this port?)")
             })?;
             let img = radio
-                .read_image(&mut |done, total| {
-                    let _ = tx.send(Msg::Progress(done, total));
-                    ctx.request_repaint();
-                })
+                .read_image_until(
+                    &mut |done, total| {
+                        let _ = tx.send(Msg::Progress(done, total));
+                        ctx.request_repaint();
+                    },
+                    &stop,
+                )
                 .map_err(|e| e.to_string())?;
             // one VERSION request gives both the ID database format and the modes the radio runs
             let features = radio.features().ok();
