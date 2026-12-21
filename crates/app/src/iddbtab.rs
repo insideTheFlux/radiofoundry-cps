@@ -285,7 +285,7 @@ impl IdDbUi {
         let Some(path) = paths.into_iter().next() else { return };
         let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         match std::fs::read(&path) {
-            Ok(b) => self.load_users(&String::from_utf8_lossy(&b), name),
+            Ok(b) => self.load_users(&rfcps_core::csv::decode_text(&b), name),
             Err(e) => self.message = Some((format!("Could not read {}: {e}", path.display()), true)),
         }
     }

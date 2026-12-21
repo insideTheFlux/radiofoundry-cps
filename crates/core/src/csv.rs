@@ -18,6 +18,35 @@ use crate::records::{
 
 /// Rows of fields. The delimiter is the first of `,` `;` or tab found outside quotes in the first line (Excel writes `;`
 /// in locales with a decimal comma). A leading byte order mark is dropped; blank lines are skipped.
+/// A CSV file's text. UTF-8 when the bytes are valid UTF-8 (a leading byte order mark is dropped); else what a
+/// spreadsheet saves in the system's code page: GBK (Chinese) or Windows-1252 (Western), the same rules as the web
+/// editor's `decodeText`. A GB2312 character is two bytes of 0x80 and up, so in Chinese text such bytes come in even
+/// runs; an accented Latin letter usually stands alone among ASCII. The guess can be wrong for a Western file whose
+/// accented letters all sit in pairs.
+pub fn decode_text(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.strip_prefix('\u{FEFF}').unwrap_or(s).to_string();
+    }
+    let mut run = 0usize;
+    let mut paired = true;
+    for &b in bytes {
+        if b >= 0x80 {
+            run += 1;
+        } else {
+            if run % 2 == 1 {
+                paired = false;
+            }
+            run = 0;
+        }
+    }
+    if paired && run % 2 == 0 {
+        if let Some(s) = encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(bytes) {
+            return s.into_owned();
+        }
+    }
+    encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes).0.into_owned()
+}
+
 pub fn parse(text: &str) -> Vec<Vec<String>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let delim = sniff(text);
@@ -1645,6 +1674,21 @@ pub fn import_all(
 mod tests {
     use super::*;
     use crate::Image;
+
+    /// The web editor's test for the same rules (site/tests/csv.test.mjs, "decodeText").
+    #[test]
+    fn decode_text_reads_utf8_gbk_and_windows_1252() {
+        let zhongji = [0xD6u8, 0xD0, 0xBC, 0xCC]; // 中继 in GBK
+        let cat = |parts: &[&[u8]]| decode_text(&parts.concat());
+        assert_eq!(decode_text("\u{FEFF}Name\n中继 Café".as_bytes()), "Name\n中继 Café");
+        assert_eq!(cat(&[b"Name\n", &zhongji, b",438.25\n"]), "Name\n中继,438.25\n");
+        assert_eq!(cat(&[&zhongji]), "中继", "at the very end of the file");
+        assert_eq!(
+            cat(&[b"Caf", &[0xE9], b"\nZ", &[0xFC], b"rich,Ni", &[0xF1], b"o"]),
+            "Café\nZürich,Niño"
+        );
+        assert_eq!(cat(&[b"Ren", &[0xE9]]), "René");
+    }
 
     fn sample() -> Codeplug {
         let mut cp = Codeplug::decode(&Image::blank());

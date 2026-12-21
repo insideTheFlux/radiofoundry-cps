@@ -15,9 +15,7 @@ pub fn import_chirp_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, 
     let r = if chirp_img::is_chirp_img(&bytes) {
         chirp_img::import_chirp_img(cp, &bytes, "CHIRP")?
     } else {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
-        chirp::import_chirp(cp, &text, "CHIRP")?
+        chirp::import_chirp(cp, &csv::decode_text(&bytes), "CHIRP")?
     };
     let mut lines = vec![format!("Imported {} FM channel(s) in {} zone(s). The channels and zones that were here are replaced; contacts and settings are kept.", r.channels, r.zones)];
     lines.extend(r.notes.iter().map(|(n, c)| n.text(*c)));
@@ -50,8 +48,9 @@ pub fn import_csv_files(
 ) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
     for p in paths {
-        let text = std::fs::read_to_string(p)
-            .map_err(|e| format!("Could not read {}: {e}", p.display()))?;
+        let text = csv::decode_text(
+            &std::fs::read(p).map_err(|e| format!("Could not read {}: {e}", p.display()))?,
+        );
         let name = p.file_name().map_or_else(
             || p.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
@@ -232,6 +231,35 @@ mod tests {
         let mut again = Codeplug::decode(&Image::blank());
         import_csv_files(&mut again, &files).unwrap();
         assert_eq!(again.channels.len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A spreadsheet saves a CSV in the system's code page: GBK on a Chinese system, Windows-1252 on a Western one.
+    /// Such a file used to be refused as not UTF-8.
+    #[test]
+    fn a_chirp_file_saved_in_a_code_page_is_read() {
+        let dir = std::env::temp_dir().join(format!("rfcps-cp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cp = Codeplug::decode(&Image::blank());
+        let mut c = rfcps_core::records::Channel::new(1, 146_520_000, 146_520_000);
+        c.name = "ZZ".into();
+        cp.channels.push(c);
+        let p = dir.join("c.csv");
+        export_chirp_file(&cp, &p).unwrap();
+        let utf8 = std::fs::read(&p).unwrap();
+        let with = |name: &[u8]| {
+            let at = utf8.windows(2).position(|w| w == b"ZZ").unwrap();
+            [&utf8[..at], name, &utf8[at + 2..]].concat()
+        };
+        for (bytes, want) in [
+            (with(&[0xD6, 0xD0, 0xBC, 0xCC]), "中继"), // GBK
+            (with(&[b'C', b'a', b'f', 0xE9]), "Café"), // Windows-1252
+        ] {
+            std::fs::write(&p, bytes).unwrap();
+            let mut back = Codeplug::decode(&Image::blank());
+            import_chirp_file(&mut back, &p).unwrap();
+            assert_eq!(back.channels[0].name, want);
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
