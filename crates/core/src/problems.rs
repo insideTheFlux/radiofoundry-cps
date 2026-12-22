@@ -51,6 +51,18 @@ const ID_MAX: u32 = 0xFF_FFFF;
 /// The highest DMR ID a system's own ID may be (the settings area's `ID_MAX`).
 const ID_MAX_T3: u32 = 16_776_415;
 
+/// Whether PTT on a DMR channel has a target in the codeplug: its TX contact, else a contact of its RX group list that
+/// isn't private, as the radio picks it. Without one the radio calls talkgroup 9 (web editor, RadioFoundry #2141). A
+/// missing record is skipped in the list; a missing TX contact has its own warning.
+fn has_talk_target(cp: &Codeplug, c: &crate::records::Channel) -> bool {
+    c.contact != 0
+        || cp.rx_lists.iter().find(|l| c.rx_list != 0 && l.number == c.rx_list).is_some_and(|l| {
+            l.contacts
+                .iter()
+                .any(|n| cp.contacts.iter().any(|k| k.number == *n && k.call_type != CallType::Private))
+        })
+}
+
 /// Everything wrong or doubtful about a codeplug. `bands` are the radio's frequency ranges in Hz, when known.
 pub fn validate(cp: &Codeplug, bands: Option<&[(u64, u64)]>) -> Vec<Problem> {
     let mut out = Vec::new();
@@ -215,13 +227,13 @@ pub fn validate(cp: &Codeplug, bands: Option<&[(u64, u64)]>) -> Vec<Problem> {
                 "The color code is more than 15.".into(),
             );
         }
-        if c.mode == Mode::Dmr && c.contact == 0 && !c.rx_only {
+        if c.mode == Mode::Dmr && !has_talk_target(cp, c) && !c.rx_only {
             add(
                 warn,
                 Table::Channels,
                 n,
                 name,
-                "The DMR channel has no TX contact.".into(),
+                "The channel has no TX contact, so PTT calls talkgroup 9.".into(),
             );
         }
         match listen_band(c.rx_hz) {
@@ -756,7 +768,7 @@ mod tests {
     }
     use super::*;
     use crate::fields::put_freq;
-    use crate::records::{blank_channel, decode_channel, Contact, Zone};
+    use crate::records::{blank_channel, decode_channel, Contact, RxList, Zone};
 
     fn chan(n: u16, name: &str, rx: u64) -> crate::records::Channel {
         let mut b = blank_channel();
@@ -809,7 +821,7 @@ mod tests {
         assert!(m
             .iter()
             .any(|s| s.starts_with("DMR can't be received in the broadcast FM")));
-        assert!(m.contains(&"The DMR channel has no TX contact."));
+        assert!(m.contains(&NO_CONTACT));
         assert_eq!(
             m.iter()
                 .filter(|s| **s == "Another channel has the same name.")
@@ -817,6 +829,44 @@ mod tests {
             2
         );
         assert_eq!(error_count(&p), 3);
+    }
+
+    const NO_CONTACT: &str = "The channel has no TX contact, so PTT calls talkgroup 9.";
+
+    // The radio calls the first talkgroup of the channel's RX group list when it has no TX contact (RadioFoundry #2141).
+    #[test]
+    fn a_missing_tx_contact_is_warned_only_when_ptt_falls_back_to_talkgroup_9() {
+        let mut cp = cp();
+        for (number, call_type) in [(1, CallType::Private), (2, CallType::Group), (3, CallType::All)] {
+            cp.contacts.push(Contact { number, name: format!("C{number}"), id: 100 + u32::from(number), call_type, timeslot: 0 });
+        }
+        let mut c = chan(1, "Dmr", 446_000_000);
+        c.mode = Mode::Dmr;
+        cp.channels.push(c);
+        // the RX group list's contacts (9: a missing record), and whether the warning shows
+        for (contacts, warned) in [
+            (vec![], true),
+            (vec![1], true),
+            (vec![9], true),
+            (vec![2], false),
+            (vec![3], false),
+            (vec![9, 1, 2], false),
+        ] {
+            cp.rx_lists = vec![RxList { number: 1, name: "List".into(), contacts: contacts.clone() }];
+            cp.channels[0].rx_list = 1;
+            assert_eq!(msgs(&validate(&cp, None)).contains(&NO_CONTACT), warned, "{contacts:?}");
+        }
+        // no list, a TX contact, receive only, FM
+        cp.channels[0].rx_list = 0;
+        assert!(msgs(&validate(&cp, None)).contains(&NO_CONTACT));
+        cp.channels[0].contact = 1;
+        assert!(!msgs(&validate(&cp, None)).contains(&NO_CONTACT));
+        cp.channels[0].contact = 0;
+        cp.channels[0].rx_only = true;
+        assert!(!msgs(&validate(&cp, None)).contains(&NO_CONTACT));
+        cp.channels[0].rx_only = false;
+        cp.channels[0].mode = Mode::Fm;
+        assert!(!msgs(&validate(&cp, None)).contains(&NO_CONTACT));
     }
 
     #[test]
