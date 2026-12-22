@@ -357,7 +357,10 @@ impl App {
         f: impl FnOnce(&mut rfcps_core::Codeplug) -> Result<Vec<String>, String>,
     ) {
         if self.doc.is_none() {
-            self.doc = Some(Doc::from_image(Image::blank(), source.to_string()));
+            let mut d = Doc::from_image(Image::blank(), source.to_string());
+            // it did not come from a radio, so a write replaces what the radio holds (as for a new codeplug)
+            d.from_file = true;
+            self.doc = Some(d);
             self.doc_serial += 1;
         }
         let Some(doc) = &mut self.doc else { return };
