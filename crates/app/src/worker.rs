@@ -108,6 +108,27 @@ pub fn stamp() -> String {
     )
 }
 
+/// The file name a save proposes: the name of the image file that is open (`source`), or "codeplug" for one that came from
+/// a radio or is new, then the date and time, so a save doesn't land on an older one. A date an earlier save put at the
+/// end, here or in the web editor, is replaced.
+pub fn dated_name(source: &str, stamp: &str, end: &str) -> String {
+    let path = std::path::Path::new(source);
+    let is_image = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin"));
+    let stem = path.file_stem().filter(|_| is_image).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let mut name = stem.as_str();
+    // YYYYMMDD-HHMMSS, and the web editor's YYYY-MM-DD-HHMM
+    for date in ["-00000000-000000", "-0000-00-00-0000"] {
+        let at = name.len().saturating_sub(date.len());
+        let dated = name.is_char_boundary(at)
+            && name.len() >= date.len()
+            && name[at..].bytes().zip(date.bytes()).all(|(c, d)| if d == b'0' { c.is_ascii_digit() } else { c == d });
+        if dated {
+            name = &name[..at];
+        }
+    }
+    format!("{}-{stamp}{end}", if name.is_empty() { "codeplug" } else { name })
+}
+
 /// The ID database goes in a session of its own after the codeplug (iddb-compact.md 4.3). It is not part of the backup:
 /// it can be megabytes, and the radio keeps its own copy only until it is replaced. `cache` is the folder that keeps the
 /// last database written, so a refresh can go as patches of it (`iddb_cache`); `None` keeps none. Returns the blocks sent,
@@ -239,6 +260,23 @@ mod tests {
     use rfcps_core::iddb::{self, Options, Record};
     use rfcps_core::Image;
     use rfcps_link::{fake::FakeRadio, Radio};
+
+    #[test]
+    fn a_save_proposes_the_open_files_name_with_a_new_date() {
+        let name = |source| super::dated_name(source, "20261222-101500", ".bin");
+        // not from an image file
+        for source in ["", "new codeplug", "radio on /dev/ttyUSB0", "radio on COM3", "CSV import"] {
+            assert_eq!(name(source), "codeplug-20261222-101500.bin", "{source:?}");
+        }
+        assert_eq!(name("/home/u/Club radios.bin"), "Club radios-20261222-101500.bin");
+        // an earlier save's date goes, this editor's or the web editor's; other digits stay
+        assert_eq!(name("/home/u/club-20261221-235959.BIN"), "club-20261222-101500.bin");
+        assert_eq!(name("dm32-codeplug-2026-12-21-2359.bin"), "dm32-codeplug-20261222-101500.bin");
+        assert_eq!(name("-20261221-235959.bin"), "codeplug-20261222-101500.bin");
+        assert_eq!(name("field day 2026.bin"), "field day 2026-20261222-101500.bin");
+        assert_eq!(name("\u{4e2d}\u{7ee7}\u{53f0}\u{4e2d}\u{7ee7}\u{53f0}.bin"), "\u{4e2d}\u{7ee7}\u{53f0}\u{4e2d}\u{7ee7}\u{53f0}-20261222-101500.bin");
+        assert_eq!(super::dated_name("a.bin", "20261222-101500", "-chirp.csv"), "a-20261222-101500-chirp.csv");
+    }
 
     fn compact_image() -> Image {
         let recs: Vec<Record> = (1..=200).map(|i| Record { id: 5000 + i, text: format!("K{i}ABC Name {i}") }).collect();
