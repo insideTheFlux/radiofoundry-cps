@@ -158,8 +158,11 @@ pub fn import_stock_tyt_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<Strin
     Ok(lines)
 }
 
-/// Writes every table as a CSV file into `dir`.
-pub fn export_csv_folder(cp: &Codeplug, dir: &Path) -> Result<Vec<String>, String> {
+/// Writes every table as a CSV file into a new folder `name` in `parent`. The files have the same names in every export,
+/// and choosing a folder asks nothing about the files in it, so a folder that is there already is refused.
+pub fn export_csv_folder(cp: &Codeplug, parent: &Path, name: &str) -> Result<Vec<String>, String> {
+    let dir = &parent.join(name);
+    std::fs::create_dir(dir).map_err(|e| format!("Could not make the folder {}: {e}", dir.display()))?;
     let mut lines = Vec::new();
     for (name, text) in csv::export_all(cp) {
         let p = dir.join(name);
@@ -219,7 +222,15 @@ mod tests {
         assert!(lines[0].starts_with("Imported 1 FM channel"));
         let out = dir.join("csv");
         std::fs::create_dir_all(&out).unwrap();
-        export_csv_folder(&cp, &out).unwrap();
+        // files of an earlier export in the chosen folder are left alone, and so is an export of the same name
+        std::fs::write(out.join("channels.csv"), "mine").unwrap();
+        export_csv_folder(&cp, &out, "a-csv").unwrap();
+        assert_eq!(std::fs::read_to_string(out.join("channels.csv")).unwrap(), "mine");
+        std::fs::write(out.join("a-csv/zones.csv"), "mine").unwrap();
+        assert!(export_csv_folder(&cp, &out, "a-csv").unwrap_err().contains("a-csv"));
+        assert_eq!(std::fs::read_to_string(out.join("a-csv/zones.csv")).unwrap(), "mine");
+        let out = out.join("b-csv");
+        export_csv_folder(&cp, out.parent().unwrap(), "b-csv").unwrap();
         let files: Vec<_> = [
             "channels.csv",
             "contacts.csv",

@@ -285,7 +285,7 @@ impl App {
                 let Some(doc) = &self.doc else { return };
                 let (title, r) = match what {
                     Choose::ExportQdmr => ("Export qdmr codeplug", exchange::export_qdmr_file(&doc.cp, &first)),
-                    Choose::ExportCsv => ("Export CSV tables", exchange::export_csv_folder(&doc.cp, &first)),
+                    Choose::ExportCsv => ("Export CSV tables", exchange::export_csv_folder(&doc.cp, &first, &worker::dated_name(&doc.source, &worker::stamp(), "-csv"))),
                     _ => ("Export CHIRP CSV", exchange::export_chirp_file(&doc.cp, &first)),
                 };
                 self.finish_export(title, r);
@@ -421,7 +421,7 @@ impl App {
             return;
         }
         self.pick(Choose::ExportCsv, |d| {
-            d.set_title("Choose a folder for the CSV files").pick_folder().into_iter().collect()
+            d.set_title("Choose where to make the folder of CSV files").pick_folder().into_iter().collect()
         });
     }
 
