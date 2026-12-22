@@ -32,6 +32,8 @@ pub struct Flow {
     pub state: State,
     /// The records of the ID database this write sends, when the document changed it.
     iddb: Option<usize>,
+    /// The box that keeps the radio's own name, DMR ID and boot text, as last set: it stays for the next radio.
+    keep_identity: bool,
 }
 
 fn table_name(t: Table) -> &'static str {
@@ -49,7 +51,7 @@ fn table_name(t: Table) -> &'static str {
 
 impl Flow {
     pub fn new() -> Self {
-        Self { state: State::Idle, iddb: None }
+        Self { state: State::Idle, iddb: None, keep_identity: false }
     }
 
     pub fn busy(&self) -> bool {
@@ -74,6 +76,7 @@ impl Flow {
         let mut status = None;
         let mut next: Option<State> = None;
         let iddb = self.iddb;
+        let keep = &mut self.keep_identity;
         match &mut self.state {
             State::Idle => {}
             State::Confirm(changes, from_file, empty, ack) => {
@@ -88,6 +91,10 @@ impl Flow {
                     ui.add_space(8.0);
                     if *from_file {
                         ui.label("This codeplug was not read from the radio (it is from a file, new, or already written to another radio). The radio's codeplug will be replaced by it: whatever differs on the radio is overwritten (only those blocks are written).");
+                        ui.add_space(6.0);
+                        // Only here: a codeplug read from this radio already has its identity, and an edit of it is meant
+                        ui.checkbox(keep, "Keep this radio's name, DMR ID and boot text")
+                            .on_hover_text("To program one codeplug into several radios");
                     } else if changes.is_empty() {
                         ui.label(if iddb.is_some() { "No codeplug records changed." } else { "No records changed." });
                     } else {
@@ -150,6 +157,7 @@ impl Flow {
                             if d.from_file { None } else { Some(d.base.clone()) },
                             d.encoded(),
                             iddb.is_some(),
+                            d.from_file && *keep,
                             ctx.clone(),
                         );
                         next = Some(State::Running {
@@ -257,6 +265,11 @@ fn write_done_text(w: &crate::worker::WriteDone) -> String {
             w.backup.display()
         )
     }];
+    if let Some((name, id)) = &w.kept {
+        let name = if name.is_empty() { "none" } else { name };
+        let id = if *id == 0 { "none".to_string() } else { id.to_string() };
+        lines.push(format!("The radio kept its own name ({name}), DMR ID ({id}) and boot text."));
+    }
     if let Some(note) = &w.iddb_note {
         lines.push(note.clone());
     }
@@ -287,6 +300,46 @@ mod tests {
         assert!(matches!(f.state, State::Confirm(_, _, false, false)));
     }
 
+    const KEEP: &str = "Keep this radio's name, DMR ID and boot text";
+
+    /// The confirmation for `doc`, drawn; `click` ticks the box first. Returns whether the box shows.
+    fn confirm(f: Flow, mut doc: Doc, click: bool) -> (bool, Flow) {
+        use egui_kittest::kittest::Queryable;
+        let mut f = f;
+        f.request(&doc);
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, (f, doc): &mut (Flow, Doc)| {
+                f.show(&ui.ctx().clone(), "test port", Some(doc));
+            },
+            (f, { doc.generation += 1; doc }),
+        );
+        h.run();
+        let shown = h.query_by_label(KEEP).is_some();
+        if click {
+            h.get_by_label(KEEP).click();
+            h.run();
+        }
+        let keep = h.state().0.keep_identity;
+        (shown, Flow { state: State::Idle, iddb: None, keep_identity: keep })
+    }
+
+    #[test]
+    fn the_keep_identity_box_shows_only_for_a_codeplug_not_read_from_the_radio_and_stays_set() {
+        let doc = |from_file| {
+            let mut d = Doc::from_image(Image::blank(), "x".into());
+            d.from_file = from_file;
+            d
+        };
+        let (shown, f) = confirm(Flow::new(), doc(true), true);
+        assert!(shown && f.keep_identity);
+        // read from this radio: its name is an edit like any other, so there is no box
+        let (shown, f) = confirm(f, doc(false), false);
+        assert!(!shown);
+        // the next radio
+        let (shown, f) = confirm(f, doc(true), false);
+        assert!(shown && f.keep_identity);
+    }
+
     use crate::worker::WriteDone;
 
     fn done(blocks: usize) -> WriteDone {
@@ -295,6 +348,7 @@ mod tests {
             iddb_blocks: None,
             iddb_patched: 0,
             iddb_note: None,
+            kept: None,
             backup: "/home/u/RadioFoundry-CPS/backups/codeplug-20261212-012848-ttyUSB0.bin".into(),
         }
     }
@@ -317,6 +371,17 @@ mod tests {
         assert!(!lines[0].contains("backups"));
         assert!(lines[1].starts_with("Backup of the old codeplug: "));
         assert!(lines[1].ends_with("ttyUSB0.bin"));
+    }
+
+    #[test]
+    fn a_kept_identity_is_named_on_its_own_line() {
+        let mut w = done(1);
+        w.kept = Some(("N0CALL".into(), 3_100_123));
+        let t = write_done_text(&w);
+        assert_eq!(t.lines().count(), 3);
+        assert!(t.ends_with("The radio kept its own name (N0CALL), DMR ID (3100123) and boot text."));
+        w.kept = Some((String::new(), 0));
+        assert!(write_done_text(&w).ends_with("own name (none), DMR ID (none) and boot text."));
     }
 
     #[test]
