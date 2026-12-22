@@ -84,6 +84,22 @@ pub fn backup_dir() -> std::path::PathBuf {
     data_dir().join("backups")
 }
 
+/// Saves a backup as `<name>.bin` in `dir`, or `<name>-2.bin` and so on when that is taken: a backup never replaces
+/// another one, also with two writes in the same second. Returns the file it made.
+fn save_backup(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    let mut n = 1;
+    loop {
+        let path = dir.join(if n == 1 { format!("{name}.bin") } else { format!("{name}-{n}.bin") });
+        // create_new fails on a file that exists, so two running copies of the program can't pick the same name
+        match std::fs::File::create_new(&path).and_then(|mut f| f.write_all(bytes)) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(format!("could not save the backup {}: {e}", path.display())),
+        }
+    }
+}
+
 /// UTC date and time as `YYYYMMDD-HHMMSS`, for file names.
 pub fn stamp() -> String {
     let secs = std::time::SystemTime::now()
@@ -229,9 +245,7 @@ pub fn write_radio(
                 .next()
                 .unwrap_or("radio")
                 .to_string();
-            let backup = dir.join(format!("codeplug-{}-{name}.bin", stamp()));
-            std::fs::write(&backup, current.bytes())
-                .map_err(|e| format!("could not save the backup {}: {e}", backup.display()))?;
+            let backup = save_backup(&dir, &format!("codeplug-{}-{name}", stamp()), current.bytes())?;
             say(WriteMsg::Phase("Writing to the radio…".into()));
             let report = radio
                 .write_image(basis, &image, &mut |d, t| say(WriteMsg::Progress(d, t)))
@@ -276,6 +290,22 @@ mod tests {
         assert_eq!(name("field day 2026.bin"), "field day 2026-20261222-101500.bin");
         assert_eq!(name("\u{4e2d}\u{7ee7}\u{53f0}\u{4e2d}\u{7ee7}\u{53f0}.bin"), "\u{4e2d}\u{7ee7}\u{53f0}\u{4e2d}\u{7ee7}\u{53f0}-20261222-101500.bin");
         assert_eq!(super::dated_name("a.bin", "20261222-101500", "-chirp.csv"), "a-20261222-101500-chirp.csv");
+    }
+
+    #[test]
+    fn a_backup_never_replaces_another() {
+        let dir = std::env::temp_dir().join(format!("rfcps-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = "codeplug-20261222-101500-ttyUSB0";
+        for (bytes, file) in [(b"one", ""), (b"two", "-2"), (b"thr", "-3")] {
+            assert_eq!(super::save_backup(&dir, name, bytes).unwrap(), dir.join(format!("{name}{file}.bin")));
+        }
+        assert_eq!(std::fs::read(dir.join(format!("{name}.bin"))).unwrap(), b"one");
+        assert_eq!(std::fs::read(dir.join(format!("{name}-2.bin"))).unwrap(), b"two");
+        // a folder that isn't there is an error, not another try
+        assert!(super::save_backup(&dir.join("gone"), name, b"x").unwrap_err().contains("could not save the backup"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn compact_image() -> Image {
