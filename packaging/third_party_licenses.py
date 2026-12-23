@@ -39,10 +39,10 @@ def main() -> int:
     pkgs = {p["id"]: p for p in meta["packages"]}
     libs = sorted((pkgs[i] for i in seen if i not in members and pkgs[i].get("source")), key=lambda p: (p["name"], p["version"]))
     lines = [
-        "Third-party libraries in RadioFoundry CPS",
-        "=" * 41,
+        "Third-party libraries in the Unofficial RadioFoundry CPS",
+        "=" * 56,
         "",
-        "RadioFoundry CPS is MIT licensed (see LICENSE). It is built from the libraries below, each under its own license.",
+        "The Unofficial RadioFoundry CPS is MIT licensed (see LICENSE). It is built from the libraries below, each under its own license.",
         "The list is for the platform this package is for.",
         "",
         f"{len(libs)} libraries.",

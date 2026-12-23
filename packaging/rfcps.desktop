@@ -2,7 +2,7 @@
 Type=Application
 Name=RadioFoundry CPS
 GenericName=Codeplug editor
-Comment=Read, edit and write the codeplug of a RadioFoundry radio
+Comment=Unofficial editor: read, edit and write the codeplug of a RadioFoundry radio
 Exec=rfcps
 Icon=rfcps
 Terminal=false

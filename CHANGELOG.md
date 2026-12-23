@@ -1,5 +1,7 @@
 # Changes in the Unofficial RadioFoundry CPS
 
+This is an unofficial, independent editor. It is not made or released by the RadioFoundry project.
+
 ## 0.7.0
 
 **Please update if your radio holds a DMR ID database.** Versions 0.5.6 to 0.6.0 can erase its names (see Fixed).
