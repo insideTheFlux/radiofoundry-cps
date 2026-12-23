@@ -13,7 +13,8 @@ use rfcps_core::image::{Image, BLOCK, REGIONS, SETTINGS_AREA};
 use rfcps_core::kv;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 /// The VFO A record: the radio shows its live VFO there, so it can differ between two reads.
 const VFO_A: std::ops::Range<usize> = 0x7590..0x75C8;
@@ -26,6 +27,14 @@ pub struct WriteReport {
     pub stream_bytes: usize,
     /// Of the blocks written, how many went as patches of what the radio held (cps-fast.md 3.7).
     pub patched: usize,
+}
+
+/// The ID database a radio holds, before it is read: its header, the bytes to read and about how long that takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IddbSeen {
+    pub header: iddb::Header,
+    pub bytes: usize,
+    pub secs: u64,
 }
 
 /// A block to send, and the radio's bytes of it now when the host knows them (a patch is made against those).
@@ -251,6 +260,85 @@ impl<P: Read + Write> Radio<P> {
             stream_bytes: bytes,
             patched,
         })
+    }
+
+    /// Whether the radio still holds the codeplug it was read with (`image`), but for the VFO it is on and its own settings:
+    /// that it is the same radio, not another on the cable.
+    pub fn holds(&mut self, image: &Image) -> Result<bool> {
+        Ok(self.verify_with(image, false)?.is_empty())
+    }
+
+    /// An image with only the header block of the radio's ID database; `None` without a database this editor can read, or
+    /// with one that says it goes on past the radio's image.
+    fn iddb_head(&mut self) -> Result<Option<(Image, iddb::Header)>> {
+        let end = self.checked_info()?.image_end as usize;
+        let mut img = Image::blank();
+        let head = self.block_bytes(iddb::AREA1, false)?;
+        img.bytes_mut()[iddb::AREA1..iddb::AREA1 + BLOCK].copy_from_slice(&head);
+        let header = iddb::read_header(img.bytes());
+        Ok(header.filter(|_| iddb::extent(img.bytes()) <= end).map(|h| (img, h)))
+    }
+
+    /// What reading the ID database would take: only its header and a few blocks are read, for the speed. Blocks in `known`
+    /// (by address, `iddb_cache`) that the radio still holds need no reading.
+    pub fn iddb_seen(&mut self, known: &HashMap<usize, Vec<u8>>) -> Result<Option<IddbSeen>> {
+        let Some((img, header)) = self.iddb_head()? else { return Ok(None) };
+        let addrs = blocks_of(&iddb::ranges(img.bytes()));
+        let sums = self.sums_of(&addrs)?;
+        let to_read: Vec<usize> = addrs
+            .into_iter()
+            .filter(|a| !sums[a].1 && known_block(known.get(a).map(Vec::as_slice), sums[a].0).is_none())
+            .collect();
+        // from all over it: its index at the front packs smaller than the names, and reads faster
+        let n = to_read.len().min(5);
+        let t = Instant::now();
+        for i in 0..n {
+            self.block_bytes(to_read[(2 * i + 1) * to_read.len() / (2 * n)], false)?;
+        }
+        let each = t.elapsed().as_secs_f64() / n.max(1) as f64;
+        Ok(Some(IddbSeen { header, bytes: to_read.len() * BLOCK, secs: (each * to_read.len() as f64).ceil() as u64 }))
+    }
+
+    /// The radio's ID database, in an image that holds nothing else; `None` without one. `progress(done, total)` is called per
+    /// block; `stop` ends it with `LinkError::Stopped`.
+    pub fn read_iddb_until(
+        &mut self,
+        known: &HashMap<usize, Vec<u8>>,
+        progress: &mut dyn FnMut(usize, usize),
+        stop: &AtomicBool,
+    ) -> Result<Option<Image>> {
+        let Some((mut img, _)) = self.iddb_head()? else { return Ok(None) };
+        let ranges = iddb::ranges(img.bytes());
+        img.ensure(iddb::end(img.bytes()));
+        let addrs = blocks_of(&ranges);
+        let sums = self.sums_of(&addrs)?;
+        for (i, &a) in addrs.iter().enumerate() {
+            if stop.load(Ordering::Relaxed) {
+                return Err(LinkError::Stopped);
+            }
+            progress(i, addrs.len());
+            let (crc, blank) = sums[&a];
+            let block = match known_block(known.get(&a).map(Vec::as_slice), crc) {
+                Some(b) if !blank => b,
+                _ => self.block_bytes(a, blank)?,
+            };
+            // only the database's own bytes: what else is in its last block is the radio's
+            for &(s, e) in &ranges {
+                let (lo, hi) = (s.max(a), e.min(a + BLOCK));
+                if lo < hi {
+                    img.bytes_mut()[lo..hi].copy_from_slice(&block[lo - a..hi - a]);
+                }
+            }
+        }
+        progress(addrs.len(), addrs.len());
+        // rewritten meanwhile, or not whole: better none than half of one
+        let same = self.iddb_head()?.is_some_and(|(now, _)| {
+            now.view(iddb::AREA1, 0x20) == img.view(iddb::AREA1, 0x20)
+        });
+        if !same {
+            return Err(LinkError::Protocol("the ID database changed while it was read; read it again".into()));
+        }
+        Ok(Some(img))
     }
 
     /// The blocks of the ID database to send: each block its ranges touch where what the image says differs from

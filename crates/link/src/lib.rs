@@ -12,4 +12,4 @@ pub mod write;
 
 pub use fast::{Block, Info, Status, Sums};
 pub use radio::{open, port_names, ports, IddbAnswer, LinkError, PortInfo, Radio, Version};
-pub use write::WriteReport;
+pub use write::{IddbSeen, WriteReport};

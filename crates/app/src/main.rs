@@ -62,6 +62,11 @@ struct App {
     reading: Option<Receiver<Msg>>,
     /// Set by the Stop button; the read ends at its next block.
     read_stop: Arc<AtomicBool>,
+    /// The ID database being read, for the codeplug with this serial.
+    reading_iddb: Option<(Receiver<worker::IddbMsg>, u64)>,
+    /// The ID database the radio of the open codeplug holds and the codeplug doesn't: for which serial, and whether the
+    /// person is being asked about it.
+    iddb_on_radio: Option<(rfcps_link::IddbSeen, u64, bool)>,
     progress: (usize, usize),
     status: String,
     tab: Tab,
@@ -106,6 +111,9 @@ struct App {
     /// The window's context, for the chooser's thread to repaint it.
     ctx: Option<egui::Context>,
 }
+
+/// A read of the ID database that takes this many seconds or more is asked about, as in the web editor.
+const IDDB_ASK_SECS: u64 = 20;
 
 /// What replaces the open codeplug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +162,8 @@ impl App {
             doc: None,
             reading: None,
             read_stop: Arc::new(AtomicBool::new(false)),
+            reading_iddb: None,
+            iddb_on_radio: None,
             progress: (0, 0),
             status: "Open an image file, or read from a radio.".into(),
             tab: Tab::Channels,
@@ -194,17 +204,25 @@ impl App {
 
     fn poll_read(&mut self) {
         let Some(rx) = &self.reading else { return };
-        let mut done = None;
-        while let Ok(m) = rx.try_recv() {
+        let (mut done, mut seen) = (None, None);
+        // the thread is done when it lets go of its end, which can be after the codeplug came
+        let over = loop {
+            let m = match rx.try_recv() {
+                Ok(m) => m,
+                Err(e) => break e == TryRecvError::Disconnected,
+            };
             match m {
                 Msg::Facts(f) => self.radio_facts = f,
                 Msg::Version(v) => self.pending_version = v,
                 Msg::Progress(d, t) => self.progress = (d, t),
                 Msg::Done(r) => done = Some(r),
+                Msg::Iddb(s) => seen = Some(s),
             }
+        };
+        if over {
+            self.reading = None;
         }
         if let Some(r) = done {
-            self.reading = None;
             match r {
                 Ok(img) => {
                     let n = img.len();
@@ -223,6 +241,89 @@ impl App {
                 }
                 Err(e) => self.status = format!("Reading failed: {e}"),
             }
+        }
+        if let Some(s) = seen {
+            // a short read is made, a long one is asked about
+            let ask = s.secs >= IDDB_ASK_SECS;
+            self.iddb_on_radio = Some((s, self.doc_serial, ask));
+            if !ask {
+                self.reading = None;
+                self.start_iddb_read();
+            }
+        }
+    }
+
+    fn start_iddb_read(&mut self) {
+        let (Some(d), Some(ctx)) = (&self.doc, self.ctx.clone()) else { return };
+        self.progress = (0, 0);
+        self.read_stop = Arc::new(AtomicBool::new(false));
+        let rx = worker::read_iddb(self.port.clone(), d.base.clone(), ctx, self.read_stop.clone());
+        self.reading_iddb = Some((rx, self.doc_serial));
+        self.status = format!("Reading the DMR ID database from {}…", self.port);
+    }
+
+    fn poll_iddb(&mut self) {
+        // another codeplug, or this one written (the next radio may hold anything): the radio's is no longer offered
+        let gone = |d: &Doc| d.from_file;
+        if self.iddb_on_radio.as_ref().is_some_and(|o| o.1 != self.doc_serial) || self.doc.as_ref().is_none_or(gone) {
+            self.iddb_on_radio = None;
+        }
+        let Some((rx, serial)) = &self.reading_iddb else { return };
+        let mut done = None;
+        while let Ok(m) = rx.try_recv() {
+            match m {
+                worker::IddbMsg::Progress(d, t) => self.progress = (d, t),
+                worker::IddbMsg::Done(r) => done = Some(r),
+            }
+        }
+        let Some(r) = done else { return };
+        let mine = *serial == self.doc_serial;
+        self.reading_iddb = None;
+        let Some(doc) = self.doc.as_mut().filter(|_| mine) else { return };
+        self.status = match r {
+            Ok(Some(db)) if doc.take_iddb(&db) => {
+                self.iddb_on_radio = None;
+                let h = doc.cp.iddb.as_ref();
+                // firmware from before the compact format shows no names from one: a write sends it again as it reads it
+                if h.is_some_and(|h| h.format == b'C') && self.radio_facts.compact == Some(false) {
+                    doc.iddb_pending = true;
+                    "This radio's firmware can't read the compact ID database it holds. Write to radio sends it again in the format it reads.".into()
+                } else {
+                    format!("Read the codeplug and the DMR ID database ({} names).", h.map_or(0, |h| h.count))
+                }
+            }
+            Ok(Some(_)) => "The ID database was changed here meanwhile, so the radio's was not taken.".into(),
+            Ok(None) => {
+                self.iddb_on_radio = None;
+                "The radio has no DMR ID database any more.".into()
+            }
+            Err(e) if e == rfcps_link::LinkError::Stopped.to_string() => "The codeplug was read; the DMR ID database was not.".into(),
+            Err(e) => format!("The DMR ID database was not read: {e}."),
+        };
+    }
+
+    fn iddb_dialog(&mut self, ui: &mut egui::Ui) {
+        let Some((seen, _, true)) = &self.iddb_on_radio else { return };
+        let (mut read, mut skip) = (false, false);
+        let m = egui::Modal::new(egui::Id::unique("read_iddb")).show(ui.ctx(), |ui| {
+            ui.set_width(480.0);
+            ui.heading("Read the DMR ID database too?");
+            ui.add_space(6.0);
+            ui.label(iddbtab::on_radio_text(seen));
+            ui.label("You need it only to edit the database or to keep it in a saved file. Skipped, it stays on the radio as it is, and Write to radio leaves it alone. You can read it later on the ID Database tab.");
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                read = ui.add(theme::primary(ui, "Read ID database", 15.0)).clicked();
+                skip = ui.button("Skip").clicked();
+            });
+        });
+        if read || skip || m.should_close() {
+            if let Some(o) = &mut self.iddb_on_radio {
+                o.2 = false;
+            }
+        }
+        if read {
+            self.start_iddb_read();
         }
     }
 
@@ -634,8 +735,13 @@ impl App {
         }
     }
 
+    /// A read is running.
+    fn busy(&self) -> bool {
+        self.reading.is_some() || self.reading_iddb.is_some()
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        let busy = self.reading.is_some();
+        let busy = self.busy();
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new("RadioFoundry CPS")
@@ -829,7 +935,7 @@ impl App {
                 let read =
                     theme::primary(ui, "Read from radio", 17.0).min_size(egui::vec2(190.0, 44.0));
                 if ui
-                    .add_enabled(self.reading.is_none() && !self.port.is_empty(), read)
+                    .add_enabled(!self.busy() && !self.port.is_empty(), read)
                     .clicked()
                 {
                     self.start_read(&ui.ctx().clone());
@@ -883,6 +989,7 @@ impl App {
         ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |n| n.set_label("RadioFoundry CPS"));
         self.ctx = Some(ui.ctx().clone());
         self.poll_read();
+        self.poll_iddb();
         self.poll_chooser();
         if let Some(d) = &self.doc {
             let key = (self.doc_serial, d.generation);
@@ -980,6 +1087,7 @@ impl App {
             }
         }
         self.found_dialog(ui);
+        self.iddb_dialog(ui);
         let ctx = ui.ctx().clone();
         let port = self.port.clone();
         if let Some(msg) = self.flow.show(&ctx, &port, self.doc.as_mut()) {
@@ -1201,6 +1309,7 @@ impl App {
                 }
             }
         }
+        let mut read_iddb = false;
         egui::CentralPanel::default().show(ui, |ui| {
             if self.doc.is_none() {
                 self.welcome(ui);
@@ -1263,7 +1372,20 @@ impl App {
                         self.iddb.show_actions();
                     }
                 }
-                Tab::IdDb => iddbtab::show(ui, doc, &mut self.iddb, self.radio_facts),
+                Tab::IdDb => {
+                    // the database left on the radio, and a button that reads it
+                    if let Some((seen, _, false)) = self.iddb_on_radio.as_ref().filter(|_| self.reading_iddb.is_none() && !doc.iddb_pending) {
+                        ui.label(iddbtab::on_radio_text(seen));
+                        ui.horizontal(|ui| {
+                            read_iddb = ui.add_enabled(self.reading.is_none() && !self.flow.busy(), egui::Button::new("Read it from the radio")).clicked();
+                            if ui.button("Remove it from the radio").clicked() {
+                                self.iddb.ask_remove();
+                            }
+                        });
+                        ui.add_space(6.0);
+                    }
+                    iddbtab::show(ui, doc, &mut self.iddb, self.radio_facts);
+                }
                 Tab::Lists => lists::show(ui, &mut doc.cp, &mut self.list, self.tables.of(rfcps_core::bulk::Table::RxLists, self.doc_serial)),
                 Tab::Dtmf => dtmf::show(ui, &mut doc.cp, &mut self.dtmf, self.tables.of(rfcps_core::bulk::Table::Dtmf, self.doc_serial)),
                 Tab::Aprs => aprs::show(ui, &mut doc.cp, &mut self.aprs, self.tables.of(rfcps_core::bulk::Table::Aprs, self.doc_serial)),
@@ -1287,6 +1409,9 @@ impl App {
                 ui.ctx().request_repaint();
             }
         });
+        if read_iddb {
+            self.start_iddb_read();
+        }
     }
 }
 

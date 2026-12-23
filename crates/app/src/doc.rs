@@ -37,6 +37,9 @@ pub struct Doc {
     /// The ID database was changed here and the radio has not been sent it (an undo or redo of it sets this too: the
     /// radio may hold either state, and a write sends only the blocks that differ).
     pub iddb_pending: bool,
+    /// The image with the ID database the radio is known to have, as this codeplug counts it: none when the radio's was not
+    /// read. An undo back to it leaves nothing to send.
+    synced: Image,
     /// The firmware features of the radio this codeplug was read from (VERSION's `features=`), which say the channel
     /// modes it runs. `None` for a file, a new codeplug, or a radio that did not say: every mode is then offered.
     pub radio_features: Option<Vec<String>>,
@@ -47,7 +50,7 @@ impl Doc {
         // read from a radio, or a backup or file made from such a read: its database is not here
         rfcps_core::iddb::drop_hollow(&mut image);
         let cp = Codeplug::decode(&image);
-        let base_copy = image.clone();
+        let (base_copy, synced) = (image.clone(), image.clone());
         Self {
             source,
             base: image,
@@ -61,6 +64,7 @@ impl Doc {
             unsaved_at: None,
             from_file: false,
             iddb_pending: false,
+            synced,
             radio_features: None,
         }
     }
@@ -100,7 +104,7 @@ impl Doc {
         };
         if let Some(b) = snap.base {
             self.base = b;
-            self.iddb_pending = true;
+            self.iddb_pending = self.from_file || !same_iddb(&self.base, &self.synced);
         }
         self.last_push = None;
         self.generation += 1;
@@ -136,6 +140,28 @@ impl Doc {
         self.iddb_pending = true;
         self.generation += 1;
         r
+    }
+
+    /// Takes in the ID database read from the radio this codeplug came from (`db`, an image that holds only that). It is what
+    /// the radio has: no edit, nothing unsaved and nothing to write. Not after an edit of the database here.
+    pub fn take_iddb(&mut self, db: &Image) -> bool {
+        if self.iddb_pending || self.from_file {
+            return false;
+        }
+        for img in [&mut self.base, &mut self.saved, &mut self.synced] {
+            for (a, b) in rfcps_core::iddb::ranges(db.bytes()) {
+                img.ensure(b);
+                img.bytes_mut()[a..b].copy_from_slice(&db.bytes()[a..b]);
+            }
+        }
+        self.cp.iddb = rfcps_core::iddb::read_header(self.base.bytes());
+        for s in self.undo.iter_mut().chain(&mut self.redo) {
+            s.cp.iddb.clone_from(&self.cp.iddb);
+        }
+        self.dirty_at = None;
+        self.unsaved_at = None;
+        self.generation += 1;
+        true
     }
 
     /// The edited image: the model written onto the image it came from.
@@ -177,6 +203,7 @@ impl Doc {
     pub fn mark_saved(&mut self) {
         self.base = self.encoded();
         self.saved = self.base.clone();
+        self.synced = self.base.clone();
         self.dirty_at = None;
         self.unsaved_at = None;
         self.from_file = false;
@@ -196,6 +223,13 @@ impl Doc {
         self.saved = self.encoded();
         self.unsaved_at = None;
     }
+}
+
+fn same_iddb(a: &Image, b: &Image) -> bool {
+    let of = |i: &Image| -> Vec<Vec<u8>> {
+        rfcps_core::iddb::ranges(i.bytes()).into_iter().map(|(s, e)| i.bytes()[s.min(i.len())..e.min(i.len())].to_vec()).collect()
+    };
+    of(a) == of(b)
 }
 
 #[cfg(test)]
@@ -317,6 +351,28 @@ mod tests {
         assert!(!d.dirty() && !d.unsaved(), "offering it does not count as an edit");
         d.mark_saved();
         assert!(!d.from_file);
+    }
+
+    #[test]
+    fn undoing_a_change_of_the_id_database_leaves_nothing_to_send() {
+        // the radio has one that was not read: removing it here is a change to send, and undone it isn't
+        let mut d = doc();
+        d.change_iddb(rfcps_core::iddb::erase);
+        assert!(d.iddb_pending);
+        d.undo();
+        assert!(!d.iddb_pending, "else a write would erase the radio's");
+        put_db(&mut d, 3);
+        d.mark_saved();
+        put_db(&mut d, 5);
+        d.undo();
+        assert!(!d.iddb_pending);
+        d.redo();
+        assert!(d.iddb_pending);
+        // another radio may hold anything
+        d.mark_saved();
+        d.offer_next_radio();
+        d.undo();
+        assert!(d.iddb_pending);
     }
 
     #[test]

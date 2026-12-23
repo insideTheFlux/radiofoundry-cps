@@ -249,6 +249,11 @@ fn number(s: &str, default: u32) -> u32 {
 }
 
 impl IdDbUi {
+    /// Asks whether to remove the ID database, as its button does.
+    pub fn ask_remove(&mut self) {
+        self.confirm = Some(Confirm::Remove);
+    }
+
     fn selection(&self) -> Selection {
         Selection {
             // fetched users are the regions already
@@ -448,6 +453,13 @@ impl IdDbUi {
         }
         self.message = Some((m.join(" "), r.full > 0));
     }
+}
+
+/// What the radio holds and the codeplug doesn't.
+pub fn on_radio_text(s: &rfcps_link::IddbSeen) -> String {
+    let size = if s.bytes >= 1 << 20 { format!("{:.1} MB", s.bytes as f64 / f64::from(1 << 20)) } else { format!("{} KB", s.bytes.div_ceil(1024)) };
+    let time = if s.secs < 90 { format!("{} seconds", s.secs.max(1).div_ceil(5) * 5) } else { format!("{} minutes", s.secs.div_ceil(60)) };
+    format!("The radio holds a DMR ID database of {} names that was not read ({size} to read, about {time}).", s.header.count)
 }
 
 pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut IdDbUi, facts: RadioFacts) {

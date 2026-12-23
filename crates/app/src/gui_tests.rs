@@ -474,6 +474,76 @@ fn open_and_read_ask_before_they_throw_away_edits() {
     }
 }
 
+/// An image that holds only an ID database of `n` names, and what the radio would say of it.
+fn iddb_of(n: u32, secs: u64) -> (Image, rfcps_link::IddbSeen) {
+    use rfcps_core::iddb::{self, Record};
+    let recs: Vec<Record> = (1..=n).map(|i| Record { id: 3_100_000 + i, text: format!("K{i}ABC") }).collect();
+    let mut img = Image::blank();
+    iddb::write(&mut img, &recs, iddb::Options { format: b'C', ..Default::default() }).unwrap();
+    let header = iddb::read_header(img.bytes()).unwrap();
+    (img, rfcps_link::IddbSeen { header, bytes: 1_500_000, secs })
+}
+
+#[test]
+fn a_long_id_database_read_is_asked_about_and_can_be_made_later() {
+    let mut h = harness_with_channel(|_| {});
+    h.state_mut().doc.as_mut().unwrap().from_file = false;
+    let (db, seen) = iddb_of(700, 100);
+    // the read of the codeplug ends, and says what else the radio holds
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.state_mut().reading = Some(rx);
+    tx.send(worker::Msg::Iddb(seen)).unwrap();
+    drop(tx);
+    h.run();
+    assert!(!h.state().busy());
+    h.get_by_label("Read the DMR ID database too?");
+    h.get_by_label("The radio holds a DMR ID database of 700 names that was not read (1.4 MB to read, about 2 minutes).");
+    click(&mut h, "Skip");
+    assert!(h.query_by_label("Read the DMR ID database too?").is_none());
+    h.state_mut().tab = Tab::IdDb;
+    h.run();
+    h.get_by_label("Read it from the radio");
+    // removed from the radio without reading it; undone, it is offered again and nothing is sent
+    click(&mut h, "Remove it from the radio");
+    click(&mut h, "Remove");
+    assert!(h.state().doc.as_ref().unwrap().iddb_pending && h.query_by_label("Read it from the radio").is_none());
+    click(&mut h, "Undo");
+    assert!(!h.state().doc.as_ref().unwrap().iddb_pending);
+    h.get_by_label("Read it from the radio");
+    // read: it is part of the codeplug, and there is nothing to save or to write
+    let serial = h.state().doc_serial;
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.state_mut().reading_iddb = Some((rx, serial));
+    h.run();
+    assert!(disabled(&h, "Read from radio") && h.query_by_label("Read it from the radio").is_none());
+    tx.send(worker::IddbMsg::Done(Ok(Some(db)))).unwrap();
+    h.run();
+    h.get_by_label("Read the codeplug and the DMR ID database (700 names).");
+    h.get_by_label_contains("The codeplug holds a compact DMR ID database of 700 records");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(!d.unsaved() && !d.dirty() && !d.iddb_pending);
+    assert!(h.query_by_label("Read it from the radio").is_none());
+}
+
+#[test]
+fn the_radios_id_database_never_replaces_one_made_here_or_lands_in_another_codeplug() {
+    let mut h = harness_with_channel(|_| {});
+    h.state_mut().doc.as_mut().unwrap().from_file = false;
+    let deliver = |h: &mut H, serial: u64| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        h.state_mut().reading_iddb = Some((rx, serial));
+        tx.send(worker::IddbMsg::Done(Ok(Some(iddb_of(700, 1).0)))).unwrap();
+        h.run();
+    };
+    let serial = h.state().doc_serial;
+    deliver(&mut h, serial + 1);
+    assert!(h.state().doc.as_ref().unwrap().cp.iddb.is_none(), "read for another codeplug");
+    let mine = iddb_of(5, 1).0;
+    h.state_mut().doc.as_mut().unwrap().change_iddb(|img| *img = mine);
+    deliver(&mut h, serial);
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.iddb.as_ref().unwrap().count, 5);
+}
+
 #[test]
 fn unsaved_work_is_offered_at_the_next_start() {
     let dir = std::env::temp_dir().join(format!("rfcps-gui-drafts-{}", std::process::id()));

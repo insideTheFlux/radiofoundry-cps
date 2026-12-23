@@ -23,13 +23,49 @@ pub enum Msg {
     Version(Option<rfcps_link::Version>),
     Progress(usize, usize),
     Done(Result<Image, String>),
+    /// After `Done`: the ID database the radio holds, not read yet.
+    Iddb(rfcps_link::IddbSeen),
+}
+
+pub enum IddbMsg {
+    Progress(usize, usize),
+    /// The database in an image that holds nothing else; `None` when the radio has none any more.
+    Done(Result<Option<Image>, String>),
+}
+
+/// Reads the ID database of the radio on `port`, if it is the one that holds the codeplug `base`, on a new thread.
+pub fn read_iddb(port: String, base: Image, ctx: egui::Context, stop: Arc<AtomicBool>) -> Receiver<IddbMsg> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let result = (|| {
+            let mut radio = rfcps_link::open(&port).map_err(|e| e.to_string())?;
+            radio.ping().map_err(|e| e.to_string())?;
+            if !radio.holds(&base).map_err(|e| e.to_string())? {
+                return Err("the radio's codeplug is not the one that was read (another radio, or changed on the radio since). Read from the radio again first".to_string());
+            }
+            let end = radio.checked_info().map_err(|e| e.to_string())?.image_end;
+            let known = crate::iddb_cache::load(&data_dir(), end);
+            let mut progress = |d, t| {
+                let _ = tx.send(IddbMsg::Progress(d, t));
+                ctx.request_repaint();
+            };
+            let img = radio.read_iddb_until(&known, &mut progress, &stop).map_err(|e| e.to_string())?;
+            if let Some(i) = &img {
+                let _ = crate::iddb_cache::save(&data_dir(), end, i); // the next read or write is shorter
+            }
+            Ok(img)
+        })();
+        let _ = tx.send(IddbMsg::Done(result));
+        ctx.request_repaint();
+    });
+    rx
 }
 
 /// Reads a radio's codeplug on a new thread. The receiver gets progress and then the result.
 pub fn read_radio(port: String, ctx: egui::Context, stop: Arc<AtomicBool>) -> Receiver<Msg> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let result = (|| {
+        let result: Result<(), String> = (|| {
             let mut radio = rfcps_link::open(&port).map_err(|e| e.to_string())?;
             radio.ping().map_err(|e| {
                 format!("{e} (is it a RadioFoundry radio, switched on, on this port?)")
@@ -51,9 +87,19 @@ pub fn read_radio(port: String, ctx: egui::Context, stop: Arc<AtomicBool>) -> Re
             };
             let _ = tx.send(Msg::Facts(facts));
             let _ = tx.send(Msg::Version(version));
-            Ok(img)
+            // the codeplug is shown at once; a radio that can't say what database it holds is read without it
+            let _ = tx.send(Msg::Done(Ok(img)));
+            ctx.request_repaint();
+            let known = facts.end.map_or_else(Default::default, |end| crate::iddb_cache::load(&data_dir(), end as u32));
+            if let Ok(Some(seen)) = radio.iddb_seen(&known) {
+                let _ = tx.send(Msg::Iddb(seen));
+            }
+            Ok(())
         })();
-        let _ = tx.send(Msg::Done(result));
+        if let Err(e) = result {
+            let _ = tx.send(Msg::Done(Err(e)));
+        }
+        drop(tx);
         ctx.request_repaint();
     });
     rx

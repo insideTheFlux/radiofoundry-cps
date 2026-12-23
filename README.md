@@ -43,7 +43,7 @@ Items marked **(new)** are in the source here and not yet in the 0.6.0 download.
 **Reading and writing**
 
 - Reads a radio's codeplug over its programming cable or USB (the fast codeplug protocol), in under a second. A Stop button
-  ends a read **(new)**.
+  ends a read **(new)**. The radio's DMR ID database is read too; when that takes 20 seconds or more it asks first **(new)**.
 - Writes safely: a list of what will change, a backup of the radio's codeplug first, only the changed blocks, a refusal if the
   radio changed since it was read, and a read-back check. A backup never replaces another one **(new)**.
 - Puts one codeplug into several radios. A box in the write window keeps each radio's own name, DMR ID, P25 and NXDN unit IDs
@@ -114,7 +114,6 @@ that qdmr ignores (keys are never written).
 
 The web editor also has these:
 
-- Reading the radio's DMR ID database with the codeplug.
 - Playing a signaling tone on the computer.
 - Preparing the storage of a radio that comes straight from its original firmware.
 
