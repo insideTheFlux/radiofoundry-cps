@@ -1134,10 +1134,10 @@ fn an_aes_channel_picks_its_system_and_key_and_keeps_its_dmr_fields() {
     assert_eq!((t.kind, t.system, t.tx), (modes::KIND_AES, 0, true));
     assert_eq!(t.params, Params::Aes(modes::AesChan { key_id: None }));
     assert!(channel(&h).rx_only && channel(&h).mode == rfcps_core::records::Mode::Dmr);
-    // The DMR fields stay; the FM ones and APRS do not
+    // The DMR fields stay; the FM ones do not
     h.get_by_role_and_label(Role::ComboBox, "Color Code");
     h.get_by_role_and_label(Role::ComboBox, "TX Contact");
-    assert!(h.query_by_role_and_label(Role::ComboBox, "APRS").is_none());
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Squelch").is_none());
     pick(&mut h, "PI key ID", "Key 12");
     assert_eq!(channel(&h).tagged.as_ref().unwrap().params, Params::Aes(modes::AesChan { key_id: Some(12) }));
     pick(&mut h, "PI key ID", "None");
@@ -1735,8 +1735,14 @@ fn an_aprs_configuration_is_added_edited_used_by_a_channel_and_deleted() {
 
     // A channel picks it from the channel form.
     click_prefix(&mut h, "Channels");
-    pick(&mut h, "APRS", "APRS 1");
+    pick(&mut h, "APRS Configuration", "APRS 1");
     assert_eq!(channel(&h).aprs, 1);
+    // one field, on a channel of any mode, and a change of mode keeps the choice
+    for mode in ["DMR", "P25", "NXDN", "YSF", "DMR AES-256", "FM"] {
+        pick(&mut h, "Mode", mode);
+        h.get_by_role_and_label(Role::ComboBox, "APRS Configuration");
+        assert_eq!(channel(&h).aprs, 1, "{mode}");
+    }
     click(&mut h, "APRS  1"); // the tab, with its count
     h.get_by_label_contains("1 channel(s) use it");
 

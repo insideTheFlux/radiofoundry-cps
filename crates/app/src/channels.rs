@@ -650,9 +650,6 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
                     });
                 cb.response.labelled_by(l.id);
                 ui.end_row();
-                let l = ui.label("APRS");
-                aprs_combo(ui, c, choices, ("faprs", number)).labelled_by(l.id);
-                ui.end_row();
                 let l = ui.label("VOX Allowed");
                 ui.add_enabled(!rx_only, egui::Checkbox::new(&mut c.vox, "")).labelled_by(l.id);
                 ui.end_row();
@@ -669,14 +666,18 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
         dmr_group(ui, c, choices, false);
         sfr_group(ui, c);
     }
-    location_group(ui, c);
+    location_group(ui, c, choices);
 }
 
-/// The channel's fixed location. The coordinates show only with it on, and are kept when it is cleared.
-fn location_group(ui: &mut Ui, c: &mut Channel) {
+/// The channel's APRS configuration and its fixed location, on a channel of any mode as in the web editor. The coordinates
+/// show only with the fixed location on, and are kept when it is cleared.
+fn location_group(ui: &mut Ui, c: &mut Channel, choices: &Choices) {
     let number = c.number;
     group(ui, "Location");
     egui::Grid::new(("location", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
+        let l = ui.label("APRS Configuration");
+        aprs_combo(ui, c, choices, ("aprs", number)).labelled_by(l.id);
+        ui.end_row();
         let l = ui.label("Use Fixed Location");
         ui.checkbox(&mut c.use_location, "").labelled_by(l.id);
         ui.end_row();
@@ -725,7 +726,7 @@ fn zones_group(ui: &mut Ui, cp: &mut Codeplug, selected: Option<u16>) {
 }
 
 /// The DMR section of a channel: color code, timeslot, the talk target and the RX group list, the channel's own DMR ID,
-/// talkaround. A conventional AES channel keeps these (its record is DMR); it has no APRS or invalid-CRC fields here.
+/// talkaround. A conventional AES channel keeps these (its record is DMR); it has no invalid-CRC field here.
 fn dmr_group(ui: &mut Ui, c: &mut Channel, choices: &Choices, aes: bool) {
     let number = c.number;
     group(ui, "DMR");
@@ -757,11 +758,6 @@ fn dmr_group(ui: &mut Ui, c: &mut Channel, choices: &Choices, aes: bool) {
             let l = ui.label("TX Contact");
             contact_combo(ui, c, &choices.contacts, ("dcontact", number)).labelled_by(l.id);
             ui.end_row();
-            if !aes {
-                let l = ui.label("APRS");
-                aprs_combo(ui, c, choices, ("daprs", number)).labelled_by(l.id);
-                ui.end_row();
-            }
             let l = ui.label("RX Group List");
             let shown = if c.rx_list == 0 {
                 "none".to_string()

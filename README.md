@@ -58,6 +58,7 @@ Items marked **(new)** are in the source here and not yet in the 0.6.0 download.
 - Tables with Duplicate and Bulk Edit, a filter box **(new)** and sorting by a click on a column's heading **(new)**. Move up,
   Move down, Move to a number, Delete and Renumber work on every table, on all of the checked rows **(new)**; what names a
   moved record follows it.
+- An APRS configuration on a channel of any mode **(new)**.
 - A DMR channel's single frequency repeater settings, talker alias and beeps, and a channel's power saving, roaming site and
   fixed location **(new)**.
 - A Problems list with the web editor's checks. On a receive-only channel the transmit fields are grayed; tone fields have a
@@ -108,8 +109,13 @@ that qdmr ignores (keys are never written).
 
 The web editor also has these:
 
+- One table saved as a CSV file, and all of them as one `.zip` (here: a folder), and opening such a `.zip`.
 - A `codeplug.bin` for TFTP.
-- An APRS configuration on a channel of a mode other than FM and plain DMR.
+- The connected radio's model and firmware on the General tab.
+- Reading the radio's DMR ID database with the codeplug.
+- Playing a signaling tone on the computer.
+- Unsaved work kept when the program is closed.
+- Preparing the storage of a radio that comes straight from its original firmware.
 - Sorting on the Zones, RX Group Lists and APRS tabs.
 
 ## Screenshots
