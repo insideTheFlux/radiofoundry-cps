@@ -8,6 +8,7 @@
 use crate::radio::{LinkError, Radio, Result};
 use rfcps_core::image::{editor_blocks, read_blocks, Image, BLOCK, CODEPLUG_SPAN, FL};
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const CMD_CODEPLUG: u8 = 0x1C;
 const OP_INFO: u8 = 0;
@@ -243,11 +244,24 @@ impl<P: Read + Write> Radio<P> {
 
     /// Reads what the editor needs into an image (blank blocks as 0xFF). `progress(done, total)` is called per block.
     pub fn read_image(&mut self, progress: &mut dyn FnMut(usize, usize)) -> Result<Image> {
+        self.read_image_until(progress, &AtomicBool::new(false))
+    }
+
+    /// `read_image` that ends with `LinkError::Stopped` at the next block once `stop` is set. Reading changes nothing
+    /// on the radio and opens no session, so there is nothing to undo or close.
+    pub fn read_image_until(
+        &mut self,
+        progress: &mut dyn FnMut(usize, usize),
+        stop: &AtomicBool,
+    ) -> Result<Image> {
         self.checked_info()?;
         let blocks = read_blocks();
         let mut img = Image::from_bytes(&[]);
         debug_assert_eq!(img.len(), CODEPLUG_SPAN);
         for (i, &addr) in blocks.iter().enumerate() {
+            if stop.load(Ordering::Relaxed) {
+                return Err(LinkError::Stopped);
+            }
             progress(i, blocks.len());
             match self.codeplug_read_block(addr as u32)? {
                 Block::Blank => img.bytes_mut()[addr..addr + BLOCK].fill(0xFF),

@@ -35,7 +35,9 @@ use rfcps_core::problems::{self, Level, Problem, Table};
 use rfcps_core::Image;
 use rfcps_link::PortInfo;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
 use worker::Msg;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,6 +59,8 @@ struct App {
     port: String,
     doc: Option<Doc>,
     reading: Option<Receiver<Msg>>,
+    /// Set by the Stop button; the read ends at its next block.
+    read_stop: Arc<AtomicBool>,
     progress: (usize, usize),
     status: String,
     tab: Tab,
@@ -127,6 +131,7 @@ impl App {
             port,
             doc: None,
             reading: None,
+            read_stop: Arc::new(AtomicBool::new(false)),
             progress: (0, 0),
             status: "Open an image file, or read from a radio.".into(),
             tab: Tab::Channels,
@@ -184,6 +189,10 @@ impl App {
                     self.zone = 0;
                     self.status = format!("Read the codeplug from {} ({} bytes).", self.port, n);
                 }
+                // the worker passes errors on as text: a stopped read arrives as the link's own wording
+                Err(e) if e == rfcps_link::LinkError::Stopped.to_string() => {
+                    self.status = "Reading stopped. Nothing was read.".to_string();
+                }
                 Err(e) => self.status = format!("Reading failed: {e}"),
             }
         }
@@ -217,7 +226,12 @@ impl App {
 
     fn start_read(&mut self, ctx: &egui::Context) {
         self.progress = (0, 0);
-        self.reading = Some(worker::read_radio(self.port.clone(), ctx.clone()));
+        self.read_stop = Arc::new(AtomicBool::new(false));
+        self.reading = Some(worker::read_radio(
+            self.port.clone(),
+            ctx.clone(),
+            self.read_stop.clone(),
+        ));
         self.status = format!("Reading {}…", self.port);
     }
 
@@ -587,10 +601,18 @@ impl App {
         });
         if busy {
             let (d, t) = self.progress;
-            ui.add(
-                egui::ProgressBar::new(if t == 0 { 0.0 } else { d as f32 / t as f32 })
-                    .text(format!("{d}/{t} blocks")),
-            );
+            let stopping = self.read_stop.load(Ordering::Relaxed);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::ProgressBar::new(if t == 0 { 0.0 } else { d as f32 / t as f32 })
+                        .desired_width((ui.available_width() - 90.0).max(60.0))
+                        .text(format!("{d}/{t} blocks")),
+                );
+                let label = if stopping { "Stopping…" } else { "Stop" };
+                if ui.add_enabled(!stopping, egui::Button::new(label)).clicked() {
+                    self.read_stop.store(true, Ordering::Relaxed);
+                }
+            });
         }
     }
 
