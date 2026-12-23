@@ -126,6 +126,43 @@ fn the_import_and_export_menus_list_their_formats() {
 }
 
 #[test]
+fn a_signaling_tone_can_be_heard_before_it_is_written() {
+    use rfcps_core::kv::SigRecord;
+    let mut h = harness_on_general();
+    let set = |h: &mut H, steps: &[(u16, u16)]| {
+        let mut r = SigRecord::default();
+        for (i, (hz, ms)) in steps.iter().enumerate() {
+            (r.hz[i], r.ms[i]) = (*hz, *ms);
+        }
+        h.state_mut().doc.as_mut().unwrap().cp.general.keys.sig[0] = Some(r);
+        h.run();
+    };
+    let play = |h: &H| h.query_all_by_label_contains("Play the").next().map(|n| (n.accesskit_node().label().unwrap(), n.accesskit_node().is_disabled()));
+    assert!(play(&h).is_none(), "a tone that is not set has none");
+    set(&mut h, &[]);
+    let (label, off) = play(&h).unwrap();
+    assert!(off);
+    h.get_by_label("No steps: the standard sound");
+    set(&mut h, &[(1000, 100), (0, 50), (1500, 100)]);
+    h.get_by_label("Total 250 ms of 900 ms");
+    let before = h.state().doc.as_ref().unwrap().cp.clone();
+    click(&mut h, &label);
+    for _ in 0..200 {
+        if sound::state(&h.ctx) != sound::State::Playing {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(sound::state(&h.ctx), sound::State::Idle);
+    assert_eq!(h.state().doc.as_ref().unwrap().cp, before, "hearing it changes nothing");
+    set(&mut h, &[(1000, 600), (500, 600)]);
+    h.get_by_label("Total 1200 ms: the radio cuts it at 900 ms");
+    // every box is wide enough for four digits
+    let boxes: Vec<f32> = h.query_all_by_role_and_label(Role::TextInput, "1").map(|n| n.rect().width()).collect();
+    assert!(boxes.len() == 2 && boxes.iter().all(|w| *w >= 60.0), "{boxes:?}");
+}
+
+#[test]
 fn the_general_tab_shows_the_radio_last_read() {
     let mut h = harness_on_general();
     assert!(h.query_by_label("Radio last read").is_none());

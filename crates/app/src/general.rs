@@ -3,7 +3,7 @@
 
 //! The General tab: the radio's name and DMR ID, the call hang times and the boot text.
 
-use crate::theme;
+use crate::{sound, theme};
 use crate::widgets::{checked_text, name_edit};
 use eframe::egui::{self, RichText, Ui};
 use rfcps_core::kv::{self, SigRecord};
@@ -230,6 +230,43 @@ fn output_combo(ui: &mut Ui, label: &str, salt: (usize, &str), air: bool, value:
     r.labelled_by(l.id);
 }
 
+/// The chain as a picture (pitch against time), its length and a button that plays it on the computer.
+fn tone_preview(ui: &mut Ui, title: &str, r: &SigRecord) {
+    let p = theme::palette(ui);
+    let (steps, total, max) = (sound::steps(r), sound::total_ms(r), u32::from(kv::SIG_MS_MAX));
+    ui.horizontal(|ui| {
+        let state = sound::state(ui.ctx());
+        let b = egui::Button::new("Play");
+        let b = ui.add_enabled(!steps.is_empty() && state != sound::State::Playing, b);
+        let b = b.accessible_name(format!("Play the {}", title.to_lowercase())).on_hover_text("Plays it on this computer");
+        if b.on_disabled_hover_text("There is no step to play.").clicked() {
+            sound::play(ui.ctx(), r);
+        }
+        if total == 0 {
+            ui.label(RichText::new("No steps: the standard sound").color(p.muted));
+        } else if total > max {
+            ui.label(RichText::new(format!("Total {total} ms: the radio cuts it at {max} ms")).color(p.warn));
+        } else {
+            ui.label(RichText::new(format!("Total {total} ms of {max} ms")).color(p.muted));
+        }
+        if let sound::State::Failed(e) = state {
+            ui.label(RichText::new(e).color(p.warn));
+        }
+    });
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(360.0, 40.0), egui::Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("The {} as pitch over time, {total} ms", title.to_lowercase())));
+    let paint = ui.painter().with_clip_rect(rect);
+    paint.rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    let mut x = rect.left();
+    for (hz, ms) in steps {
+        let w = rect.width() * f32::from(ms) / max as f32;
+        let h = if hz == 0 { 2.0 } else { (rect.height() * f32::from(hz) / f32::from(kv::SIG_HZ_MAX)).max(3.0) };
+        let bar = egui::Rect::from_min_max(egui::pos2(x, rect.bottom() - h), egui::pos2((x + w - 1.0).max(x + 1.0), rect.bottom()));
+        paint.rect_filled(bar, 1.0, if hz == 0 { p.muted } else { p.accent });
+        x += w;
+    }
+}
+
 fn sig_event(ui: &mut Ui, event: usize, title: &str, rec: &mut Option<SigRecord>) {
     ui.add_space(6.0);
     let mut set = rec.is_some();
@@ -244,6 +281,7 @@ fn sig_event(ui: &mut Ui, event: usize, title: &str, rec: &mut Option<SigRecord>
             output_combo(ui, "In DMR", (event, "dmr"), air, &mut r.dmr);
             output_combo(ui, "In FM", (event, "fm"), air, &mut r.fm);
         });
+        tone_preview(ui, title, r);
         egui::Grid::new(("general_sig_steps", event))
             .num_columns(3)
             .spacing([12.0, 5.0])
@@ -258,9 +296,14 @@ fn sig_event(ui: &mut Ui, event: usize, title: &str, rec: &mut Option<SigRecord>
                         let id = egui::Id::unique(("general_sig_step", event, i, w));
                         let cur = if w == 0 { r.hz[i] } else { r.ms[i] };
                         let (max, unit) = if w == 0 { (kv::SIG_HZ_MAX, kv::SIG_HZ_UNIT) } else { (kv::SIG_MS_MAX, 10) };
-                        let (resp, v) = checked_text(ui, id, cur.to_string(), 70.0, |s| {
-                            s.trim().parse::<u16>().ok().filter(|v| *v <= max && v % unit == 0)
-                        });
+                        // given its width: a grid cell is only as wide as its heading at first, which cut "1400" to "14"
+                        let (resp, v) = ui
+                            .allocate_ui_with_layout(egui::vec2(78.0, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                checked_text(ui, id, cur.to_string(), 70.0, |s| {
+                                    s.trim().parse::<u16>().ok().filter(|v| *v <= max && v % unit == 0)
+                                })
+                            })
+                            .inner;
                         resp.labelled_by(l.id);
                         let _ = what;
                         if let Some(v) = v {

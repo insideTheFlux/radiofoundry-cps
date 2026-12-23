@@ -124,7 +124,6 @@ that qdmr ignores (keys are never written).
 
 The web editor also has these:
 
-- Playing a signaling tone on the computer.
 - Preparing the storage of a radio that comes straight from its original firmware.
 
 ## Screenshots
