@@ -19,6 +19,16 @@ build). Other RadioFoundry radios may work, since RadioFoundry's spec says the p
 | Windows 11 | Both radios, read and write (0.5.8; later versions not checked again) |
 | macOS | See [Download](#download) |
 
+## Warning: versions 0.5.6 to 0.6.0 can erase the names in a radio's DMR ID database
+
+If your radio holds a DMR ID database, **a second write in a row can wipe its names**, on the same radio or on the next one.
+Channels, zones, contacts and settings are not affected.
+
+- **What to do:** after each write, read the radio again (or open your file again) before you write again. One write after each
+  read is safe, and so is a radio without an ID database.
+- **If it happened:** the backups don't hold the database. Build it again on the ID Database tab, or in RadioFoundry's web editor.
+- **Fixed** in the source here, not yet in a release.
+
 ## What you should know
 
 - Writes only changed blocks, backup first. Other firmware untested.
