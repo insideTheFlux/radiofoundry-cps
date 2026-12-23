@@ -43,7 +43,9 @@ pub struct Doc {
 }
 
 impl Doc {
-    pub fn from_image(image: Image, source: String) -> Self {
+    pub fn from_image(mut image: Image, source: String) -> Self {
+        // read from a radio, or a backup or file made from such a read: its database is not here
+        rfcps_core::iddb::drop_hollow(&mut image);
         let cp = Codeplug::decode(&image);
         let base_copy = image.clone();
         Self {
@@ -315,6 +317,22 @@ mod tests {
         assert!(!d.dirty() && !d.unsaved(), "offering it does not count as an edit");
         d.mark_saved();
         assert!(!d.from_file);
+    }
+
+    #[test]
+    fn a_radio_read_without_its_id_database_never_offers_to_write_one() {
+        use rfcps_core::iddb::{self, Record};
+        let recs: Vec<Record> = (1..=3000).map(|i| Record { id: 1000 + i, text: format!("Name {i}") }).collect();
+        let mut radio = Image::blank();
+        iddb::write(&mut radio, &recs, iddb::Options { format: b'C', ..Default::default() }).unwrap();
+        let mut read = Image::blank();
+        read.bytes_mut()[iddb::AREA1..iddb::AREA1 + 0x1000].copy_from_slice(radio.view(iddb::AREA1, 0x1000));
+        let mut d = Doc::from_image(read, "radio on COM3".into());
+        assert!(d.cp.iddb.is_none() && !d.unsaved() && !d.dirty());
+        add_contact(&mut d, None);
+        d.mark_saved();
+        d.offer_next_radio();
+        assert!(!d.iddb_pending, "a second write would wipe the radio's names");
     }
 
     fn put_db(d: &mut Doc, n: u32) {

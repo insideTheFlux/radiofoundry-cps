@@ -354,6 +354,24 @@ pub fn tftp_file(image: &Image, end: usize) -> (Vec<u8>, usize) {
     (img.bytes()[..len].to_vec(), dropped)
 }
 
+/// Whether the image has a database's header without its names: what a read of a radio's codeplug brings, which takes the
+/// header's block only. Such a database must never be written: it would wipe the radio's.
+pub fn hollow(b: &[u8]) -> bool {
+    let top = extent(b);
+    let first = AREA1 + crate::image::BLOCK;
+    top > first && ranges(b).iter().all(|&(s, e)| b.get(s.max(first).min(e)..e.min(b.len())).is_none_or(|x| x.iter().all(|&v| v == 0xFF)))
+}
+
+/// Takes a header without names out of the image: the image then has no database, and a write leaves the radio's alone.
+/// Returns whether there was one.
+pub fn drop_hollow(image: &mut Image) -> bool {
+    let found = hollow(image.bytes());
+    if found {
+        image.bytes_mut()[AREA1..AREA1 + crate::image::BLOCK].fill(0xFF);
+    }
+    found
+}
+
 /// A database header this editor can't parse: the tag is there, but not a format, record size or count `read_header`
 /// takes. It can't be read or rebuilt, only removed (RadioFoundry's web editor offers the same).
 pub fn unreadable(b: &[u8]) -> bool {
@@ -405,6 +423,29 @@ mod tests {
 
     fn rec(id: u32, text: &str) -> Record {
         Record { id, text: text.into() }
+    }
+
+    #[test]
+    fn a_header_without_its_names_is_no_database() {
+        for format in [b'N', b'C'] {
+            for n in [1, 20, 3000, 60_000] {
+                let recs: Vec<Record> = (1..=n).map(|i| rec(i, "K1ABC Ann")).collect();
+                let mut whole = Image::blank();
+                write(&mut whole, &recs, Options { format, ..Default::default() }).unwrap();
+                assert!(!drop_hollow(&mut whole), "{n} names, whole");
+                assert_eq!(read_header(whole.bytes()).unwrap().count, n);
+                // what a read of the codeplug takes: the first block only
+                let mut read = Image::blank();
+                read.bytes_mut()[AREA1..AREA1 + 0x1000].copy_from_slice(whole.view(AREA1, 0x1000));
+                let more = extent(whole.bytes()) > AREA1 + 0x1000;
+                assert_eq!(drop_hollow(&mut read), more, "{n} names, header only");
+                assert_eq!(read_header(read.bytes()).is_none(), more);
+                if more {
+                    assert_eq!(read.bytes(), Image::blank().bytes());
+                }
+            }
+        }
+        assert!(!hollow(Image::blank().bytes()));
     }
 
     #[test]
