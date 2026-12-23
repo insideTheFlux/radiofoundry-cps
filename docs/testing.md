@@ -48,6 +48,9 @@ DMR AES-256 channels and systems have their own tests (`crates/core/tests/aes.rs
 
 An RX Only channel (or one with its RX in the air band or broadcast FM) has its TX frequency, TX timeout, TX tone, power, VOX and tone burst grayed and its table cells blank, with the values kept and back when RX Only is cleared, except a TX frequency left in a receive-only band by an import, which stays open to be corrected; the tone fields have a searchable list of the 50 CTCSS tones and 104 DCS codes (normal and inverted), as the web editor's (RadioFoundry #946); the TX timeout is a list (the radio's default, then 15 s steps to 3825 s) and a TX frequency typed in a receive-only band says why it is refused ("121.500 MHz is not a supported transmit frequency."); GUI tests cover all of these.
 
+The single frequency repeater settings of a DMR channel are covered too: each drop-down changes only its own bits of the two
+bytes, clearing the check box hides them and keeps them, and a role this editor has no name for is shown and kept.
+
 Channel modes (P25, NXDN and YSF conventional) are covered the same way: the GUI tests switch a channel's mode, edit its NAC,
 RAN, rate and squelch, flip RX Only (the tag's transmit flag), go back to FM, set the unit IDs and the YSF callsign (and a YSF channel's DG-IDs and voice) and show a channel of a
 mode this editor doesn't edit; the link tests write a tagged channel (its record, then its tag), follow a rename, drop the

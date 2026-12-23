@@ -643,6 +643,7 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
         );
     } else {
         dmr_group(ui, c, choices, false);
+        sfr_group(ui, c);
     }
 }
 
@@ -762,6 +763,56 @@ fn dmr_group(ui: &mut Ui, c: &mut Channel, choices: &Choices, aes: bool) {
                 ui.end_row();
             }
         });
+}
+
+/// The single frequency repeater settings of a plain DMR channel (open-firmware-cps.md 7.3.3). The radio reads them only
+/// with the flag set, so the rest shows only then; the bytes stay as they are when it is cleared.
+fn sfr_group(ui: &mut Ui, c: &mut Channel) {
+    let number = c.number;
+    group(ui, "Single Frequency Repeater");
+    egui::Grid::new(("sfr", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
+        let l = ui.label("Enabled");
+        ui.checkbox(&mut c.sfr, "").labelled_by(l.id);
+        ui.end_row();
+        if !c.sfr {
+            return;
+        }
+        // byte A: role bits 0-2, framing 3-4, inbound slot 5, hang time 6-7
+        let a = &mut c.sfr_a;
+        let roles = ["Off", "User of a Standard Repeater", "User of an ERDM Repeater", "Standard Repeater", "ERDM-Style Repeater"];
+        bits_combo(ui, "Role", ("sfrrole", number), a, 0, 7, &roles);
+        bits_combo(ui, "Outbound Framing", ("sfrframing", number), a, 3, 3, &["Automatic", "MS Sync", "TS1/TS2 Sync", "BS Sync"]);
+        bits_combo(ui, "Inbound Timeslot", ("sfrinbound", number), a, 5, 1, &["TS1", "TS2"]);
+        bits_combo(ui, "Hang Time", ("sfrhang", number), a, 6, 3, &["1 s", "2 s", "4 s", "none"]);
+        // byte B: bit 7 the outbound color code is set, bits 0-3 that color code
+        let b = &mut c.sfr_b;
+        bits_combo(ui, "Outbound Color Code", ("sfrccset", number), b, 7, 1, &["Same as the Channel", "Set Separately"]);
+        let codes: Vec<String> = (0..16).map(|n| n.to_string()).collect();
+        let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
+        bits_combo(ui, "Color Code Value", ("sfrcc", number), b, 0, 15, &codes);
+    });
+}
+
+/// A row with a drop-down for some bits of a byte: `names[n]` is value n. Only those bits change, and only on a pick, so
+/// a value without a name is shown as its number and kept.
+fn bits_combo(ui: &mut Ui, label: &str, salt: (&str, u16), byte: &mut u8, shift: u8, mask: u8, names: &[&str]) {
+    let l = ui.label(label);
+    let mut v = *byte >> shift & mask;
+    let was = v;
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(names.get(usize::from(v)).map_or(format!("#{v}"), |n| (*n).to_string()))
+        .width(220.0)
+        .show_ui(ui, |ui| {
+            for (n, name) in (0u8..).zip(names) {
+                ui.selectable_value(&mut v, n, *name);
+            }
+        })
+        .response
+        .labelled_by(l.id);
+    if v != was {
+        *byte = *byte & !(mask << shift) | v << shift;
+    }
+    ui.end_row();
 }
 
 /// A hex field of up to three digits (a NAC); the value is applied only when the text is one.

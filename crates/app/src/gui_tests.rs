@@ -1301,6 +1301,49 @@ fn accept_invalid_crc_is_a_dmr_channel_setting() {
     assert!(channel(&h).accept_bad_crc);
 }
 
+#[test]
+fn the_sfr_settings_are_edited_on_a_plain_dmr_channel() {
+    const SFR: &str = "Enabled";
+    let mut h = harness_with_channel_sized(|_| {}, 2000.0);
+    let there = |h: &H, role, label: &str| h.query_by_role_and_label(role, label).is_some();
+    assert!(!there(&h, Role::CheckBox, SFR), "an FM channel has none");
+    pick(&mut h, "Mode", "DMR");
+    assert!(there(&h, Role::CheckBox, SFR) && !there(&h, Role::ComboBox, "Role"), "the rest waits for the check box");
+    h.get_by_role_and_label(Role::CheckBox, SFR).click();
+    h.run();
+    pick(&mut h, "Role", "Standard Repeater");
+    pick(&mut h, "Outbound Framing", "BS Sync");
+    pick(&mut h, "Inbound Timeslot", "TS2");
+    pick(&mut h, "Hang Time", "4 s");
+    pick(&mut h, "Outbound Color Code", "Set Separately");
+    pick(&mut h, "Color Code Value", "5");
+    let c = channel(&h);
+    assert_eq!((c.sfr, c.sfr_a, c.sfr_b), (true, 3 | 3 << 3 | 1 << 5 | 2 << 6, 0x80 | 5));
+    // one field at a time: the others keep their bits
+    pick(&mut h, "Outbound Framing", "Automatic");
+    assert_eq!(channel(&h).sfr_a, 3 | 1 << 5 | 2 << 6);
+    // cleared, the settings are hidden but kept
+    h.get_by_role_and_label(Role::CheckBox, SFR).click();
+    h.run();
+    assert!(!there(&h, Role::ComboBox, "Role"));
+    let c = channel(&h);
+    assert_eq!((c.sfr, c.sfr_a, c.sfr_b), (false, 3 | 1 << 5 | 2 << 6, 0x85));
+}
+
+#[test]
+fn an_sfr_role_without_a_name_is_shown_and_kept() {
+    let tweak = |cp: &mut Codeplug| {
+        let c = &mut cp.channels[0];
+        c.mode = rfcps_core::records::Mode::Dmr;
+        (c.sfr, c.sfr_a) = (true, 6);
+    };
+    let mut h = harness_with_channel_sized(tweak, 2000.0);
+    h.run();
+    assert_eq!(h.get_by_role_and_label(Role::ComboBox, "Role").accesskit_node().value().as_deref(), Some("#6"));
+    pick(&mut h, "Hang Time", "2 s");
+    assert_eq!(channel(&h).sfr_a, 6 | 1 << 6);
+}
+
 // --- The file chooser runs on its own thread ---
 
 #[test]

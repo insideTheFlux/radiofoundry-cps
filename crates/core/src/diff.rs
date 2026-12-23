@@ -60,6 +60,10 @@ fn channel_fields(a: &Channel, b: &Channel) -> Vec<&'static str> {
         a.dmr_id != b.dmr_id || a.dmo != b.dmo,
         "DMR ID or direct mode",
     );
+    chk(
+        (a.sfr, a.sfr_a, a.sfr_b) != (b.sfr, b.sfr_a, b.sfr_b),
+        "single frequency repeater",
+    );
     v
 }
 
@@ -354,6 +358,17 @@ mod tests {
     fn identical_codeplugs_have_no_changes() {
         let (a, b) = two();
         assert!(changes(&a, &b).is_empty());
+    }
+
+    #[test]
+    fn the_sfr_settings_are_a_change() {
+        for set in [|c: &mut Channel| c.sfr = true, |c: &mut Channel| c.sfr_a = 3, |c: &mut Channel| c.sfr_b = 0x81] {
+            let (a, mut b) = two();
+            set(&mut b.channels[0]);
+            let c = changes(&a, &b);
+            assert_eq!(c.len(), 1);
+            assert_eq!(c[0].detail, "single frequency repeater");
+        }
     }
 
     #[test]
