@@ -31,14 +31,16 @@ pub const BOOT_TEXT: usize = EE + 0x7540;
 pub const IDENTITY: [(usize, usize); 2] = [(GENERAL, 12), (BOOT_TEXT, 32)];
 
 /// `want` with the identity of the radio that holds `have` in place of its own, so one codeplug can go into several
-/// radios. The bytes are copied as they are, as the web editor does.
-pub fn keep_identity(want: &crate::Image, have: &crate::Image) -> crate::Image {
+/// radios. The bytes are copied as they are, as the web editor does; the radio-wide P25 and NXDN unit IDs, which are
+/// records of the settings area, go with them. `Err` when that area has no room for them.
+pub fn keep_identity(want: &crate::Image, have: &crate::Image) -> Result<crate::Image, &'static str> {
     let mut out = want.clone();
     for (at, len) in IDENTITY {
         out.ensure(at + len);
         out.bytes_mut()[at..at + len].copy_from_slice(have.view(at, len));
     }
-    out
+    crate::modes::keep_unit_ids(out.bytes_mut(), have.bytes())?;
+    Ok(out)
 }
 pub const VFO: [usize; 2] = [EE + 0x7590, EE + 0x75C8];
 pub const LUCZ: usize = EE + 0x6000;

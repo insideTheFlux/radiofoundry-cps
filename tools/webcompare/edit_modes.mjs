@@ -44,4 +44,16 @@ ch(m, 7).params.rxDgid = 5;
 ch(m, 7).params.txVw = false;
 m.modeSettings[103] = { callsign: "W1AW-7" };
 save("modes3.bin", m);
+
+// 4: other unit IDs, name and boot text; then one codeplug into another radio, which keeps its identity (transport.js
+// keepIdentity). keepAB.bin: image A written to a radio that holds image B; image 0 is the starting one
+m = load(Uint8Array.from(b1));
+m.modeSettings[2] = { unitId: 3100002 };
+m.modeSettings[4] = { unitId: 0 };
+Object.assign(m.general, { radioName: "OTHER", dmrId: 3100456, bootLine1: "Radio B" });
+save("modes4.bin", m);
+const { keepIdentity } = await import(`${J}/transport.js`);
+const image = (n) => CodeplugImage.from(new Uint8Array(readFileSync(n ? `${out}/modes${n}.bin` : process.argv[2])));
+for (const [a, b] of [[1, 4], [4, 1], [2, 1], [1, 2], [1, 0], [0, 1]])
+	writeFileSync(`${out}/keep${a}${b}.bin`, Buffer.from(keepIdentity(image(a), image(b)).bytes));
 console.log("done");

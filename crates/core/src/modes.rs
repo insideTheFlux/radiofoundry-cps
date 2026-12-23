@@ -737,6 +737,50 @@ pub struct ModesIn<'a> {
     pub orphans: &'a [Vec<u8>],
 }
 
+/// The entries with these radio-wide unit IDs: a record that changes is written over the stored one, so bytes past the ID
+/// are kept, and 0 takes it away.
+fn unit_entries(mut entries: Vec<Entry>, p25: u32, nxdn: u16) -> Vec<Entry> {
+    let have = decode_settings(&entries);
+    let p25 = (have.p25_unit_id != p25).then(|| (KIND_P25, (p25 != 0).then(|| p25.to_le_bytes().to_vec())));
+    let nxdn = (have.nxdn_unit_id != nxdn).then(|| (KIND_NXDN, (nxdn != 0).then(|| nxdn.to_le_bytes().to_vec())));
+    for (kind, id) in [p25, nxdn].into_iter().flatten() {
+        let key = SETTING_KEY + u16::from(kind);
+        entries = match id {
+            None => kv::delete_value(&entries, key),
+            Some(id) => {
+                let mut v = grow(kv::get_value(&entries, key), id.len());
+                v[..id.len()].copy_from_slice(&id);
+                kv::set_value(&entries, key, &v)
+            }
+        };
+    }
+    entries
+}
+
+/// An image's radio-wide unit IDs replaced by those of the radio (`have`: its bytes), as the web editor's `keepUnitIds`
+/// does. A radio without one gets none: with the file's it would transmit another radio's ID. An image without a
+/// readable settings area is left alone (a write then keeps the radio's own area). `Err` when they don't fit.
+pub fn keep_unit_ids(bytes: &mut [u8], have: &[u8]) -> Result<(), &'static str> {
+    let area = kv::decode_area(bytes);
+    if area.state != kv::AreaState::Valid {
+        return Ok(());
+    }
+    let own = unit_ids(have);
+    let entries = kv::dedupe(&area.entries);
+    let out = unit_entries(entries.clone(), own.p25_unit_id, own.nxdn_unit_id);
+    if kv::put_entries(bytes, &entries, &out) {
+        Ok(())
+    } else {
+        Err("the codeplug's settings area has no room for this radio's P25 and NXDN unit IDs")
+    }
+}
+
+/// The radio-wide records an image holds; none when its settings area can't be read.
+pub fn unit_ids(bytes: &[u8]) -> ModeSettings {
+    let area = kv::decode_area(bytes);
+    decode_settings(if area.state == kv::AreaState::Valid { &area.entries } else { &[] })
+}
+
 /// The area's entries with the systems, the channels' tags and the kinds' radio-wide records in place of those stored. Another tag
 /// goes when no channel is at its number, or when its check is the name there or the name the image had there (2.4);
 /// else it is stale and kept. `base_names` gives the names the image the codeplug came from stores, by number.
@@ -819,27 +863,8 @@ pub fn mode_entries(
     }
 
     // The kinds' radio-wide records: written when a field changed; none when the unit ID is 0.
+    out = unit_entries(out, settings.p25_unit_id, settings.nxdn_unit_id);
     let have = decode_settings(&out);
-    if have.p25_unit_id != settings.p25_unit_id {
-        let key = SETTING_KEY + u16::from(KIND_P25);
-        if settings.p25_unit_id == 0 {
-            del(&mut out, key);
-        } else {
-            let mut v = grow(kv::get_value(&out, key), 4);
-            v[..4].copy_from_slice(&settings.p25_unit_id.to_le_bytes());
-            set(&mut out, key, &v);
-        }
-    }
-    if have.nxdn_unit_id != settings.nxdn_unit_id {
-        let key = SETTING_KEY + u16::from(KIND_NXDN);
-        if settings.nxdn_unit_id == 0 {
-            del(&mut out, key);
-        } else {
-            let mut v = grow(kv::get_value(&out, key), 2);
-            v[..2].copy_from_slice(&settings.nxdn_unit_id.to_le_bytes());
-            set(&mut out, key, &v);
-        }
-    }
     let call = settings.ysf_callsign.trim().to_ascii_uppercase();
     if have.ysf_callsign != call {
         let key = SETTING_KEY + u16::from(KIND_YSF);

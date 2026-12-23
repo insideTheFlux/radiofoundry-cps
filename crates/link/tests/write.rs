@@ -547,6 +547,50 @@ fn settle_takes_a_lost_first_reply_before_a_write() {
 }
 
 #[test]
+fn a_kept_identity_has_the_radio_s_p25_and_nxdn_unit_ids() {
+    use rfcps_core::records::keep_identity;
+    let with = |p25, nxdn, ars| {
+        let mut cp = Codeplug::decode(&image());
+        (cp.mode_settings.p25_unit_id, cp.mode_settings.nxdn_unit_id) = (p25, nxdn);
+        cp.mode_settings.ysf_callsign = if ars == Some(200) { "N0CALL".into() } else { String::new() };
+        cp.general.keys.ars_server = ars;
+        cp.encode(&Image::blank())
+    };
+    let units = |i: &Image| {
+        let s = Codeplug::decode(i).mode_settings;
+        (s.p25_unit_id, s.nxdn_unit_id)
+    };
+    let file = with(1111, 2222, Some(200));
+    // (the radio's own, the file's): a radio without one stays without, a file without one doesn't take the radio's away,
+    // and a radio with no settings area gets the file's area without its IDs
+    let none = with(0, 0, Some(200));
+    let cases = [
+        (with(3333, 4444, None), &file, (3333, 4444)),
+        (with(3333, 0, None), &file, (3333, 0)),
+        (image(), &file, (0, 0)),
+        (with(3333, 4444, None), &none, (3333, 4444)),
+    ];
+    for (own, file, expect) in cases {
+        let mut radio = Radio::new(FakeRadio::new(own.bytes()));
+        let current = radio.read_image(&mut |_, _| {}).unwrap();
+        let want = keep_identity(file, &current).unwrap();
+        radio.write_image(&current, &want, &mut |_, _| {}).unwrap();
+        let now = Image::from_bytes(fake(&mut radio).image());
+        assert_eq!(units(&now), expect);
+        // the file's other settings arrive
+        let cp = Codeplug::decode(&now);
+        assert_eq!((cp.general.keys.ars_server, cp.mode_settings.ysf_callsign.as_str()), (Some(200), "N0CALL"));
+    }
+    // a file without a settings area leaves the radio's as it is
+    let own = with(3333, 4444, Some(5));
+    let mut radio = Radio::new(FakeRadio::new(own.bytes()));
+    let current = radio.read_image(&mut |_, _| {}).unwrap();
+    let want = keep_identity(&image(), &current).unwrap();
+    radio.write_image(&current, &want, &mut |_, _| {}).unwrap();
+    assert_eq!(units(&Image::from_bytes(fake(&mut radio).image())), (3333, 4444));
+}
+
+#[test]
 fn one_codeplug_goes_into_two_radios_and_each_keeps_its_own_identity() {
     use rfcps_core::records::{decode_general, keep_identity};
     let mut cp = Codeplug::decode(&image());
@@ -561,7 +605,7 @@ fn one_codeplug_goes_into_two_radios_and_each_keeps_its_own_identity() {
         own.general.boot_line1 = boot.into();
         let mut radio = Radio::new(FakeRadio::new(own.encode(&Image::blank()).bytes()));
         let current = radio.read_image(&mut |_, _| {}).unwrap();
-        let want = keep_identity(&file, &current);
+        let want = keep_identity(&file, &current).unwrap();
         radio.write_image(&current, &want, &mut |_, _| {}).unwrap();
         let now = Image::from_bytes(fake(&mut radio).image());
         let g = decode_general(now.bytes());
@@ -572,7 +616,7 @@ fn one_codeplug_goes_into_two_radios_and_each_keeps_its_own_identity() {
         assert_eq!(Codeplug::decode(&now).channels[0].name, "Shared");
         // a second write of the same finds nothing to change
         let current = radio.read_image(&mut |_, _| {}).unwrap();
-        let want = keep_identity(&file, &current);
+        let want = keep_identity(&file, &current).unwrap();
         assert_eq!(radio.write_image(&current, &want, &mut |_, _| {}).unwrap().blocks, 0);
     }
 }
