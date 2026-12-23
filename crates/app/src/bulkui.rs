@@ -167,7 +167,7 @@ impl TableState {
     }
 }
 
-/// A column's heading: a click sorts the rows by it, a second one the other way round, a third puts them back in their
+/// A column's heading, with arrows that say it can be clicked: a click sorts the rows by it, a second one the other way round, a third puts them back in their
 /// own order.
 pub fn heading(ui: &mut Ui, st: &mut TableState, col: usize, title: &str) {
     let sorted = st.sort.filter(|s| s.0 == col).map(|s| s.1);
@@ -176,16 +176,38 @@ pub fn heading(ui: &mut Ui, st: &mut TableState, col: usize, title: &str) {
         Some(false) => ", ascending",
         Some(true) => ", descending",
     };
-    let r = ui
-        .add(egui::Button::new(egui::RichText::new(title).strong()).frame(false))
-        .on_hover_text("Sort by this column")
-        .accessible_name(format!("Sort by {title}{state}"));
-    if let Some(down) = sorted {
-        // drawn: the program's font has no such arrow
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 6.0), egui::Sense::hover());
-        let (base, tip) = if down { (rect.top(), rect.bottom()) } else { (rect.bottom(), rect.top()) };
-        let points = vec![egui::pos2(rect.left(), base), egui::pos2(rect.right(), base), egui::pos2(rect.center().x, tip)];
-        ui.painter().add(egui::Shape::convex_polygon(points, ui.visuals().strong_text_color(), egui::Stroke::NONE));
+    let p = crate::theme::palette(ui);
+    let text = egui::WidgetText::from(egui::RichText::new(title).strong()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    // the title, a gap and the arrows, which take the same room in every state so the title never moves
+    const ARROW: egui::Vec2 = egui::vec2(7.0, 4.0);
+    let size = egui::vec2(text.size().x + 5.0 + ARROW.x, text.size().y.max(2.0 * ARROW.y + 2.0));
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Sort by {title}{state}")));
+    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click to sort");
+    let bright = ui.visuals().strong_text_color();
+    let lit = r.hovered() || r.has_focus();
+    let at = egui::pos2(rect.left(), rect.center().y - text.size().y / 2.0);
+    ui.painter().galley_with_override_text_color(at, text, if lit { p.accent } else { bright });
+    // drawn: the program's font has no such arrows. Both, faint, on a column that isn't sorted; the one it is sorted by
+    let arrow = |y: f32, down: bool, color: egui::Color32| {
+        let (left, right) = (rect.right() - ARROW.x, rect.right());
+        let (base, tip) = if down { (y, y + ARROW.y) } else { (y + ARROW.y, y) };
+        let points = vec![egui::pos2(left, base), egui::pos2(right, base), egui::pos2((left + right) / 2.0, tip)];
+        ui.painter().add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
+    };
+    let y = rect.center().y;
+    match sorted {
+        Some(down) => arrow(y - ARROW.y / 2.0, down, if lit { p.accent } else { bright }),
+        None => {
+            let color = if lit { p.accent } else { p.muted.gamma_multiply(0.6) };
+            arrow(y - ARROW.y - 1.0, false, color);
+            arrow(y + 1.0, true, color);
+        }
     }
     if r.clicked() {
         st.sort = match sorted {
