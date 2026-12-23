@@ -80,7 +80,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
             if ui.add_enabled(can, egui::Button::new(label)).clicked() {
                 if let Some(n) = at.and_then(|i| cp.move_channel(i, up)) {
                     *selected = Some(n);
-                    st.refilter();
+                    st.moved();
                 }
             }
         }
@@ -135,29 +135,33 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
     });
 }
 
-/// The text a channel's row shows, for the filter: the mode by its short and its full name, and no text where a field does
-/// not apply.
+/// The text a channel's row shows, column by column and blank where a field does not apply, then the mode's full name.
 fn row_text(c: &Channel, contacts: &HashMap<u16, &str>) -> Vec<String> {
     let mhz = |hz: u64| format!("{:.5}", hz as f64 / 1e6);
-    let mut v = vec![c.number.to_string(), c.name.clone(), mhz(c.rx_hz), mode_text(c), c.rx_tone.clone()];
-    if c.kind() != 0 {
-        v.push(modes::kind_label(c.kind()).to_string());
-    }
-    if !tx_freq_locked(c) {
-        v.push(mhz(c.tx_hz));
-    }
-    if !rx_only_shown(c) {
-        v.extend([power_name(c.power), c.tx_tone.clone()]);
-    }
-    if c.mode == Mode::Dmr && c.contact != 0 {
-        v.push(contacts.get(&c.contact).map_or_else(|| format!("#{}", c.contact), |n| (*n).to_string()));
-    }
-    v
+    let when = |on: bool, text: String| if on { text } else { String::new() };
+    let contact = contacts.get(&c.contact).map_or_else(|| format!("#{}", c.contact), |n| (*n).to_string());
+    vec![
+        c.number.to_string(),
+        c.name.clone(),
+        mhz(c.rx_hz),
+        when(!tx_freq_locked(c), mhz(c.tx_hz)),
+        mode_text(c),
+        when(!rx_only_shown(c), power_name(c.power)),
+        c.rx_tone.clone(),
+        when(!rx_only_shown(c), c.tx_tone.clone()),
+        when(c.mode == Mode::Dmr && c.contact != 0, contact),
+        when(c.kind() != 0, modes::kind_label(c.kind()).to_string()),
+    ]
 }
 
 fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &Choices, st: &mut TableState) {
     let contacts: HashMap<u16, &str> = choices.contacts.iter().map(|(n, name)| (*n, name.as_str())).collect();
-    let view = st.shown(cp.channels.len(), |i| row_text(&cp.channels[i], &contacts));
+    let view = st.shown(
+        cp.channels.len(),
+        |i| row_text(&cp.channels[i], &contacts),
+        // the power by its level, not by its name
+        |i, col| (col == 5 && !rx_only_shown(&cp.channels[i])).then(|| f64::from(cp.channels[i].power)),
+    );
     bulkui::no_match(ui, view.len(), cp.channels.len());
     let height = ui.available_height();
     egui::ScrollArea::horizontal()
@@ -184,7 +188,7 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                         let all: Vec<u16> = view.iter().map(|&i| cp.channels[i].number).collect();
                         bulkui::all_check(ui, st, &all);
                     });
-                    for t in [
+                    for (col, t) in [
                         "#",
                         "Name",
                         "RX MHz",
@@ -194,10 +198,11 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                         "RX Tone",
                         "TX Tone",
                         "TX Contact",
-                    ] {
-                        h.col(|ui| {
-                            ui.strong(t);
-                        });
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        h.col(|ui| bulkui::heading(ui, st, col, t));
                     }
                 })
                 .body(|body| {

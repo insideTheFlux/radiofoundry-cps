@@ -21,8 +21,31 @@ pub struct TableState {
     len: usize,
     /// The filter box's text; empty shows every row.
     filter: String,
-    /// The filter and the table's length the rows were last picked for, and those rows.
-    seen: (String, usize, BTreeSet<usize>),
+    /// The column the rows are sorted by, and whether the other way round; none: in their own order.
+    sort: Option<(usize, bool)>,
+    /// What the rows were last picked and sorted for, and those rows in order.
+    seen: (Picked, Vec<usize>),
+}
+
+/// The filter, the table's length and the sorting.
+type Picked = (String, usize, Option<(usize, bool)>);
+
+/// What a cell sorts by: a blank one first, then numbers, then text in either case.
+#[derive(PartialEq, PartialOrd)]
+enum Key {
+    Blank,
+    Number(f64),
+    Text(String),
+}
+
+impl Key {
+    fn of(cell: &str) -> Key {
+        let number = || cell.parse::<f64>().ok().filter(|_| cell.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
+        match cell {
+            "" => Key::Blank,
+            _ => number().map_or_else(|| Key::Text(cell.to_lowercase()), Key::Number),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -76,27 +99,52 @@ impl TableState {
         self.filter.clear();
     }
 
-    /// The positions of the rows to draw: those with the filter's text in one of their cells, in either case, as in the
-    /// web editor. `cells` gives the text a row shows. A row once shown stays until the filter or the table's length
-    /// changes: an edit is taken as it is typed, and no row may go or move under the box that is typed in.
-    pub fn shown(&mut self, len: usize, cells: impl Fn(usize) -> Vec<String>) -> Vec<usize> {
+    /// The positions of the rows to draw, in order: those with the filter's text in one of their cells, in either case,
+    /// sorted by the column picked, as in the web editor. `cells` gives the text a row shows, column by column (more may
+    /// follow, for the filter only); `rank` a column's number to sort by where its text does not say it. The rows stay as
+    /// they are until the filter, the sorting or the table's length changes: an edit is taken as it is typed, and no row
+    /// may go or move under the box that is typed in.
+    pub fn shown(&mut self, len: usize, cells: impl Fn(usize) -> Vec<String>, rank: impl Fn(usize, usize) -> Option<f64>) -> Vec<usize> {
         let f = self.filter.trim().to_lowercase();
-        if f.is_empty() {
-            self.refilter();
+        if f.is_empty() && self.sort.is_none() {
+            self.seen = Default::default();
             return (0..len).collect();
         }
-        if self.seen.0 != f || self.seen.1 != len {
-            self.seen = (f.clone(), len, BTreeSet::new());
+        let matches = |i: usize| f.is_empty() || cells(i).iter().any(|c| c.to_lowercase().contains(&f));
+        let now = (f.clone(), len, self.sort);
+        if self.seen.0 != now {
+            let mut rows: Vec<usize> = (0..len).filter(|&i| matches(i)).collect();
+            if let Some((col, down)) = self.sort {
+                let key = |i: usize| match rank(i, col) {
+                    Some(n) => Key::Number(n),
+                    None => Key::of(cells(i).get(col).map_or("", String::as_str)),
+                };
+                let mut keyed: Vec<(Key, usize)> = rows.iter().map(|&i| (key(i), i)).collect();
+                keyed.sort_by(|a, b| {
+                    let o = a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal);
+                    if down { o.reverse() } else { o }
+                });
+                rows = keyed.into_iter().map(|(_, i)| i).collect();
+            }
+            self.seen = (now, rows);
+        } else {
+            // a row an edit made match joins the others
+            let rows = &mut self.seen.1;
+            let more: Vec<usize> = (0..len).filter(|i| !rows.contains(i) && matches(*i)).collect();
+            if !more.is_empty() {
+                rows.extend(more);
+                if self.sort.is_none() {
+                    rows.sort_unstable();
+                }
+            }
         }
-        let was = &self.seen.2;
-        let view: Vec<usize> =
-            (0..len).filter(|i| was.contains(i) || cells(*i).iter().any(|c| c.to_lowercase().contains(&f))).collect();
-        self.seen.2 = view.iter().copied().collect();
-        view
+        self.seen.1.clone()
     }
 
-    /// Runs the filter anew, for records that changed places.
-    pub fn refilter(&mut self) {
+    /// For records that changed places: they are shown in their own order again, as in the web editor, and the filter
+    /// runs anew.
+    pub fn moved(&mut self) {
+        self.sort = None;
         self.seen = Default::default();
     }
 
@@ -106,6 +154,35 @@ impl TableState {
         } else {
             self.checked.iter().copied().collect()
         }
+    }
+}
+
+/// A column's heading: a click sorts the rows by it, a second one the other way round, a third puts them back in their
+/// own order.
+pub fn heading(ui: &mut Ui, st: &mut TableState, col: usize, title: &str) {
+    let sorted = st.sort.filter(|s| s.0 == col).map(|s| s.1);
+    let state = match sorted {
+        None => "",
+        Some(false) => ", ascending",
+        Some(true) => ", descending",
+    };
+    let r = ui
+        .add(egui::Button::new(egui::RichText::new(title).strong()).frame(false))
+        .on_hover_text("Sort by this column")
+        .accessible_name(format!("Sort by {title}{state}"));
+    if let Some(down) = sorted {
+        // drawn: the program's font has no such arrow
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 6.0), egui::Sense::hover());
+        let (base, tip) = if down { (rect.top(), rect.bottom()) } else { (rect.bottom(), rect.top()) };
+        let points = vec![egui::pos2(rect.left(), base), egui::pos2(rect.right(), base), egui::pos2(rect.center().x, tip)];
+        ui.painter().add(egui::Shape::convex_polygon(points, ui.visuals().strong_text_color(), egui::Stroke::NONE));
+    }
+    if r.clicked() {
+        st.sort = match sorted {
+            None => Some((col, false)),
+            Some(false) => Some((col, true)),
+            Some(true) => None,
+        };
     }
 }
 

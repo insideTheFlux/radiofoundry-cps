@@ -1466,6 +1466,76 @@ fn pick_all_takes_the_rows_shown_and_a_new_channel_clears_the_filter() {
     assert_eq!(channel_rows(&h), [1, 2, 3, 4]);
 }
 
+/// The channels in the table from top to bottom.
+fn channel_order(h: &H) -> Vec<u16> {
+    let y = |n: &u16| h.get_by_role_and_label(Role::TextInput, &format!("Name, channel {n}")).rect().top();
+    let mut rows = channel_rows(h);
+    rows.sort_by(|a, b| y(a).total_cmp(&y(b)));
+    rows
+}
+
+#[test]
+fn a_heading_sorts_the_rows_then_the_other_way_round_then_not_at_all() {
+    let mut h = harness_to_filter();
+    let cp = &mut h.state_mut().doc.as_mut().unwrap().cp;
+    (cp.channels[0].name, cp.channels[1].name, cp.channels[2].name) = ("bravo".into(), "Charlie".into(), "Alpha".into());
+    (cp.channels[0].power, cp.channels[1].power, cp.channels[2].power) = (9, 3, 10);
+    (cp.channels[0].rx_tone, cp.channels[1].rx_tone, cp.channels[2].rx_tone) = ("100.0".into(), "".into(), "88.5".into());
+    h.run();
+    click(&mut h, "Sort by Name");
+    assert_eq!(channel_order(&h), [3, 1, 2], "in either case");
+    click(&mut h, "Sort by Name, ascending");
+    assert_eq!(channel_order(&h), [2, 1, 3]);
+    click(&mut h, "Sort by Name, descending");
+    assert_eq!(channel_order(&h), [1, 2, 3]);
+    click(&mut h, "Sort by Power");
+    assert_eq!(channel_order(&h), [2, 1, 3], "Low, High, Max");
+    click(&mut h, "Sort by RX Tone");
+    assert_eq!(channel_order(&h), [2, 3, 1], "blank first, then by number");
+    // only the view: the codeplug keeps its order
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.channels.iter().map(|c| c.number).collect::<Vec<_>>(), [1, 2, 3]);
+}
+
+#[test]
+fn a_sorted_row_stays_in_place_while_it_is_edited() {
+    let mut h = harness_to_filter();
+    click(&mut h, "Sort by Name");
+    click(&mut h, "Sort by Name, ascending");
+    assert_eq!(channel_order(&h), [3, 2, 1]);
+    retype(&mut h, "Name, channel 3", "Aaa");
+    assert_eq!(channel_order(&h), [3, 2, 1]);
+    let names = |h: &H| h.state().doc.as_ref().unwrap().cp.channels.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&h), ["Alpha", "Bravo", "Aaa"]);
+    // with a filter over it
+    retype(&mut h, "Filter", "146.52");
+    assert_eq!(channel_order(&h), [2, 1]);
+    // moving a channel shows the channels' own order again
+    click(&mut h, "Clear the filter");
+    assert_eq!(channel_order(&h), [2, 1, 3], "sorted anew");
+    click(&mut h, "Move up");
+    assert_eq!(channel_order(&h), [1, 2, 3]);
+    assert_eq!(names(&h), ["Alpha", "Aaa", "Bravo"]);
+}
+
+#[test]
+fn contacts_and_dtmf_contacts_sort_by_their_headings() {
+    let mut h = harness_to_filter();
+    open_tab(&mut h, "Contacts");
+    let above = |h: &H, a: &str, b: &str| {
+        let y = |l: &str| h.get_by_role_and_label(Role::TextInput, l).rect().top();
+        y(a) < y(b)
+    };
+    click(&mut h, "Sort by DMR ID");
+    assert!(above(&h, "Name, contact 1", "Name, contact 2"));
+    click(&mut h, "Sort by DMR ID, ascending");
+    assert!(above(&h, "Name, contact 2", "Name, contact 1"));
+    h.state_mut().tab = Tab::Dtmf;
+    h.run();
+    for l in ["Sort by #", "Sort by Name", "Sort by Code (0-9, A-D, *, #)"] {
+        h.get_by_label(l);
+    }
+}
+
 #[test]
 fn a_contact_the_filter_hides_is_not_deleted() {
     let mut h = harness_to_filter();

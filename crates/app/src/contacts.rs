@@ -87,10 +87,15 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
     });
     ui.add_space(4.0);
     let at = selected.and_then(|n| cp.contacts.iter().position(|c| c.number == n));
-    let view = st.shown(cp.contacts.len(), |i| {
-        let c = &cp.contacts[i];
-        vec![c.number.to_string(), c.name.clone(), c.id.to_string(), type_label(c.call_type).into(), timeslot_label(c.timeslot)]
-    });
+    let view = st.shown(
+        cp.contacts.len(),
+        |i| {
+            let c = &cp.contacts[i];
+            vec![c.number.to_string(), c.name.clone(), c.id.to_string(), type_label(c.call_type).into(), timeslot_label(c.timeslot)]
+        },
+        // "either" before the timeslots
+        |i, col| (col == 4).then(|| f64::from(cp.contacts[i].timeslot)),
+    );
     // Delete and Duplicate must not act on a row that isn't seen
     if at.is_some_and(|i| !view.contains(&i)) {
         *selected = None;
@@ -114,10 +119,8 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
                 let all: Vec<u16> = view.iter().map(|&i| cp.contacts[i].number).collect();
                 bulkui::all_check(ui, st, &all);
             });
-            for t in ["#", "Name", "DMR ID", "Call Type", "Timeslot"] {
-                h.col(|ui| {
-                    ui.strong(t);
-                });
+            for (col, t) in ["#", "Name", "DMR ID", "Call Type", "Timeslot"].into_iter().enumerate() {
+                h.col(|ui| bulkui::heading(ui, st, col, t));
             }
         })
         .body(|body| {

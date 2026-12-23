@@ -41,7 +41,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
             let view = st.shown(cp.zones.len(), |i| {
                 let members = cp.zones[i].channels.iter().filter_map(|n| names.get(n).map(|s| (*s).to_string()));
                 std::iter::once(cp.zones[i].name.clone()).chain(members).collect()
-            });
+            }, |_, _| None);
             bulkui::no_match(ui, view.len(), cp.zones.len());
             egui::ScrollArea::vertical()
                 .id_salt("zone_list")
@@ -76,12 +76,12 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
                 if ui.button("Move up").clicked() && i > 0 {
                     cp.zones.swap(i, i - 1);
                     *selected = i - 1;
-                    st.refilter();
+                    st.moved();
                 }
                 if ui.button("Move down").clicked() && i + 1 < cp.zones.len() {
                     cp.zones.swap(i, i + 1);
                     *selected = i + 1;
-                    st.refilter();
+                    st.moved();
                 }
                 if ui.button("Delete zone").clicked() {
                     cp.zones.remove(i);

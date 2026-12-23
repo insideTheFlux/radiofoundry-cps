@@ -53,7 +53,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut 
             ui.label(format!("{} of {MAX_APRS} configurations", cp.aprs.len()));
             bulkui::filter_box(ui, st);
             ui.separator();
-            let view = st.shown(cp.aprs.len(), |i| vec![cp.aprs[i].number.to_string(), cp.aprs[i].name.clone()]);
+            let view = st.shown(cp.aprs.len(), |i| vec![cp.aprs[i].number.to_string(), cp.aprs[i].name.clone()], |_, _| None);
             bulkui::no_match(ui, view.len(), cp.aprs.len());
             let all: Vec<u16> = view.iter().map(|&i| u16::from(cp.aprs[i].number)).collect();
             ui.horizontal(|ui| {
