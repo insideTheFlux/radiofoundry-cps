@@ -91,7 +91,7 @@ fn read_inner(port: &str, out: &str) -> Result<(), String> {
     let mut radio = rfcps_link::open(port).map_err(|e| e.to_string())?;
     radio.ping().map_err(|e| e.to_string())?;
     let t = std::time::Instant::now();
-    let image = radio
+    let mut image = radio
         .read_image(&mut |done, total| {
             if done % 8 == 0 || done == total {
                 eprint!("\r{done}/{total} blocks");
@@ -99,6 +99,9 @@ fn read_inner(port: &str, out: &str) -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
     eprintln!();
+    if rfcps_core::iddb::drop_hollow(&mut image) {
+        eprintln!("the radio's DMR ID database is not in the file");
+    }
     std::fs::write(out, image.bytes()).map_err(|e| format!("{out}: {e}"))?;
     println!("read {} bytes in {:.1} s to {out}", image.len(), t.elapsed().as_secs_f32());
     Ok(())

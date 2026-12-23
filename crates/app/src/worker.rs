@@ -232,9 +232,12 @@ pub fn write_radio(
             // What the radio holds now, which is also the backup. The image to send keeps the radio's settings area
             // unless the edit changed a key (codeplug-settings.md 6), so a key changed from the radio's own menu does
             // not count as a difference.
-            let current = radio
+            let mut current = radio
                 .read_image(&mut |_, _| {})
                 .map_err(|e| e.to_string())?;
+            // the backup says nothing of a database it doesn't hold
+            rfcps_core::iddb::drop_hollow(&mut current);
+            let current = current;
             let (image, kept) = if keep_identity {
                 let g = rfcps_core::records::decode_general(current.bytes());
                 let (own, file) = (rfcps_core::modes::unit_ids(current.bytes()), rfcps_core::modes::unit_ids(image.bytes()));
