@@ -423,6 +423,15 @@ impl TableKind {
             TableKind::Zones => &["name", "channels"],
         }
     }
+
+    /// Columns the file may leave out or blank, but where a value that can't be read skips a new record: a channel
+    /// of another mode (NXDN) must not become an FM channel (web editor, RadioFoundry #2093).
+    fn strict(self) -> &'static [&'static str] {
+        match self {
+            TableKind::Channels => &["mode"],
+            _ => &[],
+        }
+    }
 }
 
 struct Col {
@@ -791,8 +800,9 @@ fn set_channel(
         "name" => c.name = as_name(s, 16, true)?,
         "mode" => {
             c.mode = match s.trim().to_lowercase().as_str() {
-                "" | "fm" => Mode::Fm,
-                "dmr" => Mode::Dmr,
+                // "analog" and "digital": what a CPS writes under Channel Type; an export writes FM and DMR
+                "" | "fm" | "analog" => Mode::Fm,
+                "dmr" | "digital" => Mode::Dmr,
                 _ => return bad("not FM or DMR"),
             }
         }
@@ -1197,7 +1207,8 @@ pub fn import_table(
                         (tx_given, tx_bad) = (set.is_ok(), set.is_err());
                     }
                     if let Err(e) = set {
-                        let lost = fresh && t.required().contains(&c.key);
+                        let lost = fresh
+                            && (t.required().contains(&c.key) || t.strict().contains(&c.key));
                         problems.push(CsvProblem {
                             row: i + 1,
                             column: c.header.into(),
@@ -1886,6 +1897,58 @@ mod tests {
         assert_eq!(r.added, 1);
         let c = &cp.channels[0];
         assert_eq!((c.rx_hz, c.tx_hz, c.rx_only), (145_500_000, 145_500_000, false));
+    }
+
+    // The web editor's rules for the Mode column (RadioFoundry #2093, #2122).
+    #[test]
+    fn a_new_channel_whose_mode_cannot_be_read_is_skipped() {
+        // no Mode column, or an empty cell: an FM channel
+        for csv in ["Name,RX Frequency\nCalling,446.3\n", "Name,RX Frequency,Mode\nCalling,446.3,\n"] {
+            let mut cp = Codeplug::decode(&Image::blank());
+            let r = import_table(&mut cp, csv, Some(TableKind::Channels)).unwrap();
+            assert!(r.problems.is_empty(), "{:?}", r.problems);
+            assert_eq!((cp.channels.len(), cp.channels[0].mode), (1, Mode::Fm));
+        }
+        for word in ["NXDN", "NFM", "D-Digital"] {
+            let csv = format!("Name,RX Frequency,TX Frequency,Mode\nCalling,446.3,446.3,{word}\nLocal,145.5,145.5,FM\n");
+            // a new one is listed and skipped, and the row after it is still added
+            let mut cp = Codeplug::decode(&Image::blank());
+            let r = import_table(&mut cp, &csv, Some(TableKind::Channels)).unwrap();
+            assert_eq!((r.added, r.problems.len()), (1, 1), "{word}");
+            assert_eq!((r.problems[0].row, r.problems[0].column.as_str(), r.problems[0].skipped), (2, "Mode", true));
+            assert_eq!(cp.channels.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Local"], "{word}");
+            // an existing channel stays, in its own mode
+            let mut cp = Codeplug::decode(&Image::blank());
+            let mut c = Channel::new(1, 446_300_000, 446_300_000);
+            c.name = "Calling".into();
+            c.mode = Mode::Dmr;
+            cp.channels.push(c);
+            let r = import_table(&mut cp, &csv, Some(TableKind::Channels)).unwrap();
+            assert_eq!((r.added, r.updated, r.problems.len()), (1, 1, 1), "{word}");
+            assert!(!r.problems[0].skipped, "{word}");
+            assert_eq!((cp.channels[0].name.as_str(), cp.channels[0].mode), ("Calling", Mode::Dmr), "{word}");
+        }
+    }
+
+    #[test]
+    fn analog_and_digital_are_read_as_fm_and_dmr() {
+        let csv = "Name,RX Frequency,TX Frequency,Channel Type\nA,446.1,446.1,Analog\nB,446.2,446.2,Digital\n\
+                   C,446.3,446.3, ANALOG \nD,446.4,446.4,digital\n";
+        let want = [Mode::Fm, Mode::Dmr, Mode::Fm, Mode::Dmr];
+        let mut cp = Codeplug::decode(&Image::blank());
+        let r = import_table(&mut cp, csv, Some(TableKind::Channels)).unwrap();
+        assert!(r.problems.is_empty(), "{:?}", r.problems);
+        assert_eq!(cp.channels.iter().map(|c| c.mode).collect::<Vec<_>>(), want);
+        // the export keeps the editor's own words
+        let out = export_table(&cp, TableKind::Channels);
+        assert!(out.contains(",FM,") && out.contains(",DMR,") && !out.contains("nalog") && !out.contains("igital"), "{out}");
+        // an existing channel switches mode
+        for c in &mut cp.channels {
+            c.mode = if c.mode == Mode::Fm { Mode::Dmr } else { Mode::Fm };
+        }
+        let r = import_table(&mut cp, csv, Some(TableKind::Channels)).unwrap();
+        assert_eq!((r.updated, r.problems.len()), (4, 0));
+        assert_eq!(cp.channels.iter().map(|c| c.mode).collect::<Vec<_>>(), want);
     }
 
     #[test]
