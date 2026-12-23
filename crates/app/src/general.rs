@@ -303,4 +303,29 @@ fn unit_ids(ui: &mut Ui, s: &mut rfcps_core::modes::ModeSettings) {
             .size(13.0)
             .color(muted),
     );
+    ysf_callsign(ui, s);
+}
+
+/// The YSF callsign (ysf-codeplug.md 1): YSF names the radio by it, and without one the radio does not transmit on YSF.
+/// The radio ID is not set here: every radio makes its own from its chip.
+fn ysf_callsign(ui: &mut Ui, s: &mut rfcps_core::modes::ModeSettings) {
+    let muted = theme::palette(ui).muted;
+    group(ui, "YSF");
+    egui::Grid::new("general_ysf").num_columns(2).spacing([16.0, 9.0]).show(ui, |ui| {
+        let l = ui.label("YSF callsign");
+        let (r, v) = checked_text(ui, egui::Id::unique(("general_ysf", "call")), s.ysf_callsign.clone(), 140.0, |t| {
+            let t = t.trim().to_ascii_uppercase();
+            rfcps_core::modes::ysf_callsign_ok(&t).then_some(t)
+        });
+        r.labelled_by(l.id);
+        if let Some(v) = v {
+            s.ysf_callsign = v;
+        }
+        ui.end_row();
+    });
+    ui.label(
+        RichText::new("Up to 10 characters: letters, digits, - and /. Required for YSF transmit: empty, the radio does not transmit on YSF. The radio ID is not set here: every radio makes its own from its chip.")
+            .size(13.0)
+            .color(muted),
+    );
 }

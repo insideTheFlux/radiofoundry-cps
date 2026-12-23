@@ -374,6 +374,11 @@ pub fn validate(cp: &Codeplug, bands: Option<&[(u64, u64)]>) -> Vec<Problem> {
                     add(warn, Table::Channels, n, name, "The channel's AES key is missing or not one of its system's keys: the channel can't use AES.".into());
                 }
             }
+            Params::Ysf(p) => {
+                if p.tx_dgid > crate::modes::DGID_MAX || p.rx_dgid > crate::modes::DGID_MAX {
+                    add(err, Table::Channels, n, name, format!("A DG-ID is 0 to {}.", crate::modes::DGID_MAX));
+                }
+            }
             // A Tier III channel has no parameters to check.
             Params::T3 => {}
             Params::Unknown => {
@@ -553,6 +558,9 @@ pub fn validate(cp: &Codeplug, bands: Option<&[(u64, u64)]>) -> Vec<Problem> {
     }
     if u32::from(ms.nxdn_unit_id) > NXDN_UNIT_MAX {
         add(err, Table::General, None, "", format!("The NXDN unit ID is above {NXDN_UNIT_MAX}."));
+    }
+    if !crate::modes::ysf_callsign_ok(&ms.ysf_callsign.trim().to_ascii_uppercase()) {
+        add(err, Table::General, None, "", "A YSF callsign is up to 10 letters, digits, - and /.".to_string());
     }
 
     for (i, z) in cp.zones.iter().enumerate() {

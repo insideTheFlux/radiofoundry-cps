@@ -48,8 +48,8 @@ DMR AES-256 channels and systems have their own tests (`crates/core/tests/aes.rs
 
 An RX Only channel (or one with its RX in the air band or broadcast FM) has its TX frequency, TX timeout, TX tone, power, VOX and tone burst grayed and its table cells blank, with the values kept and back when RX Only is cleared, except a TX frequency left in a receive-only band by an import, which stays open to be corrected; the tone fields have a searchable list of the 50 CTCSS tones and 104 DCS codes (normal and inverted), as the web editor's (RadioFoundry #946); the TX timeout is a list (the radio's default, then 15 s steps to 3825 s) and a TX frequency typed in a receive-only band says why it is refused ("121.500 MHz is not a supported transmit frequency."); GUI tests cover all of these.
 
-Channel modes (P25 and NXDN conventional) are covered the same way: the GUI tests switch a channel's mode, edit its NAC,
-RAN, rate and squelch, flip RX Only (the tag's transmit flag), go back to FM, set the unit IDs and show a channel of a
+Channel modes (P25, NXDN and YSF conventional) are covered the same way: the GUI tests switch a channel's mode, edit its NAC,
+RAN, rate and squelch, flip RX Only (the tag's transmit flag), go back to FM, set the unit IDs and the YSF callsign (and a YSF channel's DG-IDs and voice) and show a channel of a
 mode this editor doesn't edit; the link tests write a tagged channel (its record, then its tag), follow a rename, drop the
 tag with its channel and keep the radio's tags when a file without an area is written; the golden test compares whole
 images with the web editor's.
@@ -110,7 +110,7 @@ to it, with `RFCPS_GOLDEN` and the others made from the same file by the same sc
 | `RFCPS_FUZZ_DIR` | its random edits (`differential_gen.mjs`): per case the image, a re-encode, a canonical dump, the CSV, qdmr and CHIRP exports, the problems, and the qdmr file imported again; plus `ham.json`, the recommended ham systems built by `newHamSystem` |
 | `RFCPS_STOCK_DATA`, `RFCPS_STOCK_GOLDEN` | a stock DM-32UV backup of your own and the web editor's import of it (`stock_js.mjs`); not made by `run-all.sh` |
 | `RFCPS_KV_DIR` | the web editor's settings-area sectors for fixed key edits, with the radio-merge case (`edit_kv.mjs`, a small Node script over `kv.js` `putKeys` and `areaForWrite`) |
-| `RFCPS_MODES_DIR` | the web editor's whole images for fixed channel-mode edits (`edit_modes.mjs`: `setKind` to P25 and NXDN with parameters and unit IDs, a rename, a delete, back to plain; `model.js` `encode()`) |
+| `RFCPS_MODES_DIR` | the web editor's whole images for fixed channel-mode edits (`edit_modes.mjs`: `setKind` to P25, NXDN and YSF with parameters, unit IDs and the YSF callsign, a rename, a delete, back to plain; `model.js` `encode()`) |
 | `RFCPS_CHIRPIMG_DIR` | made-up CHIRP images of a UV-5R (channels with tones, receive only, a bad tone and frequency, another radio's image, a cut-short one, no channels, an unreadable footer), each with the codeplug image the web editor's `importChirpImg` makes of it and its notes or error code (`chirp_img_js.mjs`) |
 | `RFCPS_STOCKTYT_DIR` | made-up stock TYT-family codeplugs (UV380 and MD-380 layouts, an `.rdt`, one with RadioFoundry's settings area claimed, one over the tables' limits, a blank file), each with the codeplug image the web editor's `importStock` makes of it and its notes (`stock_tyt_js.mjs`, built with the web editor's own `site/tests/stockfix.mjs`) |
 | `RFCPS_PATCH_DIR` | made-up 4 KB blocks with their edits (`patch_js.mjs gen`): the web editor's patch streams, which the Rust test decodes, and the ones the Rust test writes back for `patch_js.mjs check` to decode with the web editor's decoder |

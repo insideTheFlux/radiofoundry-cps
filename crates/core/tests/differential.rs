@@ -104,6 +104,7 @@ fn dump(cp: &Codeplug) -> Value {
                 Params::P25Trunk(p) => json!({"followAll": p.follow_all}),
                 Params::T3 => json!({}),
                 Params::Aes(p) => json!({"id": p.key_id}),
+                Params::Ysf(p) => json!({"txDgid": p.tx_dgid, "rxDgid": p.rx_dgid, "txVw": p.tx_vw}),
                 Params::Unknown => Value::Null,
             });
             json!({
@@ -128,7 +129,7 @@ fn dump(cp: &Codeplug) -> Value {
             "bootLine1": g.boot_line1, "bootLine2": g.boot_line2, "arsServer": k.ars_server, "ipGateway": k.ip_gateway,
             "callEndTone": k.call_end_tone, "totWarnTone": k.tot_warn_tone, "batteryTone": k.battery_tone,
             "txDenyTone": k.tx_deny_tone, "sigBegin": sig(&k.sig[0]), "sigEnd": sig(&k.sig[1]), "sigIdle": sig(&k.sig[2])},
-        "modeSettings": {"p25": cp.mode_settings.p25_unit_id, "nxdn": cp.mode_settings.nxdn_unit_id},
+        "modeSettings": {"p25": cp.mode_settings.p25_unit_id, "nxdn": cp.mode_settings.nxdn_unit_id, "ysf": cp.mode_settings.ysf_callsign},
         "channels": channels,
         "zones": cp.zones.iter().map(|z| json!({"name": z.name, "channels": z.channels})).collect::<Vec<_>>(),
         "contacts": cp.contacts.iter().map(|c| json!({"number": c.number, "name": c.name, "id": c.id,
@@ -346,6 +347,10 @@ fn random_edits_agree_with_the_web_editor() {
         checks += 1;
         let got = a.encode(&onto);
         if got.bytes() != Image::from_bytes(&want).bytes() {
+            if std::env::var("RFCPS_FUZZ_TRACE").is_ok() {
+                let dump = |b: &[u8]| rfcps_core::kv::decode_area(b).entries.iter().map(|e| format!("{:04X}:{}", e.key, e.value.len())).collect::<Vec<_>>().join(" ");
+                eprintln!("c{i} onto c{j}\n  rust {}\n  web  {}", dump(got.bytes()), dump(&want));
+            }
             fail(format!("c{i} onto c{j}"), "encode onto another image", first_diff_byte(got.bytes(), &want));
         }
     }

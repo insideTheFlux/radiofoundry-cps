@@ -467,7 +467,7 @@ fn the_settings_area_matches_the_web_editor() {
 /// images (`edit_modes.mjs`, see `docs/testing.md`).
 #[test]
 fn channel_modes_encode_like_the_web_editor() {
-    use rfcps_core::modes::{self, NxdnConv, P25Conv, Params};
+    use rfcps_core::modes::{self, NxdnConv, P25Conv, Params, YsfChan};
     use rfcps_core::records::Mode;
     let (Ok(img_path), Ok(dir)) = (std::env::var("RFCPS_IMAGE"), std::env::var("RFCPS_MODES_DIR")) else {
         eprintln!("RFCPS_IMAGE / RFCPS_MODES_DIR not set: skipped");
@@ -491,6 +491,10 @@ fn channel_modes_encode_like_the_web_editor() {
         Params::Nxdn(NxdnConv { rate9600: false, squelch: 1, rx_ran: 5, tx_ran: 9, tx_key_id: None });
     cp.mode_settings.p25_unit_id = 3_100_001;
     cp.mode_settings.nxdn_unit_id = 4242;
+    let i7 = pos(&cp, 7);
+    modes::set_kind(&mut cp.channels[i7], modes::KIND_YSF, Mode::Dmr, &[]);
+    cp.channels[i7].tagged.as_mut().unwrap().params = Params::Ysf(YsfChan { tx_dgid: 12, rx_dgid: 0, tx_vw: true });
+    cp.mode_settings.ysf_callsign = "N0CALL".into();
     let one = cp.encode(&base);
     same(&one, &want("modes1.bin"), "first edit");
 
@@ -498,6 +502,7 @@ fn channel_modes_encode_like_the_web_editor() {
     let back = Codeplug::decode(&one);
     assert_eq!(back.channel(3).unwrap().kind(), modes::KIND_P25);
     assert_eq!(back.channel(5).unwrap().kind(), modes::KIND_NXDN);
+    assert_eq!(back.channel(7).unwrap().kind(), modes::KIND_YSF);
     assert_eq!(back.mode_settings, cp.mode_settings);
     assert_eq!(back.encode(&one).bytes(), one.bytes(), "re-encoding the decoded image changes nothing");
 
@@ -507,6 +512,7 @@ fn channel_modes_encode_like_the_web_editor() {
     cp.channels[i3].name = "Renamed_P25".into();
     cp.channels.retain(|c| c.number != 5);
     cp.mode_settings.p25_unit_id = 0;
+    cp.mode_settings.ysf_callsign.clear();
     same(&cp.encode(&one), &want("modes2.bin"), "rename and delete");
 
     // 3: channel 3 made a plain FM channel again, channel 5's TX RAN edited
@@ -516,7 +522,10 @@ fn channel_modes_encode_like_the_web_editor() {
     if let Some(Params::Nxdn(p)) = cp.channels[i5].tagged.as_mut().map(|t| &mut t.params) {
         p.tx_ran = 12;
     }
-    same(&cp.encode(&one), &want("modes3.bin"), "plain again, TX RAN edited");
+    let i7 = pos(&cp, 7);
+    cp.channels[i7].tagged.as_mut().unwrap().params = Params::Ysf(YsfChan { tx_dgid: 12, rx_dgid: 5, tx_vw: false });
+    cp.mode_settings.ysf_callsign = "W1AW-7".into();
+    same(&cp.encode(&one), &want("modes3.bin"), "plain again, TX RAN and the YSF channel edited");
 }
 
 /// Systems (channel-modes.md 7, p25-codeplug.md 3): a P25 trunked system with a site, a control channel and a plan row,

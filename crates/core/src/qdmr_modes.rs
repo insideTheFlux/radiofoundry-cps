@@ -10,7 +10,7 @@
 
 use crate::model::Codeplug;
 use crate::modes::{
-    Fallback, Params, KIND_AES, KIND_NXDN, KIND_P25, KIND_P25_TRUNK, KIND_T3,
+    Fallback, Params, KIND_AES, KIND_NXDN, KIND_P25, KIND_P25_TRUNK, KIND_T3, KIND_YSF,
 };
 use crate::qdmr::{add, frequency_text, Note, Notes};
 use crate::records::Channel;
@@ -64,6 +64,7 @@ fn kind_short(k: u8) -> Option<&'static str> {
         KIND_P25_TRUNK => Some("P25T"),
         KIND_NXDN => Some("NXDN"),
         KIND_AES => Some("AES"),
+        KIND_YSF => Some("YSF"),
         _ => None,
     }
 }
@@ -188,6 +189,11 @@ fn params_of(p: &Params) -> Option<Value> {
         Params::P25Trunk(x) => map(vec![("followAll", Value::Bool(x.follow_all))]),
         Params::T3 => map(vec![]),
         Params::Aes(x) => map(vec![("id", opt(x.key_id))]),
+        Params::Ysf(x) => map(vec![
+            ("txDgid", int(x.tx_dgid)),
+            ("rxDgid", int(x.rx_dgid)),
+            ("txVw", Value::Bool(x.tx_vw)),
+        ]),
         Params::Unknown => return None,
     }))
 }
@@ -261,6 +267,9 @@ pub fn export_modes<'a>(
     }
     if cp.mode_settings.nxdn_unit_id != 0 {
         settings.push(("NXDN", Value::flow(map(vec![("unitId", int(cp.mode_settings.nxdn_unit_id))]))));
+    }
+    if !cp.mode_settings.ysf_callsign.is_empty() {
+        settings.push(("YSF", Value::flow(map(vec![("callsign", Value::str(&cp.mode_settings.ysf_callsign))]))));
     }
     let top = if out.is_empty() && settings.is_empty() {
         None
@@ -634,6 +643,10 @@ pub fn import_modes(
         Given::new(given.get("P25")).int("unitId", 0i64).clamp(0, i64::from(u32::MAX)) as u32;
     cp.mode_settings.nxdn_unit_id =
         Given::new(given.get("NXDN")).int("unitId", 0i64).clamp(0, i64::from(u16::MAX)) as u16;
+    cp.mode_settings.ysf_callsign = Given::new(given.get("YSF"))
+        .get("callsign")
+        .map(|v| crate::yaml::text_of(v.untag()))
+        .unwrap_or_default();
 
     for (i, b) in chans {
         let Some(c) = cp.channels.get_mut(*i) else { continue };
@@ -641,7 +654,7 @@ pub fn import_modes(
         let Some(b) = b else { continue };
         let Some(mode) = b.get("mode").map(Value::untag).filter(|m| !matches!(m, Value::Null)) else { continue };
         let mode = crate::yaml::text_of(mode);
-        let Some(kind) = [KIND_T3, KIND_P25, KIND_P25_TRUNK, KIND_NXDN, KIND_AES].into_iter().find(|k| kind_short(*k) == Some(mode.as_str()))
+        let Some(kind) = [KIND_T3, KIND_P25, KIND_P25_TRUNK, KIND_NXDN, KIND_AES, KIND_YSF].into_iter().find(|k| kind_short(*k) == Some(mode.as_str()))
         else {
             add(notes, Note::ModeUnknown, 1);
             continue;
@@ -652,7 +665,7 @@ pub fn import_modes(
             sys_by_id.iter().rev().find(|(k, _)| *k == id).map(|(_, i)| *i)
         });
         let sys_byte = system.map_or(0xFF, |i| i as u8);
-        let default_tx = matches!(kind, KIND_P25 | KIND_NXDN | KIND_T3 | KIND_AES);
+        let default_tx = matches!(kind, KIND_P25 | KIND_NXDN | KIND_T3 | KIND_AES | KIND_YSF);
         let tx = match b.get("transmit").map(Value::untag) {
             None | Some(Value::Null) => default_tx,
             Some(v) => matches!(v, Value::Bool(true)),
@@ -680,6 +693,11 @@ pub fn import_modes(
             KIND_P25_TRUNK => Params::P25Trunk(crate::modes::P25TrunkChan { follow_all: g.flag("followAll", false) }),
             KIND_AES => Params::Aes(crate::modes::AesChan {
                 key_id: g.get("id").and_then(to_number).filter(|n| n.fract() == 0.0 && (0.0..=255.0).contains(n)).map(|n| n as u8),
+            }),
+            KIND_YSF => Params::Ysf(crate::modes::YsfChan {
+                tx_dgid: g.int("txDgid", 0).clamp(0, 255) as u8,
+                rx_dgid: g.int("rxDgid", 0).clamp(0, 255) as u8,
+                tx_vw: g.flag("txVw", false),
             }),
             _ => Params::T3,
         };

@@ -930,6 +930,36 @@ fn mode_group(ui: &mut Ui, c: &mut Channel, systems: &[System], choices: &Choice
                 t.params = Params::Nxdn(p);
             }
         }
+        Some(Params::Ysf(mut p)) => {
+            group(ui, "YSF");
+            egui::Grid::new(("ysf", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
+                let l = ui.label("TX DG-ID");
+                num_field(ui, egui::Id::unique(("ysf_tx", number)), &mut p.tx_dgid, modes::DGID_MAX, 70.0).labelled_by(l.id);
+                ui.end_row();
+                let l = ui.label("RX DG-ID");
+                num_field(ui, egui::Id::unique(("ysf_rx", number)), &mut p.rx_dgid, modes::DGID_MAX, 70.0).labelled_by(l.id);
+                ui.end_row();
+                let l = ui.label("TX voice");
+                egui::ComboBox::from_id_salt(("ysfvoice", number))
+                    .selected_text(if p.tx_vw { "VW" } else { "DN" })
+                    .width(120.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut p.tx_vw, false, "DN");
+                        ui.selectable_value(&mut p.tx_vw, true, "VW");
+                    })
+                    .response
+                    .labelled_by(l.id);
+                ui.end_row();
+            });
+            ui.label(
+                RichText::new("RX DG-ID 0 hears every DG-ID. PTT sends DN, or VW (full-rate voice); both are received. The callsign is set in General.")
+                    .size(13.0)
+                    .color(muted),
+            );
+            if let Some(t) = &mut c.tagged {
+                t.params = Params::Ysf(p);
+            }
+        }
         Some(Params::Aes(mut p)) => {
             // The record is a DMR channel: its DMR fields stay, and the AES section names the system and the key.
             dmr_group(ui, c, choices, true);
