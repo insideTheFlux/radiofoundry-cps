@@ -54,6 +54,7 @@ fn disabled(h: &H, label: &str) -> bool {
 fn welcome_screen_offers_the_first_steps() {
     let h = harness();
     h.get_by_label("Program your radio's channels, zones and contacts.");
+    h.get_by_label("Unofficial editor, not made by the RadioFoundry project.");
     // The welcome screen's big button and the toolbar's.
     assert_eq!(h.get_all_by_label("Read from radio").count(), 2);
     assert_eq!(h.get_all_by_label("Open image…").count(), 2);

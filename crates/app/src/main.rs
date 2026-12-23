@@ -929,6 +929,10 @@ impl App {
                 egui::RichText::new("Program your radio's channels, zones and contacts.")
                     .color(ui.visuals().weak_text_color()),
             );
+            ui.label(
+                egui::RichText::new("Unofficial editor, not made by the RadioFoundry project.")
+                    .color(ui.visuals().weak_text_color()),
+            );
             ui.add_space(22.0);
             ui.horizontal(|ui| {
                 let w = 2.0 * 190.0 + ui.spacing().item_spacing.x;
