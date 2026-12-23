@@ -73,6 +73,8 @@ pub struct WriteDone {
     pub iddb_patched: usize,
     /// Something to tell about how the database was written.
     pub iddb_note: Option<String>,
+    /// The name and DMR ID the radio kept, when the write left it its identity.
+    pub kept: Option<(String, u32)>,
     pub backup: std::path::PathBuf,
 }
 
@@ -161,12 +163,14 @@ fn send_iddb<P: std::io::Read + std::io::Write>(
 }
 
 /// Writes a codeplug to a radio on a new thread: the radio's current codeplug is read and saved first (and the write
-/// does not start if that fails), then the changed blocks are written and the radio is read back.
+/// does not start if that fails), then the changed blocks are written and the radio is read back. `keep_identity` leaves
+/// the radio its own name, DMR ID and boot text, whatever `image` says.
 pub fn write_radio(
     port: String,
     base: Option<Image>,
     image: Image,
     iddb: bool,
+    keep_identity: bool,
     ctx: egui::Context,
 ) -> Receiver<WriteMsg> {
     let (tx, rx) = channel();
@@ -186,6 +190,12 @@ pub fn write_radio(
             let current = radio
                 .read_image(&mut |_, _| {})
                 .map_err(|e| e.to_string())?;
+            let (image, kept) = if keep_identity {
+                let g = rfcps_core::records::decode_general(current.bytes());
+                (rfcps_core::records::keep_identity(&image, &current), Some((g.radio_name, g.dmr_id)))
+            } else {
+                (image, None)
+            };
             let basis = base.as_ref().unwrap_or(&current);
             let sent = radio.image_for_write(basis, &image).map_err(|e| e.to_string())?;
             // Nothing differs: no backup and no write. (The blocks' checksums are compared, which is quick.)
@@ -199,6 +209,7 @@ pub fn write_radio(
                     iddb_blocks,
                     iddb_patched,
                     iddb_note,
+                    kept,
                     backup: std::path::PathBuf::new(),
                 });
             }
@@ -231,6 +242,7 @@ pub fn write_radio(
                 iddb_blocks,
                 iddb_patched,
                 iddb_note,
+                kept,
                 backup,
             })
         })();

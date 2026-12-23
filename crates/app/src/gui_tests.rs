@@ -1571,3 +1571,14 @@ fn zones_only_duplicate_and_contacts_bulk_edit() {
     let c = &h.state().doc.as_ref().unwrap().cp.contacts;
     assert!(c.iter().all(|c| c.call_type == rfcps_core::records::CallType::Private));
 }
+
+#[test]
+fn an_import_with_nothing_open_makes_a_codeplug_any_radio_can_be_sent() {
+    let mut app = App::with_ports(Vec::new());
+    app.run_import("Import CSV tables", "CSV import", |cp| {
+        cp.channels.push(rfcps_core::records::Channel::new(1, 146_520_000, 146_520_000));
+        Ok(Vec::new())
+    });
+    // not measured against the blank image it started from, which no radio holds
+    assert!(app.doc.as_ref().unwrap().from_file);
+}

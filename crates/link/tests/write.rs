@@ -545,3 +545,34 @@ fn settle_takes_a_lost_first_reply_before_a_write() {
     assert_eq!(report.blocks, 1);
     assert!(radio.verify(&edited).unwrap().is_empty());
 }
+
+#[test]
+fn one_codeplug_goes_into_two_radios_and_each_keeps_its_own_identity() {
+    use rfcps_core::records::{decode_general, keep_identity};
+    let mut cp = Codeplug::decode(&image());
+    cp.channels[0].name = "Shared".into();
+    (cp.general.boot_line1, cp.general.boot_line2) = ("File".into(), "Boot".into());
+    cp.general.group_hang = 7;
+    let file = cp.encode(&Image::blank());
+    // the second radio has no identity yet: that is what it keeps
+    for (name, id, boot) in [("ALPHA", 3_100_001, "Radio A"), ("", 0, "")] {
+        let mut own = Codeplug::decode(&image());
+        (own.general.radio_name, own.general.dmr_id) = (name.into(), id);
+        own.general.boot_line1 = boot.into();
+        let mut radio = Radio::new(FakeRadio::new(own.encode(&Image::blank()).bytes()));
+        let current = radio.read_image(&mut |_, _| {}).unwrap();
+        let want = keep_identity(&file, &current);
+        radio.write_image(&current, &want, &mut |_, _| {}).unwrap();
+        let now = Image::from_bytes(fake(&mut radio).image());
+        let g = decode_general(now.bytes());
+        assert_eq!((g.radio_name.as_str(), g.dmr_id), (name, id));
+        assert_eq!((g.boot_line1.as_str(), g.boot_line2.as_str()), (boot, ""));
+        // everything else is the file's
+        assert_eq!(g.group_hang, 7);
+        assert_eq!(Codeplug::decode(&now).channels[0].name, "Shared");
+        // a second write of the same finds nothing to change
+        let current = radio.read_image(&mut |_, _| {}).unwrap();
+        let want = keep_identity(&file, &current);
+        assert_eq!(radio.write_image(&current, &want, &mut |_, _| {}).unwrap().blocks, 0);
+    }
+}
