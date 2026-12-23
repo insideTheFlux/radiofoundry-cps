@@ -65,6 +65,14 @@ pub enum WriteMsg {
     Done(Result<WriteDone, String>),
 }
 
+/// What a radio kept of its own in a write, 0 or empty for none.
+pub struct Kept {
+    pub name: String,
+    pub dmr_id: u32,
+    /// The P25 and NXDN unit IDs, when the radio or the codeplug has one.
+    pub units: Option<(u32, u16)>,
+}
+
 pub struct WriteDone {
     pub blocks: usize,
     /// Blocks of the ID database sent (the header's counts twice); `None` when it was not part of the write.
@@ -73,8 +81,8 @@ pub struct WriteDone {
     pub iddb_patched: usize,
     /// Something to tell about how the database was written.
     pub iddb_note: Option<String>,
-    /// The name and DMR ID the radio kept, when the write left it its identity.
-    pub kept: Option<(String, u32)>,
+    /// The name and IDs the radio kept, when the write left it its identity.
+    pub kept: Option<Kept>,
     pub backup: std::path::PathBuf,
 }
 
@@ -201,7 +209,7 @@ fn send_iddb<P: std::io::Read + std::io::Write>(
 
 /// Writes a codeplug to a radio on a new thread: the radio's current codeplug is read and saved first (and the write
 /// does not start if that fails), then the changed blocks are written and the radio is read back. `keep_identity` leaves
-/// the radio its own name, DMR ID and boot text, whatever `image` says.
+/// the radio its own name, IDs and boot text, whatever `image` says.
 pub fn write_radio(
     port: String,
     base: Option<Image>,
@@ -229,7 +237,14 @@ pub fn write_radio(
                 .map_err(|e| e.to_string())?;
             let (image, kept) = if keep_identity {
                 let g = rfcps_core::records::decode_general(current.bytes());
-                (rfcps_core::records::keep_identity(&image, &current), Some((g.radio_name, g.dmr_id)))
+                let (own, file) = (rfcps_core::modes::unit_ids(current.bytes()), rfcps_core::modes::unit_ids(image.bytes()));
+                let units = [&own, &file].iter().any(|s| s.p25_unit_id != 0 || s.nxdn_unit_id != 0);
+                let kept = Kept {
+                    name: g.radio_name,
+                    dmr_id: g.dmr_id,
+                    units: units.then_some((own.p25_unit_id, own.nxdn_unit_id)),
+                };
+                (rfcps_core::records::keep_identity(&image, &current)?, Some(kept))
             } else {
                 (image, None)
             };

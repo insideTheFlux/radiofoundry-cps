@@ -49,7 +49,7 @@ each release's notes say which RadioFoundry commit it matches (0.6.0: `dd35ee19e
   time), and uses a block of it only where its checksum is the radio's.
 - Writes to the radio safely: a list of what will change, a backup of the radio's codeplug first, only the changed
   blocks, a refusal if the radio changed since it was read, and a read-back check. A codeplug from a file can go into
-  several radios: a box in the write window keeps each radio's own name, DMR ID and boot text.
+  several radios: a box in the write window keeps each radio's own name, DMR ID, P25 and NXDN unit IDs and boot text.
 - Imports a stock DM-32UV backup (the web installer's `.zip`), a stock TYT-family codeplug (the MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt` file; checked against the web editor on made-up files, not yet on a real radio's), qdmr YAML codeplugs, CHIRP CSV or a Baofeng UV-5R CHIRP image (`.img`; channels only), and CSV tables; exports qdmr YAML, CSV tables and CHIRP CSV. A qdmr file carries the systems and channel modes in a `radioFoundry` block that qdmr ignores (keys are never written).
   CSV, CHIRP and qdmr files are the web editor's: they work in both editors.
 
