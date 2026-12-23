@@ -141,3 +141,16 @@ fn the_radios_own_lookup_finds_a_name_in_what_was_written() {
     assert!(!r.iddb_lookup(9).unwrap().found);
     assert_eq!(r.iddb_lookup(0).unwrap().records, 300);
 }
+
+#[test]
+fn a_database_that_is_only_a_header_is_never_written() {
+    let mut r = radio();
+    let mut img = Image::blank();
+    iddb::write(&mut img, &records(3000), iddb::Options { format: b'C', ..Default::default() }).unwrap();
+    r.write_iddb(&img, &mut |_, _| {}).unwrap();
+    let read = r.read_image(&mut |_, _| {}).unwrap();
+    assert!(Codeplug::decode(&read).iddb.is_some(), "a read takes the header");
+    let held = r.port_mut().image().to_vec();
+    assert!(r.write_iddb(&read, &mut |_, _| {}).is_err());
+    assert_eq!(r.port_mut().image(), held);
+}

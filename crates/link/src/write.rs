@@ -337,6 +337,9 @@ impl<P: Read + Write> Radio<P> {
         known: &HashMap<usize, Vec<u8>>,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<WriteReport> {
+        if iddb::hollow(image.bytes()) {
+            return Err(LinkError::Protocol("the codeplug has only the header of an ID database, not its names; it was not written".into()));
+        }
         let info = self.checked_info()?;
         let need = iddb::end(image.bytes());
         if need > info.image_end as usize {
