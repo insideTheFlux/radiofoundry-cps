@@ -51,6 +51,10 @@ Items marked **(new)** are in the source here and not yet in the 0.6.0 download.
 - Proposes file names with the date and time, and exports CSV tables into a new folder each time, so nothing is overwritten
   **(new)**.
 
+- Keeps unsaved edits when the window is closed or the program or computer stops, and offers them at the next start
+  **(new)**. The copy is in `~/RadioFoundry-CPS/drafts` with its secret keys, readable by your account only, and goes once the
+  edits are saved or written. New, Open and Read ask before they replace unsaved edits **(new)**.
+
 **Editing**
 
 - Channels, zones, contacts, RX group lists, DTMF contacts, APRS configurations and the general settings (ARS server, IP
@@ -112,7 +116,6 @@ The web editor also has these:
 
 - Reading the radio's DMR ID database with the codeplug.
 - Playing a signaling tone on the computer.
-- Unsaved work kept when the program is closed.
 - Preparing the storage of a radio that comes straight from its original firmware.
 - Sorting on the Zones, RX Group Lists and APRS tabs.
 

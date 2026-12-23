@@ -165,6 +165,12 @@ impl Doc {
         d
     }
 
+    /// For a codeplug restored from a draft: it is in no file and in no radio, whatever the edits after it.
+    pub fn mark_unsaved(&mut self) {
+        self.saved = Image::from_bytes(&[]);
+        self.unsaved_at = None;
+    }
+
     /// After the image was written to the radio: the edited image becomes the base, and counts as saved.
     pub fn mark_saved(&mut self) {
         self.base = self.encoded();
