@@ -474,6 +474,76 @@ fn open_and_read_ask_before_they_throw_away_edits() {
     }
 }
 
+/// An image that holds only an ID database of `n` names, and what the radio would say of it.
+fn iddb_of(n: u32, secs: u64) -> (Image, rfcps_link::IddbSeen) {
+    use rfcps_core::iddb::{self, Record};
+    let recs: Vec<Record> = (1..=n).map(|i| Record { id: 3_100_000 + i, text: format!("K{i}ABC") }).collect();
+    let mut img = Image::blank();
+    iddb::write(&mut img, &recs, iddb::Options { format: b'C', ..Default::default() }).unwrap();
+    let header = iddb::read_header(img.bytes()).unwrap();
+    (img, rfcps_link::IddbSeen { header, bytes: 1_500_000, secs })
+}
+
+#[test]
+fn a_long_id_database_read_is_asked_about_and_can_be_made_later() {
+    let mut h = harness_with_channel(|_| {});
+    h.state_mut().doc.as_mut().unwrap().from_file = false;
+    let (db, seen) = iddb_of(700, 100);
+    // the read of the codeplug ends, and says what else the radio holds
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.state_mut().reading = Some(rx);
+    tx.send(worker::Msg::Iddb(seen)).unwrap();
+    drop(tx);
+    h.run();
+    assert!(!h.state().busy());
+    h.get_by_label("Read the DMR ID database too?");
+    h.get_by_label("The radio holds a DMR ID database of 700 names that was not read (1.4 MB to read, about 2 minutes).");
+    click(&mut h, "Skip");
+    assert!(h.query_by_label("Read the DMR ID database too?").is_none());
+    h.state_mut().tab = Tab::IdDb;
+    h.run();
+    h.get_by_label("Read it from the radio");
+    // removed from the radio without reading it; undone, it is offered again and nothing is sent
+    click(&mut h, "Remove it from the radio");
+    click(&mut h, "Remove");
+    assert!(h.state().doc.as_ref().unwrap().iddb_pending && h.query_by_label("Read it from the radio").is_none());
+    click(&mut h, "Undo");
+    assert!(!h.state().doc.as_ref().unwrap().iddb_pending);
+    h.get_by_label("Read it from the radio");
+    // read: it is part of the codeplug, and there is nothing to save or to write
+    let serial = h.state().doc_serial;
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.state_mut().reading_iddb = Some((rx, serial));
+    h.run();
+    assert!(disabled(&h, "Read from radio") && h.query_by_label("Read it from the radio").is_none());
+    tx.send(worker::IddbMsg::Done(Ok(Some(db)))).unwrap();
+    h.run();
+    h.get_by_label("Read the codeplug and the DMR ID database (700 names).");
+    h.get_by_label_contains("The codeplug holds a compact DMR ID database of 700 records");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(!d.unsaved() && !d.dirty() && !d.iddb_pending);
+    assert!(h.query_by_label("Read it from the radio").is_none());
+}
+
+#[test]
+fn the_radios_id_database_never_replaces_one_made_here_or_lands_in_another_codeplug() {
+    let mut h = harness_with_channel(|_| {});
+    h.state_mut().doc.as_mut().unwrap().from_file = false;
+    let deliver = |h: &mut H, serial: u64| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        h.state_mut().reading_iddb = Some((rx, serial));
+        tx.send(worker::IddbMsg::Done(Ok(Some(iddb_of(700, 1).0)))).unwrap();
+        h.run();
+    };
+    let serial = h.state().doc_serial;
+    deliver(&mut h, serial + 1);
+    assert!(h.state().doc.as_ref().unwrap().cp.iddb.is_none(), "read for another codeplug");
+    let mine = iddb_of(5, 1).0;
+    h.state_mut().doc.as_mut().unwrap().change_iddb(|img| *img = mine);
+    deliver(&mut h, serial);
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.iddb.as_ref().unwrap().count, 5);
+}
+
 #[test]
 fn unsaved_work_is_offered_at_the_next_start() {
     let dir = std::env::temp_dir().join(format!("rfcps-gui-drafts-{}", std::process::id()));
@@ -1726,6 +1796,59 @@ fn zones_are_filtered_by_their_name_or_a_channel_in_them() {
     assert_eq!(zones(&h), [true, false]);
     retype(&mut h, "Filter", "charlie");
     assert_eq!(zones(&h), [false, true]);
+}
+
+#[test]
+fn the_side_lists_sort_by_name_and_by_how_many_are_in_them() {
+    let mut h = harness_to_filter();
+    {
+        let cp = &mut h.state_mut().doc.as_mut().unwrap().cp;
+        cp.zones[0].channels = vec![1, 2];
+        cp.zones.push(rfcps_core::records::Zone { slot: 2, name: "beach".into(), channels: vec![1, 2, 3] });
+        for (number, name, contacts) in [(1, "Wide", vec![1, 2]), (2, "Local", vec![1])] {
+            cp.rx_lists.push(rfcps_core::records::RxList { number, name: name.into(), contacts });
+        }
+        cp.aprs = [(1, "Walk"), (2, "Car")].map(|(n, name)| rfcps_core::records::Aprs::new(n, name)).into();
+    }
+    fn order(h: &H, rows: &[&str]) -> Vec<usize> {
+        let mut v: Vec<usize> = (0..rows.len()).collect();
+        v.sort_by(|a, b| h.get_by_label(rows[*a]).rect().top().total_cmp(&h.get_by_label(rows[*b]).rect().top()));
+        v
+    }
+    h.state_mut().tab = Tab::Zones;
+    h.run();
+    let zones = ["Home  (2)", "Away  (1)", "beach  (3)"];
+    assert_eq!(order(&h, &zones), [0, 1, 2]);
+    click(&mut h, "Sort by Name");
+    assert_eq!(order(&h, &zones), [1, 2, 0]);
+    click(&mut h, "Sort by Channels");
+    assert_eq!(order(&h, &zones), [1, 0, 2]);
+    click(&mut h, "Sort by Channels, ascending");
+    assert_eq!(order(&h, &zones), [2, 0, 1]);
+    // the zone picked is the one clicked, whatever the order, and the codeplug keeps its own
+    click(&mut h, "beach  (3)");
+    assert_eq!(h.state().zone, 2);
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.zones[0].name, "Home");
+    // Pick all is there too; moving shows the zones' own order again
+    click(&mut h, "Pick all");
+    h.get_by_label("Delete 3 zones");
+    click(&mut h, "Pick all");
+    click(&mut h, "Move up");
+    assert_eq!(order(&h, &zones), [0, 2, 1]);
+
+    h.state_mut().tab = Tab::Lists;
+    h.run();
+    let lists = ["Wide  (2)", "Local  (1)"];
+    assert_eq!(order(&h, &lists), [0, 1]);
+    click(&mut h, "Sort by Contacts");
+    assert_eq!(order(&h, &lists), [1, 0]);
+    h.state_mut().tab = Tab::Aprs;
+    h.run();
+    let aprs = ["1  Walk", "2  Car"];
+    click(&mut h, "Sort by Name");
+    assert_eq!(order(&h, &aprs), [1, 0]);
+    click(&mut h, "Sort by #");
+    assert_eq!(order(&h, &aprs), [0, 1]);
 }
 
 #[test]

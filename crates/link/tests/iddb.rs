@@ -2,6 +2,7 @@
 // Copyright (c) 2026 insideTheFlux
 
 use rfcps_core::iddb::{self, Record, AREA1};
+use rfcps_core::image::BLOCK;
 use rfcps_core::{Codeplug, Image};
 use rfcps_link::fake::FakeRadio;
 use rfcps_link::{LinkError, Radio};
@@ -140,6 +141,61 @@ fn the_radios_own_lookup_finds_a_name_in_what_was_written() {
     assert_eq!(a.text, "Call7 Name");
     assert!(!r.iddb_lookup(9).unwrap().found);
     assert_eq!(r.iddb_lookup(0).unwrap().records, 300);
+}
+
+#[test]
+fn the_radios_database_is_read_whole_and_kept_blocks_need_no_reading() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let go = AtomicBool::new(false);
+    for format in [b'N', b'C'] {
+        let mut r = radio();
+        assert_eq!(r.iddb_seen(&Default::default()).unwrap(), None, "a radio without one");
+        assert!(r.read_iddb_until(&Default::default(), &mut |_, _| {}, &go).unwrap().is_none());
+        let mut img = Image::blank();
+        iddb::write(&mut img, &records(6000), iddb::Options { format, ..Default::default() }).unwrap();
+        let top = iddb::end(img.bytes());
+        r.port_mut().poke(top + 8, 0x5A);
+        r.write_iddb(&img, &mut |_, _| {}).unwrap();
+        let seen = r.iddb_seen(&Default::default()).unwrap().unwrap();
+        assert_eq!((seen.header.count, seen.header.format), (6000, format));
+        let mut last = (0, 0);
+        let got = r.read_iddb_until(&Default::default(), &mut |d, t| last = (d, t), &go).unwrap().unwrap();
+        assert!(last.0 == last.1 && last.1 * BLOCK >= seen.bytes);
+        assert_eq!(iddb::read(got.bytes()), iddb::read(img.bytes()));
+        assert_eq!(got.bytes().get(top + 8).copied().unwrap_or(0xFF), 0xFF, "the radio's bytes after it are not part of it");
+        // with every block known, only the headers move
+        let known = iddb::ranges(got.bytes()).into_iter().flat_map(|(a, b)| (a / BLOCK * BLOCK..b).step_by(BLOCK))
+            .map(|a| (a, r.port_mut().image()[a..a + BLOCK].to_vec())).collect();
+        assert_eq!(r.iddb_seen(&known).unwrap().unwrap().bytes, 0);
+        let before = r.port_mut().requests;
+        assert_eq!(r.read_iddb_until(&known, &mut |_, _| {}, &go).unwrap().unwrap().bytes(), got.bytes());
+        assert!(r.port_mut().requests - before < 12);
+        // stopped
+        let stop = AtomicBool::new(true);
+        assert!(matches!(r.read_iddb_until(&Default::default(), &mut |_, _| stop.store(true, Ordering::Relaxed), &stop), Err(LinkError::Stopped)));
+    }
+}
+
+#[test]
+fn a_database_that_claims_to_go_past_the_radio_is_not_read() {
+    let mut r = radio();
+    let mut img = Image::blank();
+    iddb::write_n(&mut img, &records(20000), 16, usize::MAX).unwrap();
+    r.write_iddb(&img, &mut |_, _| {}).unwrap();
+    let held = r.port_mut().image().to_vec();
+    let mut f = FakeRadio::new(&held);
+    f.serve_iddb = true;
+    f.info_layout = Some((1, 0x10000, 0x20000, 0xB0000));
+    assert_eq!(Radio::new(f).iddb_seen(&Default::default()).unwrap(), None);
+}
+
+#[test]
+fn another_radio_on_the_cable_is_noticed() {
+    let mut r = radio();
+    let img = r.read_image(&mut |_, _| {}).unwrap();
+    assert!(r.holds(&img).unwrap());
+    r.port_mut().poke(0x3790, 0x41);
+    assert!(!r.holds(&img).unwrap());
 }
 
 #[test]
