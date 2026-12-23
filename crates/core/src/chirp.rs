@@ -240,8 +240,9 @@ pub(crate) fn import_rows(
             continue;
         };
         // The radio takes AM from the frequency: airband memories (108 up to 137 MHz) are RX-only channels with TX on
-        // RX, and any offset or tone in the file is ignored. AM anywhere else can't be held.
-        let air = mode == "AM" && listen_band(rx_hz) == Some(ListenBand::Air);
+        // RX, and any offset or tone in the file is ignored, whatever mode the file gives them (FM and NFM too, as the
+        // web editor does). AM anywhere else can't be held.
+        let air = listen_band(rx_hz) == Some(ListenBand::Air);
         if mode == "AM" && !air {
             add(&mut notes, Note::Mode);
             continue;
@@ -590,6 +591,29 @@ mod tests {
         let mut again = Codeplug::decode(&Image::blank());
         import_chirp(&mut again, &text, "Air").unwrap();
         assert_eq!(again.channels.len(), 3);
+    }
+
+    /// An FM or NFM row in the air band is the same memory as an AM one: receive only, TX on RX, no tone (the web
+    /// editor does this for any mode). The same rows outside the band keep their offset and tone.
+    #[test]
+    fn fm_in_the_air_band_is_receive_only_with_no_tone() {
+        const HEAD: &str = "Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,RxDtcsCode,CrossMode,Mode,TStep,Skip,Power,Comment\r\n";
+        let rows = format!(
+            "{HEAD}0,Guard,121.500000,+,0.600000,Tone,100.0,88.5,023,NN,023,Tone->Tone,FM,5.00,,,\r\n\
+1,Narrow,123.450000,,0.000000,Tone,100.0,88.5,023,NN,023,Tone->Tone,NFM,5.00,,,\r\n\
+2,Ham,146.520000,+,0.600000,Tone,100.0,88.5,023,NN,023,Tone->Tone,FM,5.00,,,\r\n"
+        );
+        let mut cp = Codeplug::decode(&Image::blank());
+        let r = import_chirp(&mut cp, &rows, "Air").unwrap();
+        assert_eq!((r.channels, r.notes.len()), (3, 0));
+        for name in ["Guard", "Narrow"] {
+            let c = cp.channels.iter().find(|c| c.name == name).unwrap();
+            assert_eq!((c.tx_hz, c.rx_only), (c.rx_hz, true), "{name}");
+            assert!(c.tx_tone.is_empty() && c.rx_tone.is_empty(), "{name}");
+        }
+        let ham = cp.channels.iter().find(|c| c.name == "Ham").unwrap();
+        assert_eq!((ham.tx_hz, ham.rx_only), (147_120_000, false));
+        assert_eq!(ham.tx_tone, "100.0");
     }
 
     #[test]
