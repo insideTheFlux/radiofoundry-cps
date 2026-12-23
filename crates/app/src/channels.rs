@@ -154,6 +154,9 @@ fn row_text(c: &Channel, contacts: &HashMap<u16, &str>) -> Vec<String> {
     ]
 }
 
+/// The height of the table's heading row.
+const HEADING_H: f32 = 24.0;
+
 fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &Choices, st: &mut TableState) {
     let contacts: HashMap<u16, &str> = choices.contacts.iter().map(|(n, name)| (*n, name.as_str())).collect();
     let view = st.shown(
@@ -163,7 +166,9 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
         |i, col| (col == 5 && !rx_only_shown(&cp.channels[i])).then(|| f64::from(cp.channels[i].power)),
     );
     bulkui::no_match(ui, view.len(), cp.channels.len());
-    let height = ui.available_height();
+    // the rows' height: without the heading, and with room under the last row, which the sideways scroll bar would else
+    // run along
+    let height = ui.available_height() - HEADING_H - ui.spacing().item_spacing.y - 16.0;
     egui::ScrollArea::horizontal()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -183,7 +188,7 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                 .column(Column::exact(80.0))
                 .column(Column::exact(80.0))
                 .column(Column::exact(130.0))
-                .header(24.0, |mut h| {
+                .header(HEADING_H, |mut h| {
                     h.col(|ui| {
                         let all: Vec<u16> = view.iter().map(|&i| cp.channels[i].number).collect();
                         bulkui::all_check(ui, st, &all);
