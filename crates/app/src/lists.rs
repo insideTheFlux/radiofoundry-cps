@@ -38,7 +38,9 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
             let view = st.shown(cp.rx_lists.len(), |i| {
                 let members = cp.rx_lists[i].contacts.iter().filter_map(|n| names.get(n).map(|s| (*s).to_string()));
                 std::iter::once(cp.rx_lists[i].name.clone()).chain(members).collect()
-            }, |_, _| None);
+            }, |i, col| (col == 1).then(|| cp.rx_lists[i].contacts.len() as f64));
+            let ids: Vec<u16> = view.iter().map(|&i| u16::from(cp.rx_lists[i].number)).collect();
+            bulkui::list_heading(ui, st, &ids, &["Name", "Contacts"]);
             bulkui::no_match(ui, view.len(), cp.rx_lists.len());
             egui::ScrollArea::vertical().id_salt("list_list").show(ui, |ui| {
                 for (i, l) in view.iter().map(|&i| (i, &cp.rx_lists[i])) {

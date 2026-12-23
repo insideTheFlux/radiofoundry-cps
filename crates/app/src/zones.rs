@@ -39,7 +39,9 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
             let view = st.shown(cp.zones.len(), |i| {
                 let members = cp.zones[i].channels.iter().filter_map(|n| names.get(n).map(|s| (*s).to_string()));
                 std::iter::once(cp.zones[i].name.clone()).chain(members).collect()
-            }, |_, _| None);
+            }, |i, col| (col == 1).then(|| cp.zones[i].channels.len() as f64));
+            let ids: Vec<u16> = view.iter().map(|&i| i as u16).collect();
+            bulkui::list_heading(ui, st, &ids, &["Name", "Channels"]);
             bulkui::no_match(ui, view.len(), cp.zones.len());
             egui::ScrollArea::vertical()
                 .id_salt("zone_list")

@@ -1729,6 +1729,59 @@ fn zones_are_filtered_by_their_name_or_a_channel_in_them() {
 }
 
 #[test]
+fn the_side_lists_sort_by_name_and_by_how_many_are_in_them() {
+    let mut h = harness_to_filter();
+    {
+        let cp = &mut h.state_mut().doc.as_mut().unwrap().cp;
+        cp.zones[0].channels = vec![1, 2];
+        cp.zones.push(rfcps_core::records::Zone { slot: 2, name: "beach".into(), channels: vec![1, 2, 3] });
+        for (number, name, contacts) in [(1, "Wide", vec![1, 2]), (2, "Local", vec![1])] {
+            cp.rx_lists.push(rfcps_core::records::RxList { number, name: name.into(), contacts });
+        }
+        cp.aprs = [(1, "Walk"), (2, "Car")].map(|(n, name)| rfcps_core::records::Aprs::new(n, name)).into();
+    }
+    fn order(h: &H, rows: &[&str]) -> Vec<usize> {
+        let mut v: Vec<usize> = (0..rows.len()).collect();
+        v.sort_by(|a, b| h.get_by_label(rows[*a]).rect().top().total_cmp(&h.get_by_label(rows[*b]).rect().top()));
+        v
+    }
+    h.state_mut().tab = Tab::Zones;
+    h.run();
+    let zones = ["Home  (2)", "Away  (1)", "beach  (3)"];
+    assert_eq!(order(&h, &zones), [0, 1, 2]);
+    click(&mut h, "Sort by Name");
+    assert_eq!(order(&h, &zones), [1, 2, 0]);
+    click(&mut h, "Sort by Channels");
+    assert_eq!(order(&h, &zones), [1, 0, 2]);
+    click(&mut h, "Sort by Channels, ascending");
+    assert_eq!(order(&h, &zones), [2, 0, 1]);
+    // the zone picked is the one clicked, whatever the order, and the codeplug keeps its own
+    click(&mut h, "beach  (3)");
+    assert_eq!(h.state().zone, 2);
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.zones[0].name, "Home");
+    // Pick all is there too; moving shows the zones' own order again
+    click(&mut h, "Pick all");
+    h.get_by_label("Delete 3 zones");
+    click(&mut h, "Pick all");
+    click(&mut h, "Move up");
+    assert_eq!(order(&h, &zones), [0, 2, 1]);
+
+    h.state_mut().tab = Tab::Lists;
+    h.run();
+    let lists = ["Wide  (2)", "Local  (1)"];
+    assert_eq!(order(&h, &lists), [0, 1]);
+    click(&mut h, "Sort by Contacts");
+    assert_eq!(order(&h, &lists), [1, 0]);
+    h.state_mut().tab = Tab::Aprs;
+    h.run();
+    let aprs = ["1  Walk", "2  Car"];
+    click(&mut h, "Sort by Name");
+    assert_eq!(order(&h, &aprs), [1, 0]);
+    click(&mut h, "Sort by #");
+    assert_eq!(order(&h, &aprs), [0, 1]);
+}
+
+#[test]
 fn another_codeplug_starts_with_no_filter_and_no_checks() {
     let mut h = harness_to_filter();
     click(&mut h, "Pick all");

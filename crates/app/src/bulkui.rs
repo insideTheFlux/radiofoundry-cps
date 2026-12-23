@@ -235,6 +235,18 @@ pub fn heading(ui: &mut Ui, st: &mut TableState, col: usize, title: &str) {
     }
 }
 
+/// The line over a list at the side of a tab: the check box for all of its rows, and headings that sort them.
+pub fn list_heading(ui: &mut Ui, st: &mut TableState, ids: &[u16], titles: &[&str]) {
+    ui.horizontal(|ui| {
+        all_check(ui, st, ids);
+        ui.add_space(8.0);
+        for (col, title) in titles.iter().enumerate() {
+            heading(ui, st, col, title);
+            ui.add_space(8.0);
+        }
+    });
+}
+
 fn filter_id() -> egui::Id {
     egui::Id::unique("table_filter")
 }

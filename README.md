@@ -117,7 +117,6 @@ The web editor also has these:
 - Reading the radio's DMR ID database with the codeplug.
 - Playing a signaling tone on the computer.
 - Preparing the storage of a radio that comes straight from its original firmware.
-- Sorting on the Zones, RX Group Lists and APRS tabs.
 
 ## Screenshots
 
