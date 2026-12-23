@@ -738,6 +738,9 @@ pub struct System {
     pub aes_keys: Vec<AesKey>,
     /// The system's own secret, as stored (never shown): `None` for none.
     pub secret: Option<Vec<u8>>,
+    /// A Tier III system's own records as read, the short data poll setting and the supplementary data: the radio reads
+    /// them at the system's number (dmr-trunking-codeplug.md 5), so they are written wherever the system goes.
+    pub t3_records: [Option<Vec<u8>>; 2],
     /// The record as read; empty for a system made here.
     pub raw: Vec<u8>,
 }
@@ -777,6 +780,7 @@ impl System {
             traffic_keys: Vec::new(),
             aes_keys: Vec::new(),
             secret: None,
+            t3_records: [None, None],
             raw: Vec::new(),
         }
     }
@@ -850,6 +854,10 @@ pub fn decode_systems(entries: &[Entry], channel_names: &HashMap<u16, String>) -
             traffic_keys: Vec::new(),
             aes_keys: Vec::new(),
             secret: kv::get_value(entries, SECRET_KEY + n as u16).map(<[u8]>::to_vec),
+            t3_records: [T3_POLL_KEY, T3_SUPL_KEY].map(|base| {
+                let own = kv::get_value(entries, base + n as u16).filter(|_| h.type_id == SYSTEM_T3);
+                own.map(<[u8]>::to_vec)
+            }),
             raw: raw.to_vec(),
         });
     }
@@ -958,10 +966,19 @@ pub fn system_entries(
             None => crate::modes::del(&mut out, skey),
             Some(raw) => crate::modes::set(&mut out, skey, raw),
         }
+        if s.type_id == SYSTEM_T3 {
+            for (base, record) in [T3_POLL_KEY, T3_SUPL_KEY].into_iter().zip(&s.t3_records) {
+                match record {
+                    None => crate::modes::del(&mut out, base + n as u16),
+                    Some(v) => crate::modes::set(&mut out, base + n as u16, v),
+                }
+            }
+        }
     }
     // Traffic keys: a key read keeps its slot; a new one takes the first free one. A stored record of a type this
     // editor reads goes when its key is gone from the model or its system is.
     let mut pending: Vec<Vec<u8>> = Vec::new();
+    let mut written = std::collections::HashSet::new();
     for s in valid.iter().filter(|s| has_traffic(s.type_id)) {
         let keys: Vec<(Option<u16>, Vec<u8>)> = if s.type_id == SYSTEM_AES {
             s.aes_keys.iter().map(|k| (k.slot, encode_aes_key((s.number - 1) as u8, k))).collect()
@@ -970,12 +987,20 @@ pub fn system_entries(
         };
         for (slot, v) in keys {
             match slot {
-                Some(slot) => crate::modes::set(&mut out, slot, &v),
+                Some(slot) => {
+                    crate::modes::set(&mut out, slot, &v);
+                    written.insert(slot);
+                }
                 None => pending.push(v),
             }
         }
     }
     for e in stored.iter().filter(|e| (TRAFFIC_KEY..TRAFFIC_KEY + MAX_TRAFFIC as u16).contains(&e.key)) {
+        // A slot just written holds one of the model's keys under its system's number now. The stored record names the
+        // number the system had when read: judging the slot by that would drop a renumbered system's keys.
+        if written.contains(&e.key) {
+            continue;
+        }
         let Some(&sys) = e.value.first() else { continue };
         let owner = kv::get_value(&stored, SYSTEM_KEY + u16::from(sys)).and_then(decode_header);
         if !owner.as_ref().is_some_and(|h| has_traffic(h.type_id)) {

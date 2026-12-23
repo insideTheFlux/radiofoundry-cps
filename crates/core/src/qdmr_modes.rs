@@ -615,6 +615,7 @@ pub fn import_modes(
         }
         if let Some(was) = same(&s) {
             s.secret = was.secret.clone();
+            s.t3_records = was.t3_records.clone();
             s.traffic_keys = was.traffic_keys.clone();
             s.aes_keys = was.aes_keys.clone();
         }
