@@ -110,6 +110,8 @@ enum Choose {
     ImportStockTyt,
     ExportQdmr,
     ExportCsv,
+    ExportCsvZip,
+    ExportCsvTable(rfcps_core::csv::TableKind),
     ExportChirp,
 }
 
@@ -295,11 +297,13 @@ impl App {
             Choose::ImportStockTyt => self.run_import("Import stock TYT-family codeplug", "stock TYT-family import", |cp| {
                 exchange::import_stock_tyt_file(cp, &first)
             }),
-            Choose::ExportQdmr | Choose::ExportCsv | Choose::ExportChirp => {
+            Choose::ExportQdmr | Choose::ExportCsv | Choose::ExportCsvZip | Choose::ExportCsvTable(_) | Choose::ExportChirp => {
                 let Some(doc) = &self.doc else { return };
                 let (title, r) = match what {
                     Choose::ExportQdmr => ("Export qdmr codeplug", exchange::export_qdmr_file(&doc.cp, &first)),
                     Choose::ExportCsv => ("Export CSV tables", exchange::export_csv_folder(&doc.cp, &first, &worker::dated_name(&doc.source, &worker::stamp(), "-csv"))),
+                    Choose::ExportCsvZip => ("Export CSV tables", exchange::export_csv_zip(&doc.cp, &first)),
+                    Choose::ExportCsvTable(t) => ("Export CSV table", exchange::export_csv_table(&doc.cp, t, &first)),
                     _ => ("Export CHIRP CSV", exchange::export_chirp_file(&doc.cp, &first)),
                 };
                 self.finish_export(title, r);
@@ -418,7 +422,7 @@ impl App {
     }
 
     fn import_csv_dialog(&mut self) {
-        self.pick(Choose::ImportCsv, |d| d.add_filter("CSV tables", &["csv"]).pick_files().unwrap_or_default());
+        self.pick(Choose::ImportCsv, |d| d.add_filter("CSV tables", &["csv", "zip"]).pick_files().unwrap_or_default());
     }
 
     fn import_stock_dialog(&mut self) {
@@ -440,6 +444,40 @@ impl App {
         self.pick(Choose::ExportCsv, |d| {
             d.set_title("Choose where to make the folder of CSV files").pick_folder().into_iter().collect()
         });
+    }
+
+    fn export_csv_zip_dialog(&mut self) {
+        if self.doc.is_none() {
+            return;
+        }
+        let name = self.dated_name("-csv.zip");
+        self.pick(Choose::ExportCsvZip, move |d| {
+            d.add_filter("Zip of CSV tables", &["zip"]).set_file_name(name).save_file().into_iter().collect()
+        });
+    }
+
+    fn export_csv_table_dialog(&mut self, table: rfcps_core::csv::TableKind) {
+        if self.doc.is_none() {
+            return;
+        }
+        let name = self.dated_name(&format!("-{}", table.file()));
+        self.pick(Choose::ExportCsvTable(table), move |d| {
+            d.add_filter("CSV table", &["csv"]).set_file_name(name).save_file().into_iter().collect()
+        });
+    }
+
+    /// The table on the open tab, for the CSV export of it alone.
+    fn open_table(&self) -> Option<rfcps_core::csv::TableKind> {
+        use rfcps_core::csv::TableKind;
+        match self.tab {
+            Tab::Channels => Some(TableKind::Channels),
+            Tab::Zones => Some(TableKind::Zones),
+            Tab::Contacts => Some(TableKind::Contacts),
+            Tab::Lists => Some(TableKind::RxLists),
+            Tab::Dtmf => Some(TableKind::Dtmf),
+            Tab::Aprs => Some(TableKind::Aprs),
+            _ => None,
+        }
     }
 
     fn export_chirp_dialog(&mut self) {
@@ -564,7 +602,7 @@ impl App {
                     ui.close();
                     self.import_qdmr_dialog();
                 }
-                if ui.button("CSV tables…").clicked() {
+                if ui.button("CSV tables or a .zip of them…").clicked() {
                     ui.close();
                     self.import_csv_dialog();
                 }
@@ -579,6 +617,16 @@ impl App {
             });
             ui.add_enabled_ui(self.doc.is_some(), |ui| {
                 ui.menu_button("Export", |ui| {
+                    if let Some(t) = self.open_table() {
+                        if ui.button(format!("{} as CSV…", t.name())).clicked() {
+                            ui.close();
+                            self.export_csv_table_dialog(t);
+                        }
+                    }
+                    if ui.button("CSV tables (.zip)…").clicked() {
+                        ui.close();
+                        self.export_csv_zip_dialog();
+                    }
                     if ui.button("CSV tables (a folder)…").clicked() {
                         ui.close();
                         self.export_csv_dialog();

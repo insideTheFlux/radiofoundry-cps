@@ -107,13 +107,15 @@ fn the_import_and_export_menus_list_their_formats() {
     for item in [
         "CHIRP CSV or UV-5R image…",
         "qdmr codeplug (YAML)…",
-        "CSV tables…",
+        "CSV tables or a .zip of them…",
         "Stock DM-32UV backup…",
     ] {
         h.get_by_label(item);
     }
     click(&mut h, "Export");
     for item in [
+        "Channels as CSV…",
+        "CSV tables (.zip)…",
         "CSV tables (a folder)…",
         "qdmr codeplug (YAML)…",
         "CHIRP CSV…",
