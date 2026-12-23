@@ -17,6 +17,7 @@ mod iddbtab;
 mod lists;
 mod aprs;
 mod dtmf;
+mod sound;
 mod systems;
 mod theme;
 mod iddb_cache;
