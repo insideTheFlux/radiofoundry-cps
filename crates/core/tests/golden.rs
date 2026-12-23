@@ -480,6 +480,53 @@ fn a_kept_identity_gives_the_web_editors_image() {
     }
 }
 
+/// Delete, Move up and down, Move to and Renumber on every table give the web editor's images (`order_js.mjs`).
+#[test]
+fn delete_move_and_renumber_like_the_web_editor() {
+    use rfcps_core::{bulk::Table, order};
+    let Ok(dir) = std::env::var("RFCPS_ORDER_DIR") else {
+        eprintln!("RFCPS_ORDER_DIR not set: skipped");
+        return;
+    };
+    let read = |n: &str| Image::from_bytes(&std::fs::read(format!("{dir}/{n}.bin")).unwrap());
+    type Edit = fn(&mut Codeplug);
+    let steps: [(&str, &str, Edit); 4] = [
+        ("start", "removed", |cp| {
+            order::remove(cp, Table::Channels, &[2, 7, 8, 20]);
+            order::remove(cp, Table::Contacts, &[1, 5]);
+            order::remove(cp, Table::RxLists, &[1]);
+            order::remove(cp, Table::Aprs, &[1]);
+            order::remove(cp, Table::Zones, &[1]);
+        }),
+        ("removed", "renumbered", |cp| {
+            for t in [Table::Channels, Table::Contacts, Table::RxLists, Table::Dtmf, Table::Aprs] {
+                order::renumber(cp, t);
+            }
+        }),
+        ("removed", "movedto", |cp| {
+            order::move_to(cp, Table::Channels, &[30, 12, 13], 4);
+            order::move_to(cp, Table::Contacts, &[2], 9);
+            order::move_to(cp, Table::Zones, &[0, 2], 4);
+        }),
+        ("removed", "moved", |cp| {
+            order::move_by_one(cp, Table::Channels, &[9, 10, 39], true);
+            order::move_by_one(cp, Table::Channels, &[1, 3], false);
+            order::move_by_one(cp, Table::Contacts, &[4, 6], false);
+            order::move_by_one(cp, Table::Zones, &[0, 1], true);
+            order::move_by_one(cp, Table::Zones, &[1], false);
+        }),
+    ];
+    for (from, to, edit) in steps {
+        let base = read(from);
+        let mut cp = Codeplug::decode(&base);
+        edit(&mut cp);
+        let (got, want) = (cp.encode(&base), read(to));
+        assert_ne!(want.bytes(), base.bytes());
+        let first = (0..got.bytes().len()).find(|&i| got.bytes()[i] != want.bytes()[i]);
+        assert_eq!(first, None, "{to}: first difference at {first:#x?}");
+    }
+}
+
 /// Channel modes (channel-modes.md, p25-codeplug.md, nxdn-codeplug.md): the same edits made with the web editor's
 /// `channelmodes.js` and with this port give the same image, byte for byte. `RFCPS_MODES_DIR` holds the web editor's
 /// images (`edit_modes.mjs`, see `docs/testing.md`).
@@ -789,7 +836,7 @@ fn dtmf_and_aprs_encode_like_the_web_editor() {
     cp.aprs[0].comment = "Edited comment".into();
     cp.aprs[0].lat = 38.5;
     cp.aprs[0].ssid = 7;
-    cp.remove_aprs(2);
+    rfcps_core::order::remove(&mut cp, rfcps_core::bulk::Table::Aprs, &[2]);
     same(&cp.encode(&one), &want("aprs2.bin"), "edits and deletes");
 
     // 3: the older layout reads as it is and is upgraded only when the record is rewritten

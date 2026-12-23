@@ -53,7 +53,9 @@ bytes, clearing the check box hides them and keeps them, and a role this editor 
 So are a channel's talker alias, beeps, power saving, roaming site and fixed location, each shown only on the channels it applies to.
 
 The filter box is covered as well: which rows it shows, a row that stays until the filter changes, edits and Pick all with rows
-hidden, and that Delete does not act on a contact the filter hides. So is sorting by a heading: the order, a row that stays in place while
+hidden, and that Delete does not act on a contact the filter hides. Delete, Move up and down, Move to and Renumber are covered on
+the checked rows, with the question before several are deleted, and `order_js.mjs` compares whole images with the web
+editor's. So is sorting by a heading: the order, a row that stays in place while
 it is edited, and the codeplug's own order, which sorting leaves alone.
 
 Channel modes (P25, NXDN and YSF conventional) are covered the same way: the GUI tests switch a channel's mode, edit its NAC,

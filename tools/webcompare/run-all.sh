@@ -52,6 +52,9 @@ mkdir -p "$out/aprs/qdmr"
 cp fixtures/rich_aprs.yaml "$out/aprs/qdmr/rich.yaml"
 node qdmr_aprs_js.mjs "$out/aprs/aprs1.bin" "$out/base.bin" "$out/aprs/qdmr" >/dev/null
 
+echo "-- delete, move, renumber"
+node order_js.mjs "$out/aprs/aprs1.bin" "$out/order" >/dev/null
+
 echo "-- ID database and RadioID"
 node iddb_gold.mjs "$out/iddb" >/dev/null
 node iddbc_gold.mjs "$out/iddbc" >/dev/null
@@ -79,6 +82,7 @@ RFCPS_STOCKTYT_DIR="$out/stocktyt" \
 RFCPS_SYS_DIR="$out/sys" \
 RFCPS_T3_DIR="$out/t3" \
 RFCPS_APRS_DIR="$out/aprs" \
+RFCPS_ORDER_DIR="$out/order" \
 RFCPS_IDDB_DIR="$out/iddb" \
 RFCPS_IDDBC_DIR="$out/iddbc" \
 RFCPS_RID_DIR="$out/rid" \

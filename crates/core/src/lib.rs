@@ -18,6 +18,7 @@ pub mod image;
 pub mod kv;
 pub mod model;
 pub mod modes;
+pub mod order;
 pub mod problems;
 pub mod qdmr;
 mod qdmr_modes;

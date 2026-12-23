@@ -31,7 +31,7 @@ fn timeslot_label(v: u8) -> String {
 pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut TableState) -> bool {
     st.prune(|n| cp.contacts.iter().any(|c| c.number == n));
     let mut to_radioid = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
                 cp.contacts.len() < MAX_CONTACTS,
@@ -53,37 +53,19 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
                 st.clear_filter();
             }
         }
-        if ui
-            .add_enabled(selected.is_some(), egui::Button::new("Delete contact"))
-            .clicked()
-        {
-            if let Some(number) = selected.take() {
-                cp.contacts.retain(|c| c.number != number);
-                for c in &mut cp.channels {
-                    if c.contact == number {
-                        c.contact = 0;
-                    }
-                }
-                for l in &mut cp.rx_lists {
-                    l.contacts.retain(|&n| n != number);
-                }
-            }
-        }
-        if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Contacts, st, *selected) {
-            *selected = Some(n);
-        }
+        bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Contacts, st, selected);
         if ui.button("Add from RadioID").clicked() {
             to_radioid = true;
         }
         bulkui::filter_box(ui, st);
-        ui.label(
+        ui.add(egui::Label::new(
             egui::RichText::new(format!(
                 "{} of {} contacts",
                 cp.contacts.len(),
                 MAX_CONTACTS
             ))
             .color(theme::palette(ui).muted),
-        );
+        ).extend());
     });
     ui.add_space(4.0);
     let at = selected.and_then(|n| cp.contacts.iter().position(|c| c.number == n));

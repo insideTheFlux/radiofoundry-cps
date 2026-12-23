@@ -1466,6 +1466,93 @@ fn pick_all_takes_the_rows_shown_and_a_new_channel_clears_the_filter() {
     assert_eq!(channel_rows(&h), [1, 2, 3, 4]);
 }
 
+/// The names of the channels, in the codeplug's order.
+fn channel_names(h: &H) -> Vec<(u16, String)> {
+    h.state().doc.as_ref().unwrap().cp.channels.iter().map(|c| (c.number, c.name.clone())).collect()
+}
+
+fn check(h: &mut H, what: &str) {
+    h.get_by_role_and_label(Role::CheckBox, what).click();
+    h.run();
+}
+
+#[test]
+fn delete_takes_the_checked_rows_after_a_question_that_counts_the_hidden_ones() {
+    let mut h = harness_to_filter();
+    check(&mut h, "Pick channel 1");
+    check(&mut h, "Pick channel 3");
+    retype(&mut h, "Filter", "charlie");
+    click(&mut h, "Delete 2 channels");
+    h.get_by_label("Delete 2 channels?");
+    h.get_by_label_contains("1 of them not shown");
+    click(&mut h, "Cancel");
+    assert_eq!(channel_names(&h).len(), 3);
+    click(&mut h, "Delete 2 channels");
+    click(&mut h, "Yes, delete");
+    assert_eq!(channel_names(&h), [(2, "Bravo".to_string())]);
+    let cp = &h.state().doc.as_ref().unwrap().cp;
+    assert!(cp.zones.iter().all(|z| z.channels.is_empty()));
+    click(&mut h, "Undo");
+    assert_eq!(channel_names(&h).len(), 3, "one step back");
+}
+
+#[test]
+fn renumber_closes_the_gap_and_the_selection_and_the_checks_follow() {
+    let mut h = harness_to_filter();
+    assert!(disabled(&h, "Renumber"), "no gaps");
+    // channel 1 is selected; it is deleted without a question
+    click(&mut h, "Delete channel");
+    h.get_by_role_and_label(Role::TextInput, "Name, channel 3").focus();
+    h.run();
+    check(&mut h, "Pick channel 3");
+    click(&mut h, "Sort by Name");
+    click(&mut h, "Renumber");
+    assert_eq!(channel_names(&h), [(1, "Bravo".to_string()), (2, "Charlie".to_string())]);
+    assert_eq!(h.state().channel, Some(2));
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.zones[1].channels, [2]);
+    h.get_by_label("Bulk Edit (1)");
+    h.get_by_label("Sort by Name, ascending");
+}
+
+#[test]
+fn move_to_takes_the_checked_rows_to_a_number() {
+    let mut h = harness_to_filter();
+    check(&mut h, "Pick channel 2");
+    check(&mut h, "Pick channel 3");
+    click(&mut h, "Move to…");
+    h.get_by_label("Move 2 channels to");
+    retype(&mut h, "New number", "9");
+    click(&mut h, "Move");
+    h.get_by_label("Enter a whole number from 1 to 3.");
+    retype(&mut h, "New number", "1");
+    click(&mut h, "Move");
+    let names: Vec<_> = channel_names(&h).into_iter().map(|c| c.1).collect();
+    assert_eq!(names, ["Bravo", "Charlie", "Alpha"]);
+    assert!(h.query_by_label("New number").is_none());
+    assert_eq!(h.state().channel, Some(3), "Alpha is still the one selected");
+}
+
+#[test]
+fn every_table_has_the_buttons_and_zones_no_renumber() {
+    let mut h = harness_to_filter();
+    for (tab, one) in [(Tab::Contacts, "contact"), (Tab::Zones, "zone"), (Tab::Lists, "list"), (Tab::Dtmf, "DTMF contact"), (Tab::Aprs, "configuration")] {
+        let zones = tab == Tab::Zones;
+        h.state_mut().tab = tab;
+        h.run();
+        for l in [&format!("Delete {one}"), "Move up", "Move down", "Move to…", "Duplicate"] {
+            h.get_by_label(l);
+        }
+        assert_eq!(h.query_by_label("Renumber").is_none(), zones);
+    }
+    h.state_mut().tab = Tab::Zones;
+    h.run();
+    click(&mut h, "Move down");
+    let zones = |h: &H| h.state().doc.as_ref().unwrap().cp.zones.iter().map(|z| z.name.clone()).collect::<Vec<_>>();
+    assert_eq!((zones(&h), h.state().zone), (vec!["Away".to_string(), "Home".to_string()], 1));
+    click(&mut h, "Delete zone");
+    assert_eq!(zones(&h), ["Away"]);
+}
+
 /// The channels in the table from top to bottom.
 fn channel_order(h: &H) -> Vec<u16> {
     let y = |n: &u16| h.get_by_role_and_label(Role::TextInput, &format!("Name, channel {n}")).rect().top();
@@ -1654,9 +1741,9 @@ fn an_aprs_configuration_is_added_edited_used_by_a_channel_and_deleted() {
     h.get_by_label_contains("1 channel(s) use it");
 
     // Deleting it clears the channel's choice.
-    click(&mut h, "Delete configuration…");
+    click(&mut h, "Delete configuration");
     h.get_by_label_contains("1 channel(s) stop using it");
-    click(&mut h, "Yes, delete it");
+    click(&mut h, "Yes, delete");
     assert!(aprs(&h).is_empty());
     assert_eq!(channel(&h).aprs, 0);
 }

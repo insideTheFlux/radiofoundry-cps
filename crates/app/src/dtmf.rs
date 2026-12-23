@@ -13,7 +13,7 @@ use rfcps_core::Codeplug;
 
 pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut TableState) {
     st.prune(|n| cp.dtmf_contacts.iter().any(|d| u16::from(d.number) == n));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(cp.dtmf_contacts.len() < MAX_DTMF, egui::Button::new("Add DTMF contact"))
             .clicked()
@@ -24,19 +24,14 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut 
                 st.clear_filter();
             }
         }
-        if ui.add_enabled(selected.is_some(), egui::Button::new("Delete DTMF contact")).clicked() {
-            if let Some(n) = selected.take() {
-                cp.dtmf_contacts.retain(|d| d.number != n);
-            }
-        }
-        if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Dtmf, st, selected.map(u16::from)) {
-            *selected = Some(n as u8);
-        }
+        let mut n = selected.map(u16::from);
+        bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Dtmf, st, &mut n);
+        *selected = n.map(|n| n as u8);
         bulkui::filter_box(ui, st);
-        ui.label(
+        ui.add(egui::Label::new(
             egui::RichText::new(format!("{} of {} DTMF contacts", cp.dtmf_contacts.len(), MAX_DTMF))
                 .color(theme::palette(ui).muted),
-        );
+        ).extend());
     });
     ui.add_space(4.0);
     let at = selected.and_then(|n| cp.dtmf_contacts.iter().position(|d| d.number == n));

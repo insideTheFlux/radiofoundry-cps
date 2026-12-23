@@ -55,13 +55,14 @@ Items marked **(new)** are in the source here and not yet in the 0.6.0 download.
 
 - Channels, zones, contacts, RX group lists, DTMF contacts, APRS configurations and the general settings (ARS server, IP
   gateway, tones and signaling tones), with undo.
-- Tables with Duplicate and Bulk Edit, a filter box **(new)** and sorting by a click on a column's heading **(new)**.
+- Tables with Duplicate and Bulk Edit, a filter box **(new)** and sorting by a click on a column's heading **(new)**. Move up,
+  Move down, Move to a number, Delete and Renumber work on every table, on all of the checked rows **(new)**; what names a
+  moved record follows it.
 - A DMR channel's single frequency repeater settings, talker alias and beeps, and a channel's power saving, roaming site and
   fixed location **(new)**.
 - A Problems list with the web editor's checks. On a receive-only channel the transmit fields are grayed; tone fields have a
   searchable list of the CTCSS tones and DCS codes.
-- Moves a channel up or down (zones and fallbacks follow its new number) and puts it in zones from its own form; the zones on
-  the form are not in the web editor.
+- Puts a channel in zones from its own form, which is not in the web editor.
 - Names in Chinese (three bytes a character), drawn with a font of the system **(new)**.
 - The web editor's look, light or dark.
 
@@ -107,7 +108,6 @@ that qdmr ignores (keys are never written).
 
 The web editor also has these:
 
-- A Renumber button that closes the gaps in a table's numbers.
 - A `codeplug.bin` for TFTP.
 - An APRS configuration on a channel of a mode other than FM and plain DMR.
 - Sorting on the Zones, RX Group Lists and APRS tabs.

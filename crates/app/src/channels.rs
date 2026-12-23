@@ -48,7 +48,7 @@ struct Choices {
 
 pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut TableState) {
     st.prune(|n| cp.channels.iter().any(|c| c.number == n));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(
                 cp.channels.len() < MAX_CHANNELS,
@@ -62,40 +62,16 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
                 st.clear_filter();
             }
         }
-        if ui
-            .add_enabled(selected.is_some(), egui::Button::new("Delete channel"))
-            .clicked()
-        {
-            if let Some(n) = selected.take() {
-                cp.channels.retain(|c| c.number != n);
-                for z in &mut cp.zones {
-                    z.channels.retain(|&m| m != n);
-                }
-            }
-        }
-        // Moving trades numbers with the neighbor in the list (a CPS-only extra, `Codeplug::move_channel`).
-        let at = selected.and_then(|n| cp.channels.iter().position(|c| c.number == n));
-        for (label, up) in [("Move up", true), ("Move down", false)] {
-            let can = at.is_some_and(|i| if up { i > 0 } else { i + 1 < cp.channels.len() });
-            if ui.add_enabled(can, egui::Button::new(label)).clicked() {
-                if let Some(n) = at.and_then(|i| cp.move_channel(i, up)) {
-                    *selected = Some(n);
-                    st.moved();
-                }
-            }
-        }
-        if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Channels, st, *selected) {
-            *selected = Some(n);
-        }
+        bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Channels, st, selected);
         bulkui::filter_box(ui, st);
-        ui.label(
+        ui.add(egui::Label::new(
             egui::RichText::new(format!(
                 "{} of {} channels",
                 cp.channels.len(),
                 MAX_CHANNELS
             ))
             .color(theme::palette(ui).muted),
-        );
+        ).extend());
     });
     ui.add_space(4.0);
     if let Some(n) = *selected {

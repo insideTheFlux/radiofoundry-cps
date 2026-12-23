@@ -524,7 +524,7 @@ fn dtmf_contacts_and_aprs_configurations_write_only_their_blocks_and_delete_clea
     // Taking them out erases their records.
     let mut cp = Codeplug::decode(&edited);
     cp.dtmf_contacts.clear();
-    cp.remove_aprs(1);
+    rfcps_core::order::remove(&mut cp, rfcps_core::bulk::Table::Aprs, &[1]);
     let gone = cp.encode(&edited);
     radio.write_image(&edited, &gone, &mut |_, _| {}).unwrap();
     let now = Codeplug::decode(&Image::from_bytes(fake(&mut radio).image()));

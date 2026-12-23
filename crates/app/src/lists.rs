@@ -19,7 +19,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
     let muted = theme::palette(ui).muted;
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.set_width(220.0);
+            ui.set_width(230.0);
             if ui.add_enabled(cp.rx_lists.len() < MAX_RX_LISTS, egui::Button::new("Add list")).clicked() {
                 if let Some(number) = (1..=MAX_RX_LISTS as u8).find(|n| !cp.rx_lists.iter().any(|l| l.number == *n)) {
                     cp.rx_lists.push(RxList { number, name: format!("List {number}"), contacts: Vec::new() });
@@ -27,14 +27,12 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
                     st.clear_filter();
                 }
             }
-            let sel = cp.rx_lists.get(*selected).map(|l| u16::from(l.number));
-            if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::RxLists, st, sel) {
-                if let Some(i) = cp.rx_lists.iter().position(|l| u16::from(l.number) == n) {
-                    *selected = i;
-                }
-            }
+            let mut n = cp.rx_lists.get(*selected).map(|l| u16::from(l.number));
+            ui.horizontal_wrapped(|ui| bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::RxLists, st, &mut n));
+            let at = n.and_then(|n| cp.rx_lists.iter().position(|l| u16::from(l.number) == n));
+            *selected = at.unwrap_or(*selected).min(cp.rx_lists.len().saturating_sub(1));
             ui.label(RichText::new(format!("{} of {} lists", cp.rx_lists.len(), MAX_RX_LISTS)).color(muted));
-            bulkui::filter_box(ui, st);
+            ui.horizontal(|ui| bulkui::filter_box(ui, st));
             ui.separator();
             let names: HashMap<u16, &str> = cp.contacts.iter().map(|c| (c.number, c.name.as_str())).collect();
             let view = st.shown(cp.rx_lists.len(), |i| {
@@ -59,18 +57,9 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
             };
             let names: Vec<(u16, String)> = cp.contacts.iter().map(|c| (c.number, c.name.clone())).collect();
             let i = *selected;
-            let number = list.number;
             ui.horizontal(|ui| {
                 let l = ui.label("Name");
                 name_edit(ui, &mut cp.rx_lists[i].name, 16, 160.0).labelled_by(l.id);
-                if ui.button("Delete list").clicked() {
-                    cp.rx_lists.remove(i);
-                    for c in &mut cp.channels {
-                        if c.rx_list == number {
-                            c.rx_list = 0;
-                        }
-                    }
-                }
             });
             ui.separator();
             if i >= cp.rx_lists.len() {

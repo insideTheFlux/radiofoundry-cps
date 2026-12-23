@@ -9,7 +9,7 @@
 use crate::widgets::offered_kinds;
 use eframe::egui::{self, Ui};
 use rfcps_core::bulk::{self, Kind, Table};
-use rfcps_core::Codeplug;
+use rfcps_core::{order, Codeplug};
 use std::collections::{BTreeSet, HashMap};
 
 /// The height of a table's row: its boxes (30) whole, with the same room above and below them.
@@ -27,6 +27,8 @@ pub fn rows_touch(ui: &mut Ui) {
 pub struct TableState {
     pub checked: BTreeSet<u16>,
     form: Option<Form>,
+    /// The question Delete or Move to asks, and the records it is about.
+    ask: Option<(Ask, Vec<u16>)>,
     /// The table's length when last drawn, for tables whose records are named by position.
     len: usize,
     /// The filter box's text; empty shows every row.
@@ -65,6 +67,12 @@ struct Form {
     choice: usize,
     on: bool,
     error: Option<String>,
+}
+
+enum Ask {
+    Delete,
+    /// The number typed, and what is wrong with it.
+    MoveTo(String, Option<String>),
 }
 
 #[derive(Default)]
@@ -151,11 +159,20 @@ impl TableState {
         self.seen.1.clone()
     }
 
-    /// For records that changed places: they are shown in their own order again, as in the web editor, and the filter
-    /// runs anew.
-    pub fn moved(&mut self) {
-        self.sort = None;
-        self.seen = Default::default();
+    /// The records the filter hides, by number (a zone: by position).
+    fn hidden(&self, cp: &Codeplug, table: Table) -> BTreeSet<u16> {
+        if self.filter.trim().is_empty() {
+            return BTreeSet::new();
+        }
+        let id = |i: usize| match table {
+            Table::Channels => cp.channels[i].number,
+            Table::Contacts => cp.contacts[i].number,
+            Table::RxLists => cp.rx_lists[i].number.into(),
+            Table::Dtmf => cp.dtmf_contacts[i].number.into(),
+            Table::Aprs => cp.aprs[i].number.into(),
+            Table::Zones => i as u16,
+        };
+        (0..table.len(cp)).filter(|i| !self.seen.1.contains(i)).map(id).collect()
     }
 
     fn targets(&self, selected: Option<u16>) -> Vec<u16> {
@@ -224,14 +241,12 @@ fn filter_id() -> egui::Id {
 
 /// The filter box, with a button that empties it.
 pub fn filter_box(ui: &mut Ui, st: &mut TableState) {
-    ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id()).hint_text("Filter").desired_width(130.0))
-            .on_hover_text("Shows the rows with this text")
-            .accessible_name("Filter");
-        if !st.filter.is_empty() && ui.button("Clear").accessible_name("Clear the filter").clicked() {
-            st.clear_filter();
-        }
-    });
+    ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id()).hint_text("Filter").desired_width(130.0))
+        .on_hover_text("Shows the rows with this text")
+        .accessible_name("Filter");
+    if !st.filter.is_empty() && ui.button("Clear").accessible_name("Clear the filter").clicked() {
+        st.clear_filter();
+    }
 }
 
 /// Under a table whose rows the filter all hides.
@@ -266,14 +281,56 @@ pub fn all_check(ui: &mut Ui, st: &mut TableState, ids: &[u16]) {
     }
 }
 
-/// The Duplicate and Bulk Edit buttons, and the Bulk Edit form when it is open. Returns the first new record's id
-/// after a Duplicate, for the caller to select.
-pub fn toolbar(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState, selected: Option<u16>) -> Option<u16> {
-    let mut made = None;
-    let targets = st.targets(selected);
+/// What a record of the table is called, one and several.
+fn nouns(table: Table) -> (&'static str, &'static str) {
+    match table {
+        Table::Channels => ("channel", "channels"),
+        Table::Zones => ("zone", "zones"),
+        Table::Contacts => ("contact", "contacts"),
+        Table::RxLists => ("list", "lists"),
+        Table::Dtmf => ("DTMF contact", "DTMF contacts"),
+        Table::Aprs => ("configuration", "configurations"),
+    }
+}
+
+/// The buttons that act on the checked records or, with none checked, on the selected one: Delete, Move up, Move down,
+/// Move to, Duplicate and Bulk Edit; and Renumber, which acts on the table. `selected` follows its record: to its new
+/// number, to the first copy after a Duplicate, and to none when it is deleted.
+pub fn toolbar(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState, selected: &mut Option<u16>) {
+    let there = order::ids(cp, table);
+    let targets: Vec<u16> = st.targets(*selected).into_iter().filter(|n| there.contains(n)).collect();
+    let (one, several) = nouns(table);
+    let mut moved = None;
+    let mut own_order = false;
+    let delete = if targets.len() > 1 { format!("Delete {} {several}", targets.len()) } else { format!("Delete {one}") };
+    if ui.add_enabled(!targets.is_empty(), egui::Button::new(delete)).clicked() {
+        // several at once are asked about, and an APRS configuration, which channels may use
+        if targets.len() > 1 || table == Table::Aprs {
+            st.ask = Some((Ask::Delete, targets.clone()));
+        } else {
+            moved = Some(order::remove(cp, table, &targets));
+        }
+    }
+    for (label, up) in [("Move up", true), ("Move down", false)] {
+        if ui.add_enabled(order::can_move(cp, table, &targets, up), egui::Button::new(label)).clicked() {
+            moved = Some(order::move_by_one(cp, table, &targets, up));
+            own_order = true;
+        }
+    }
+    if ui.add_enabled(!targets.is_empty() && there.len() > 1, egui::Button::new("Move to…")).clicked() {
+        let at = targets.iter().min().map_or(1, |n| if table == Table::Zones { n + 1 } else { *n });
+        st.ask = Some((Ask::MoveTo(at.to_string(), None), targets.clone()));
+    }
+    if table != Table::Zones {
+        let gaps = there.iter().zip(1..).any(|(n, want)| *n != want);
+        let r = ui.add_enabled(gaps, egui::Button::new("Renumber"));
+        if r.on_hover_text("Numbers them 1, 2, 3… without gaps").on_disabled_hover_text("The numbers have no gaps.").clicked() {
+            moved = Some(order::renumber(cp, table));
+        }
+    }
     let full = table.len(cp) >= table.max();
     if ui.add_enabled(!full && !targets.is_empty(), egui::Button::new("Duplicate")).clicked() {
-        made = bulk::duplicate(cp, table, &targets).first().copied();
+        *selected = bulk::duplicate(cp, table, &targets).first().copied().or(*selected);
         st.clear_filter(); // the new records are seen
     }
     if !table.fields().is_empty() {
@@ -283,7 +340,79 @@ pub fn toolbar(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState
         }
     }
     form(ui, cp, table, st);
-    made
+    let moving = matches!(st.ask, Some((Ask::MoveTo(..), _)));
+    if let Some(map) = moved.or_else(|| ask(ui, cp, table, st).inspect(|_| own_order = moving)) {
+        *selected = selected.and_then(|n| map.get(&n).copied());
+        st.checked = st.checked.iter().filter_map(|n| map.get(n).copied()).collect();
+        st.len = table.len(cp);
+        st.seen = Default::default();
+        if own_order {
+            st.sort = None; // moved rows are shown where they went, as in the web editor
+        }
+    }
+}
+
+/// The question of Delete or Move to, when one is open; what it did, once it is answered.
+fn ask(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState) -> Option<order::Moved> {
+    let hidden = st.hidden(cp, table);
+    let (ask, targets) = st.ask.as_mut()?;
+    let (one, several) = nouns(table);
+    let count = |n: usize| if n == 1 { format!("1 {one}") } else { format!("{n} {several}") };
+    let (mut go, mut close, mut done) = (false, false, None);
+    let m = egui::Modal::new(egui::Id::unique("table_ask")).show(ui.ctx(), |ui| {
+        ui.set_width(360.0);
+        match ask {
+            Ask::Delete => {
+                ui.heading(format!("Delete {}?", count(targets.len())));
+                ui.add_space(6.0);
+                let unseen = targets.iter().filter(|n| hidden.contains(n)).count();
+                if unseen > 0 {
+                    ui.colored_label(crate::theme::palette(ui).warn, format!("{unseen} of them not shown: the filter hides them."));
+                }
+                if table == Table::Aprs {
+                    let used = cp.channels.iter().filter(|c| targets.contains(&u16::from(c.aprs))).count();
+                    if used > 0 {
+                        ui.label(format!("{used} channel(s) stop using it."));
+                    }
+                }
+                ui.label("Undo brings them back.");
+            }
+            Ask::MoveTo(text, error) => {
+                ui.heading(format!("Move {} to", count(targets.len())));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let l = ui.label(if table == Table::Zones { "New position" } else { "New number" });
+                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(80.0)).labelled_by(l.id);
+                    go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                });
+                ui.label("The first one moves here and the others follow in their order. The rest shift to make room.");
+                if let Some(e) = error {
+                    ui.colored_label(ui.visuals().error_fg_color, e.as_str());
+                }
+            }
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            go |= ui.button(if matches!(ask, Ask::Delete) { "Yes, delete" } else { "Move" }).clicked();
+            close = ui.button("Cancel").clicked();
+        });
+    });
+    if go {
+        match ask {
+            Ask::Delete => done = Some(order::remove(cp, table, targets)),
+            Ask::MoveTo(text, error) => {
+                let last = order::ids(cp, table).last().map_or(1, |n| if table == Table::Zones { n + 1 } else { *n });
+                match text.trim().parse::<u16>().ok().filter(|n| (1..=last).contains(n)) {
+                    Some(at) => done = Some(order::move_to(cp, table, targets, at)),
+                    None => *error = Some(format!("Enter a whole number from 1 to {last}.")),
+                }
+            }
+        }
+    }
+    if done.is_some() || close || m.should_close() {
+        st.ask = None;
+    }
+    done
 }
 
 fn form(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState) {
