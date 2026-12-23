@@ -6,6 +6,7 @@ use crate::widgets::name_edit;
 use eframe::egui::{self, Ui};
 use rfcps_core::records::{Zone, MAX_ZONES};
 use rfcps_core::Codeplug;
+use std::collections::HashMap;
 
 pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut TableState) {
     st.by_position(cp.zones.len());
@@ -25,6 +26,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
                     channels: Vec::new(),
                 });
                 *selected = cp.zones.len() - 1;
+                st.clear_filter();
             }
             // Zones have no field to set on all of them: Duplicate only
             let sel = (!cp.zones.is_empty()).then_some(*selected as u16);
@@ -32,11 +34,19 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
                 *selected = usize::from(n);
             }
             ui.label(format!("{} of {} zones", cp.zones.len(), MAX_ZONES));
+            bulkui::filter_box(ui, st);
             ui.separator();
+            // by its name and its channels' names, as in the web editor: which zones hold this channel?
+            let names: HashMap<u16, &str> = cp.channels.iter().map(|c| (c.number, c.name.as_str())).collect();
+            let view = st.shown(cp.zones.len(), |i| {
+                let members = cp.zones[i].channels.iter().filter_map(|n| names.get(n).map(|s| (*s).to_string()));
+                std::iter::once(cp.zones[i].name.clone()).chain(members).collect()
+            }, |_, _| None);
+            bulkui::no_match(ui, view.len(), cp.zones.len());
             egui::ScrollArea::vertical()
                 .id_salt("zone_list")
                 .show(ui, |ui| {
-                    for (i, z) in cp.zones.iter().enumerate() {
+                    for (i, z) in view.iter().map(|&i| (i, &cp.zones[i])) {
                         ui.horizontal(|ui| {
                             bulkui::row_check(ui, st, i as u16, "zone");
                             ui.selectable_value(
@@ -66,10 +76,12 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
                 if ui.button("Move up").clicked() && i > 0 {
                     cp.zones.swap(i, i - 1);
                     *selected = i - 1;
+                    st.moved();
                 }
                 if ui.button("Move down").clicked() && i + 1 < cp.zones.len() {
                     cp.zones.swap(i, i + 1);
                     *selected = i + 1;
+                    st.moved();
                 }
                 if ui.button("Delete zone").clicked() {
                     cp.zones.remove(i);

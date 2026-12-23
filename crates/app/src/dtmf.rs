@@ -21,6 +21,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut 
             if let Some(number) = (1..=MAX_DTMF as u8).find(|n| !cp.dtmf_contacts.iter().any(|d| d.number == *n)) {
                 cp.dtmf_contacts.push(DtmfContact { number, name: format!("DTMF {number}"), code: "1".into() });
                 *selected = Some(number);
+                st.clear_filter();
             }
         }
         if ui.add_enabled(selected.is_some(), egui::Button::new("Delete DTMF contact")).clicked() {
@@ -31,13 +32,29 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut 
         if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Dtmf, st, selected.map(u16::from)) {
             *selected = Some(n as u8);
         }
+        bulkui::filter_box(ui, st);
         ui.label(
             egui::RichText::new(format!("{} of {} DTMF contacts", cp.dtmf_contacts.len(), MAX_DTMF))
                 .color(theme::palette(ui).muted),
         );
     });
     ui.add_space(4.0);
+    let at = selected.and_then(|n| cp.dtmf_contacts.iter().position(|d| d.number == n));
+    let view = st.shown(
+        cp.dtmf_contacts.len(),
+        |i| {
+            let d = &cp.dtmf_contacts[i];
+            vec![d.number.to_string(), d.name.clone(), d.code.clone()]
+        },
+        |_, _| None,
+    );
+    // Delete and Duplicate must not act on a row that isn't seen
+    if at.is_some_and(|i| !view.contains(&i)) {
+        *selected = None;
+    }
+    bulkui::no_match(ui, view.len(), cp.dtmf_contacts.len());
     let height = ui.available_height();
+    bulkui::rows_touch(ui);
     TableBuilder::new(ui)
         .striped(true)
         .resizable(false)
@@ -48,20 +65,18 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut 
         .column(Column::exact(46.0))
         .column(Column::exact(190.0))
         .column(Column::exact(240.0))
-        .header(24.0, |mut h| {
+        .header(bulkui::HEADING_H, |mut h| {
             h.col(|ui| {
-                let all: Vec<u16> = cp.dtmf_contacts.iter().map(|d| u16::from(d.number)).collect();
+                let all: Vec<u16> = view.iter().map(|&i| u16::from(cp.dtmf_contacts[i].number)).collect();
                 bulkui::all_check(ui, st, &all);
             });
-            for t in ["#", "Name", "Code (0-9, A-D, *, #)"] {
-                h.col(|ui| {
-                    ui.strong(t);
-                });
+            for (col, t) in ["#", "Name", "Code (0-9, A-D, *, #)"].into_iter().enumerate() {
+                h.col(|ui| bulkui::heading(ui, st, col, t));
             }
         })
         .body(|body| {
-            body.rows(26.0, cp.dtmf_contacts.len(), |mut row| {
-                let i = row.index();
+            body.rows(bulkui::ROW_H, view.len(), |mut row| {
+                let i = view[row.index()];
                 let n = cp.dtmf_contacts[i].number;
                 row.set_selected(*selected == Some(n));
                 let d = &mut cp.dtmf_contacts[i];

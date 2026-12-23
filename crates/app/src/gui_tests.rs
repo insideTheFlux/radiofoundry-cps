@@ -1301,6 +1301,281 @@ fn accept_invalid_crc_is_a_dmr_channel_setting() {
     assert!(channel(&h).accept_bad_crc);
 }
 
+#[test]
+fn the_sfr_settings_are_edited_on_a_plain_dmr_channel() {
+    const SFR: &str = "Enabled";
+    let mut h = harness_with_channel_sized(|_| {}, 2000.0);
+    let there = |h: &H, role, label: &str| h.query_by_role_and_label(role, label).is_some();
+    assert!(!there(&h, Role::CheckBox, SFR), "an FM channel has none");
+    pick(&mut h, "Mode", "DMR");
+    assert!(there(&h, Role::CheckBox, SFR) && !there(&h, Role::ComboBox, "Role"), "the rest waits for the check box");
+    h.get_by_role_and_label(Role::CheckBox, SFR).click();
+    h.run();
+    pick(&mut h, "Role", "Standard Repeater");
+    pick(&mut h, "Outbound Framing", "BS Sync");
+    pick(&mut h, "Inbound Timeslot", "TS2");
+    pick(&mut h, "Hang Time", "4 s");
+    pick(&mut h, "Outbound Color Code", "Set Separately");
+    pick(&mut h, "Color Code Value", "5");
+    let c = channel(&h);
+    assert_eq!((c.sfr, c.sfr_a, c.sfr_b), (true, 3 | 3 << 3 | 1 << 5 | 2 << 6, 0x80 | 5));
+    // one field at a time: the others keep their bits
+    pick(&mut h, "Outbound Framing", "Automatic");
+    assert_eq!(channel(&h).sfr_a, 3 | 1 << 5 | 2 << 6);
+    // cleared, the settings are hidden but kept
+    h.get_by_role_and_label(Role::CheckBox, SFR).click();
+    h.run();
+    assert!(!there(&h, Role::ComboBox, "Role"));
+    let c = channel(&h);
+    assert_eq!((c.sfr, c.sfr_a, c.sfr_b), (false, 3 | 1 << 5 | 2 << 6, 0x85));
+}
+
+#[test]
+fn a_channel_has_its_power_saving_roaming_and_location_settings() {
+    let mut h = harness_with_channel_sized(|_| {}, 2000.0);
+    for l in ["No Power Saving", "Roaming Site", "Use Fixed Location"] {
+        click(&mut h, l);
+    }
+    let c = channel(&h);
+    assert!(c.no_eco && c.roam && c.use_location);
+    retype(&mut h, "Latitude", "37.7749");
+    retype(&mut h, "Longitude", "-122.4194");
+    assert_eq!((channel(&h).lat, channel(&h).lon), (37.7749, -122.4194));
+    // out of range or not a number: not taken
+    retype(&mut h, "Latitude", "91");
+    assert_eq!(channel(&h).lat, 37.7749);
+    retype(&mut h, "Latitude", "north");
+    assert_eq!(channel(&h).lat, 37.7749);
+    retype(&mut h, "Latitude", "-33.5");
+    // hidden when cleared, and kept
+    click(&mut h, "Use Fixed Location");
+    assert!(h.query_by_role_and_label(Role::TextInput, "Latitude").is_none());
+    let c = channel(&h);
+    assert_eq!((c.use_location, c.lat, c.lon), (false, -33.5, -122.4194));
+    // the talker alias and the beeps are a DMR channel's
+    assert!(h.query_by_label("Talker Alias TS1").is_none() && h.query_by_label("No Beeps").is_none());
+}
+
+#[test]
+fn a_dmr_channel_has_its_talker_alias_and_beeps() {
+    let mut h = harness_with_channel_sized(|_| {}, 2000.0);
+    pick(&mut h, "Mode", "DMR");
+    pick(&mut h, "Talker Alias TS1", "Text");
+    pick(&mut h, "Talker Alias TS2", "APRS and Text");
+    click(&mut h, "No Beeps");
+    let c = channel(&h);
+    assert_eq!((c.alias_ts1, c.alias_ts2, c.no_beep), (2, 3, true));
+    // an AES channel keeps them; a P25 one has neither, and no roaming
+    pick(&mut h, "Mode", "DMR AES-256");
+    h.get_by_role_and_label(Role::ComboBox, "Talker Alias TS1");
+    h.get_by_role_and_label(Role::CheckBox, "No Beeps");
+    assert!(h.query_by_label("Roaming Site").is_none());
+    pick(&mut h, "Mode", "P25");
+    assert!(h.query_by_label("Talker Alias TS1").is_none() && h.query_by_label("Roaming Site").is_none());
+    h.get_by_role_and_label(Role::CheckBox, "Use Fixed Location");
+}
+
+#[test]
+fn an_sfr_role_without_a_name_is_shown_and_kept() {
+    let tweak = |cp: &mut Codeplug| {
+        let c = &mut cp.channels[0];
+        c.mode = rfcps_core::records::Mode::Dmr;
+        (c.sfr, c.sfr_a) = (true, 6);
+    };
+    let mut h = harness_with_channel_sized(tweak, 2000.0);
+    h.run();
+    assert_eq!(h.get_by_role_and_label(Role::ComboBox, "Role").accesskit_node().value().as_deref(), Some("#6"));
+    pick(&mut h, "Hang Time", "2 s");
+    assert_eq!(channel(&h).sfr_a, 6 | 1 << 6);
+}
+
+// --- The filter box over a table ---
+
+/// Channels 1 Alpha (FM, 146.52), 2 Bravo (DMR, calls Local) and 3 Charlie (FM, 446.0), in the zones Home (1) and Away (3).
+fn harness_to_filter() -> H {
+    harness_with_channel_sized(
+        |cp| {
+            use rfcps_core::records::{CallType, Contact, Mode, Zone};
+            cp.channels[0].name = "Alpha".into();
+            let mut b = Channel::new(2, 146_520_000, 146_520_000);
+            (b.name, b.mode, b.contact) = ("Bravo".into(), Mode::Dmr, 1);
+            let mut c = Channel::new(3, 446_000_000, 446_000_000);
+            c.name = "Charlie".into();
+            cp.channels.extend([b, c]);
+            for (number, name) in [(1, "Local"), (2, "Wide")] {
+                cp.contacts.push(Contact { number, name: name.into(), id: 9000 + u32::from(number), call_type: CallType::Group, timeslot: 0 });
+            }
+            cp.zones.push(Zone { slot: 0, name: "Home".into(), channels: vec![1] });
+            cp.zones.push(Zone { slot: 1, name: "Away".into(), channels: vec![3] });
+        },
+        1400.0,
+    )
+}
+
+/// The channels in the table, by number.
+fn channel_rows(h: &H) -> Vec<u16> {
+    (1..=9).filter(|n| h.query_by_role_and_label(Role::TextInput, &format!("Name, channel {n}")).is_some()).collect()
+}
+
+#[test]
+fn the_filter_shows_the_channels_with_its_text_in_any_column() {
+    let mut h = harness_to_filter();
+    for (text, rows) in [("BRAVO", vec![2]), ("146.52", vec![1, 2]), ("dmr", vec![2]), ("local", vec![2]), (" char ", vec![3]), ("zzz", vec![])] {
+        retype(&mut h, "Filter", text);
+        assert_eq!(channel_rows(&h), rows, "{text:?}");
+    }
+    h.get_by_label("No rows match the filter.");
+    click(&mut h, "Clear the filter");
+    assert_eq!(channel_rows(&h), [1, 2, 3]);
+    assert!(h.query_by_label("Clear the filter").is_none());
+}
+
+#[test]
+fn a_row_stays_until_the_filter_changes_and_an_edit_goes_to_the_right_channel() {
+    let mut h = harness_to_filter();
+    retype(&mut h, "Filter", "charlie");
+    retype(&mut h, "Name, channel 3", "Delta");
+    let names = |h: &H| h.state().doc.as_ref().unwrap().cp.channels.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&h), ["Alpha", "Bravo", "Delta"]);
+    assert_eq!(channel_rows(&h), [3], "still there, though it no longer matches");
+    retype(&mut h, "Filter", "charli");
+    assert!(channel_rows(&h).is_empty());
+}
+
+#[test]
+fn a_channel_moved_under_a_filter_is_shown_once() {
+    let mut h = harness_to_filter();
+    retype(&mut h, "Filter", "bravo");
+    h.get_by_role_and_label(Role::TextInput, "Name, channel 2").focus();
+    h.run();
+    click(&mut h, "Move up");
+    assert_eq!(channel_rows(&h), [1]);
+}
+
+#[test]
+fn pick_all_takes_the_rows_shown_and_a_new_channel_clears_the_filter() {
+    let mut h = harness_to_filter();
+    retype(&mut h, "Filter", "146.52");
+    click(&mut h, "Pick all");
+    h.get_by_label("Bulk Edit (2)");
+    // the hidden rows keep their checks
+    retype(&mut h, "Filter", "bravo");
+    click(&mut h, "Pick all");
+    h.get_by_label("Bulk Edit (1)");
+    click(&mut h, "Add channel");
+    assert_eq!(channel_rows(&h), [1, 2, 3, 4]);
+}
+
+/// The channels in the table from top to bottom.
+fn channel_order(h: &H) -> Vec<u16> {
+    let y = |n: &u16| h.get_by_role_and_label(Role::TextInput, &format!("Name, channel {n}")).rect().top();
+    let mut rows = channel_rows(h);
+    rows.sort_by(|a, b| y(a).total_cmp(&y(b)));
+    rows
+}
+
+#[test]
+fn a_heading_sorts_the_rows_then_the_other_way_round_then_not_at_all() {
+    let mut h = harness_to_filter();
+    let cp = &mut h.state_mut().doc.as_mut().unwrap().cp;
+    (cp.channels[0].name, cp.channels[1].name, cp.channels[2].name) = ("bravo".into(), "Charlie".into(), "Alpha".into());
+    (cp.channels[0].power, cp.channels[1].power, cp.channels[2].power) = (9, 3, 10);
+    (cp.channels[0].rx_tone, cp.channels[1].rx_tone, cp.channels[2].rx_tone) = ("100.0".into(), "".into(), "88.5".into());
+    h.run();
+    click(&mut h, "Sort by Name");
+    assert_eq!(channel_order(&h), [3, 1, 2], "in either case");
+    click(&mut h, "Sort by Name, ascending");
+    assert_eq!(channel_order(&h), [2, 1, 3]);
+    click(&mut h, "Sort by Name, descending");
+    assert_eq!(channel_order(&h), [1, 2, 3]);
+    click(&mut h, "Sort by Power");
+    assert_eq!(channel_order(&h), [2, 1, 3], "Low, High, Max");
+    click(&mut h, "Sort by RX Tone");
+    assert_eq!(channel_order(&h), [2, 3, 1], "blank first, then by number");
+    // only the view: the codeplug keeps its order
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.channels.iter().map(|c| c.number).collect::<Vec<_>>(), [1, 2, 3]);
+}
+
+#[test]
+fn a_sorted_row_stays_in_place_while_it_is_edited() {
+    let mut h = harness_to_filter();
+    click(&mut h, "Sort by Name");
+    click(&mut h, "Sort by Name, ascending");
+    assert_eq!(channel_order(&h), [3, 2, 1]);
+    retype(&mut h, "Name, channel 3", "Aaa");
+    assert_eq!(channel_order(&h), [3, 2, 1]);
+    let names = |h: &H| h.state().doc.as_ref().unwrap().cp.channels.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&h), ["Alpha", "Bravo", "Aaa"]);
+    // with a filter over it
+    retype(&mut h, "Filter", "146.52");
+    assert_eq!(channel_order(&h), [2, 1]);
+    // moving a channel shows the channels' own order again
+    click(&mut h, "Clear the filter");
+    assert_eq!(channel_order(&h), [2, 1, 3], "sorted anew");
+    click(&mut h, "Move up");
+    assert_eq!(channel_order(&h), [1, 2, 3]);
+    assert_eq!(names(&h), ["Alpha", "Aaa", "Bravo"]);
+}
+
+#[test]
+fn contacts_and_dtmf_contacts_sort_by_their_headings() {
+    let mut h = harness_to_filter();
+    open_tab(&mut h, "Contacts");
+    let above = |h: &H, a: &str, b: &str| {
+        let y = |l: &str| h.get_by_role_and_label(Role::TextInput, l).rect().top();
+        y(a) < y(b)
+    };
+    click(&mut h, "Sort by DMR ID");
+    assert!(above(&h, "Name, contact 1", "Name, contact 2"));
+    click(&mut h, "Sort by DMR ID, ascending");
+    assert!(above(&h, "Name, contact 2", "Name, contact 1"));
+    h.state_mut().tab = Tab::Dtmf;
+    h.run();
+    for l in ["Sort by #", "Sort by Name", "Sort by Code (0-9, A-D, *, #)"] {
+        h.get_by_label(l);
+    }
+}
+
+#[test]
+fn a_contact_the_filter_hides_is_not_deleted() {
+    let mut h = harness_to_filter();
+    open_tab(&mut h, "Contacts");
+    h.get_by_role_and_label(Role::TextInput, "Name, contact 1").focus();
+    h.run();
+    assert!(!disabled(&h, "Delete contact"));
+    retype(&mut h, "Filter", "wide");
+    h.run();
+    assert!(disabled(&h, "Delete contact"));
+    // each table has its own filter
+    open_tab(&mut h, "Channels");
+    assert_eq!(channel_rows(&h), [1, 2, 3]);
+}
+
+#[test]
+fn zones_are_filtered_by_their_name_or_a_channel_in_them() {
+    let mut h = harness_to_filter();
+    h.state_mut().tab = Tab::Zones;
+    h.run();
+    let zones = |h: &H| ["Home  (1)", "Away  (1)"].map(|z| h.query_all_by_label(z).count() > 0);
+    assert_eq!(zones(&h), [true, true]);
+    retype(&mut h, "Filter", "home");
+    assert_eq!(zones(&h), [true, false]);
+    retype(&mut h, "Filter", "charlie");
+    assert_eq!(zones(&h), [false, true]);
+}
+
+#[test]
+fn another_codeplug_starts_with_no_filter_and_no_checks() {
+    let mut h = harness_to_filter();
+    click(&mut h, "Pick all");
+    retype(&mut h, "Filter", "zzz");
+    let img = h.state().doc.as_ref().unwrap().encoded();
+    h.state_mut().open_image(img.bytes(), "other.bin".into());
+    h.run();
+    assert_eq!(channel_rows(&h), [1, 2, 3]);
+    assert!(disabled(&h, "Bulk Edit"));
+}
+
 // --- The file chooser runs on its own thread ---
 
 #[test]
@@ -1409,9 +1684,9 @@ fn move_up_and_down_trade_numbers_and_the_selection_follows() {
 
 #[test]
 fn the_channel_form_puts_the_channel_in_a_zone_and_takes_it_out() {
-    let mut h = harness_with_channel(|cp| {
+    let mut h = harness_with_channel_sized(|cp| {
         cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![] });
-    });
+    }, 2000.0);
     let zones = |h: &H| h.state().doc.as_ref().unwrap().cp.zones[0].channels.clone();
     click(&mut h, "In zone Home, channel 1");
     assert_eq!(zones(&h), [1]);

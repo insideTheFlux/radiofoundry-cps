@@ -9,6 +9,7 @@ use crate::widgets::name_edit;
 use eframe::egui::{self, RichText, Ui};
 use rfcps_core::records::{RxList, MAX_RX_LISTS};
 use rfcps_core::Codeplug;
+use std::collections::HashMap;
 
 pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut TableState) {
     st.prune(|n| cp.rx_lists.iter().any(|l| u16::from(l.number) == n));
@@ -23,6 +24,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
                 if let Some(number) = (1..=MAX_RX_LISTS as u8).find(|n| !cp.rx_lists.iter().any(|l| l.number == *n)) {
                     cp.rx_lists.push(RxList { number, name: format!("List {number}"), contacts: Vec::new() });
                     *selected = cp.rx_lists.len() - 1;
+                    st.clear_filter();
                 }
             }
             let sel = cp.rx_lists.get(*selected).map(|l| u16::from(l.number));
@@ -32,9 +34,16 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
                 }
             }
             ui.label(RichText::new(format!("{} of {} lists", cp.rx_lists.len(), MAX_RX_LISTS)).color(muted));
+            bulkui::filter_box(ui, st);
             ui.separator();
+            let names: HashMap<u16, &str> = cp.contacts.iter().map(|c| (c.number, c.name.as_str())).collect();
+            let view = st.shown(cp.rx_lists.len(), |i| {
+                let members = cp.rx_lists[i].contacts.iter().filter_map(|n| names.get(n).map(|s| (*s).to_string()));
+                std::iter::once(cp.rx_lists[i].name.clone()).chain(members).collect()
+            }, |_, _| None);
+            bulkui::no_match(ui, view.len(), cp.rx_lists.len());
             egui::ScrollArea::vertical().id_salt("list_list").show(ui, |ui| {
-                for (i, l) in cp.rx_lists.iter().enumerate() {
+                for (i, l) in view.iter().map(|&i| (i, &cp.rx_lists[i])) {
                     ui.horizontal(|ui| {
                         bulkui::row_check(ui, st, u16::from(l.number), "RX group list");
                         ui.selectable_value(selected, i, format!("{}  ({})", l.name, l.contacts.len()));

@@ -17,6 +17,7 @@ use rfcps_core::systems::System;
 use rfcps_core::records::{Channel, Mode, MAX_CHANNELS};
 use rfcps_core::model::ZONE_MAX_CHANNELS;
 use rfcps_core::Codeplug;
+use std::collections::HashMap;
 
 const POWERS: [(u8, &str); 6] = [
     (0, "Default"),
@@ -58,6 +59,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
             if let Some(c) = new_channel(cp) {
                 *selected = Some(c.number);
                 cp.channels.push(c);
+                st.clear_filter();
             }
         }
         if ui
@@ -78,12 +80,14 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
             if ui.add_enabled(can, egui::Button::new(label)).clicked() {
                 if let Some(n) = at.and_then(|i| cp.move_channel(i, up)) {
                     *selected = Some(n);
+                    st.moved();
                 }
             }
         }
         if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Channels, st, *selected) {
             *selected = Some(n);
         }
+        bulkui::filter_box(ui, st);
         ui.label(
             egui::RichText::new(format!(
                 "{} of {} channels",
@@ -131,11 +135,41 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
     });
 }
 
+/// The text a channel's row shows, column by column and blank where a field does not apply, then the mode's full name.
+fn row_text(c: &Channel, contacts: &HashMap<u16, &str>) -> Vec<String> {
+    let mhz = |hz: u64| format!("{:.5}", hz as f64 / 1e6);
+    let when = |on: bool, text: String| if on { text } else { String::new() };
+    let contact = contacts.get(&c.contact).map_or_else(|| format!("#{}", c.contact), |n| (*n).to_string());
+    vec![
+        c.number.to_string(),
+        c.name.clone(),
+        mhz(c.rx_hz),
+        when(!tx_freq_locked(c), mhz(c.tx_hz)),
+        mode_text(c),
+        when(!rx_only_shown(c), power_name(c.power)),
+        c.rx_tone.clone(),
+        when(!rx_only_shown(c), c.tx_tone.clone()),
+        when(c.mode == Mode::Dmr && c.contact != 0, contact),
+        when(c.kind() != 0, modes::kind_label(c.kind()).to_string()),
+    ]
+}
+
 fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &Choices, st: &mut TableState) {
-    let height = ui.available_height();
+    let contacts: HashMap<u16, &str> = choices.contacts.iter().map(|(n, name)| (*n, name.as_str())).collect();
+    let view = st.shown(
+        cp.channels.len(),
+        |i| row_text(&cp.channels[i], &contacts),
+        // the power by its level, not by its name
+        |i, col| (col == 5 && !rx_only_shown(&cp.channels[i])).then(|| f64::from(cp.channels[i].power)),
+    );
+    bulkui::no_match(ui, view.len(), cp.channels.len());
+    // the rows' height: without the heading, and with room under the last row, which the sideways scroll bar would else
+    // run along
+    let height = ui.available_height() - bulkui::HEADING_H - 14.0;
     egui::ScrollArea::horizontal()
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            bulkui::rows_touch(ui);
             TableBuilder::new(ui)
                 .striped(true)
                 .resizable(false)
@@ -152,12 +186,12 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                 .column(Column::exact(80.0))
                 .column(Column::exact(80.0))
                 .column(Column::exact(130.0))
-                .header(24.0, |mut h| {
+                .header(bulkui::HEADING_H, |mut h| {
                     h.col(|ui| {
-                        let all: Vec<u16> = cp.channels.iter().map(|c| c.number).collect();
+                        let all: Vec<u16> = view.iter().map(|&i| cp.channels[i].number).collect();
                         bulkui::all_check(ui, st, &all);
                     });
-                    for t in [
+                    for (col, t) in [
                         "#",
                         "Name",
                         "RX MHz",
@@ -167,15 +201,16 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                         "RX Tone",
                         "TX Tone",
                         "TX Contact",
-                    ] {
-                        h.col(|ui| {
-                            ui.strong(t);
-                        });
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        h.col(|ui| bulkui::heading(ui, st, col, t));
                     }
                 })
                 .body(|body| {
-                    body.rows(26.0, cp.channels.len(), |mut row| {
-                        let i = row.index();
+                    body.rows(bulkui::ROW_H, view.len(), |mut row| {
+                        let i = view[row.index()];
                         let number = cp.channels[i].number;
                         row.set_selected(*selected == Some(number));
                         let c = &mut cp.channels[i];
@@ -275,22 +310,26 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
         });
 }
 
-/// The mode as the radio shows it: an FM channel in the air band is received in AM (the web editor says the same). A
-/// channel of a kind (P25, NXDN, ...) shows the kind; choosing a mode makes the channel that mode.
-fn mode_combo(ui: &mut Ui, c: &mut Channel, systems: &[System], salt: (&str, u16)) -> egui::Response {
-    let band = if c.mode == Mode::Fm && c.tagged.is_none() {
-        listen_band(c.rx_hz)
-    } else {
-        None
-    };
-    let kind = c.kind();
-    let shown = match (kind, c.mode, band) {
+/// The receive-only band a plain FM channel is in.
+fn am_or_broadcast(c: &Channel) -> Option<ListenBand> {
+    (c.mode == Mode::Fm && c.tagged.is_none()).then(|| listen_band(c.rx_hz)).flatten()
+}
+
+/// The mode as the table shows it.
+fn mode_text(c: &Channel) -> String {
+    match (c.kind(), c.mode, am_or_broadcast(c)) {
         (0, Mode::Dmr, _) => "DMR".to_string(),
         (0, _, Some(ListenBand::Air)) => "AM".to_string(),
         (0, _, _) => "FM".to_string(),
         (k, _, _) if modes::kind_name(k) != "?" => modes::kind_name(k).to_string(),
         (k, _, _) => format!("Mode {k}"),
-    };
+    }
+}
+
+/// The mode as the radio shows it: an FM channel in the air band is received in AM (the web editor says the same). A
+/// channel of a kind (P25, NXDN, ...) shows the kind; choosing a mode makes the channel that mode.
+fn mode_combo(ui: &mut Ui, c: &mut Channel, systems: &[System], salt: (&str, u16)) -> egui::Response {
+    let (band, kind, shown) = (am_or_broadcast(c), c.kind(), mode_text(c));
     let r = egui::ComboBox::from_id_salt(salt)
         .selected_text(shown)
         .width(58.0)
@@ -568,6 +607,15 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
             let l = ui.label("All-Channel Scan Skip");
             ui.checkbox(&mut c.all_skip, "").labelled_by(l.id);
             ui.end_row();
+            let l = ui.label("No Power Saving");
+            ui.checkbox(&mut c.no_eco, "").labelled_by(l.id);
+            ui.end_row();
+            // roaming hunts DMR repeaters by their own frequencies: a channel of a kind follows its system instead
+            if c.tagged.is_none() {
+                let l = ui.label("Roaming Site");
+                ui.checkbox(&mut c.roam, "").labelled_by(l.id);
+                ui.end_row();
+            }
         });
 
     if c.tagged.is_some() {
@@ -643,7 +691,34 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
         );
     } else {
         dmr_group(ui, c, choices, false);
+        sfr_group(ui, c);
     }
+    location_group(ui, c);
+}
+
+/// The channel's fixed location. The coordinates show only with it on, and are kept when it is cleared.
+fn location_group(ui: &mut Ui, c: &mut Channel) {
+    let number = c.number;
+    group(ui, "Location");
+    egui::Grid::new(("location", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
+        let l = ui.label("Use Fixed Location");
+        ui.checkbox(&mut c.use_location, "").labelled_by(l.id);
+        ui.end_row();
+        if !c.use_location {
+            return;
+        }
+        for (label, salt, value, lim) in [("Latitude", "d_lat", &mut c.lat, 90.0), ("Longitude", "d_lon", &mut c.lon, 180.0)] {
+            let l = ui.label(label);
+            let (r, v) = checked_text(ui, egui::Id::unique((salt, number)), format!("{value:.4}"), 110.0, |t| {
+                t.trim().replace(',', ".").parse::<f64>().ok().filter(|x| x.abs() <= lim)
+            });
+            r.labelled_by(l.id);
+            if let Some(v) = v {
+                *value = v;
+            }
+            ui.end_row();
+        }
+    });
 }
 
 /// The zones the selected channel is in, one check box each: ticking one adds the channel at the zone's end,
@@ -761,7 +836,63 @@ fn dmr_group(ui: &mut Ui, c: &mut Channel, choices: &Choices, aes: bool) {
                 ui.checkbox(&mut c.accept_bad_crc, "").labelled_by(l.id);
                 ui.end_row();
             }
+            const ALIAS: [&str; 4] = ["Off", "APRS", "Text", "APRS and Text"];
+            bits_combo(ui, "Talker Alias TS1", ("dalias1", number), &mut c.alias_ts1, 0, 3, &ALIAS);
+            bits_combo(ui, "Talker Alias TS2", ("dalias2", number), &mut c.alias_ts2, 0, 3, &ALIAS);
+            let l = ui.label("No Beeps");
+            ui.checkbox(&mut c.no_beep, "").labelled_by(l.id);
+            ui.end_row();
         });
+}
+
+/// The single frequency repeater settings of a plain DMR channel (open-firmware-cps.md 7.3.3). The radio reads them only
+/// with the flag set, so the rest shows only then; the bytes stay as they are when it is cleared.
+fn sfr_group(ui: &mut Ui, c: &mut Channel) {
+    let number = c.number;
+    group(ui, "Single Frequency Repeater");
+    egui::Grid::new(("sfr", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
+        let l = ui.label("Enabled");
+        ui.checkbox(&mut c.sfr, "").labelled_by(l.id);
+        ui.end_row();
+        if !c.sfr {
+            return;
+        }
+        // byte A: role bits 0-2, framing 3-4, inbound slot 5, hang time 6-7
+        let a = &mut c.sfr_a;
+        let roles = ["Off", "User of a Standard Repeater", "User of an ERDM Repeater", "Standard Repeater", "ERDM-Style Repeater"];
+        bits_combo(ui, "Role", ("sfrrole", number), a, 0, 7, &roles);
+        bits_combo(ui, "Outbound Framing", ("sfrframing", number), a, 3, 3, &["Automatic", "MS Sync", "TS1/TS2 Sync", "BS Sync"]);
+        bits_combo(ui, "Inbound Timeslot", ("sfrinbound", number), a, 5, 1, &["TS1", "TS2"]);
+        bits_combo(ui, "Hang Time", ("sfrhang", number), a, 6, 3, &["1 s", "2 s", "4 s", "none"]);
+        // byte B: bit 7 the outbound color code is set, bits 0-3 that color code
+        let b = &mut c.sfr_b;
+        bits_combo(ui, "Outbound Color Code", ("sfrccset", number), b, 7, 1, &["Same as the Channel", "Set Separately"]);
+        let codes: Vec<String> = (0..16).map(|n| n.to_string()).collect();
+        let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
+        bits_combo(ui, "Color Code Value", ("sfrcc", number), b, 0, 15, &codes);
+    });
+}
+
+/// A row with a drop-down for some bits of a byte: `names[n]` is value n. Only those bits change, and only on a pick, so
+/// a value without a name is shown as its number and kept.
+fn bits_combo(ui: &mut Ui, label: &str, salt: (&str, u16), byte: &mut u8, shift: u8, mask: u8, names: &[&str]) {
+    let l = ui.label(label);
+    let mut v = *byte >> shift & mask;
+    let was = v;
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(names.get(usize::from(v)).map_or(format!("#{v}"), |n| (*n).to_string()))
+        .width(220.0)
+        .show_ui(ui, |ui| {
+            for (n, name) in (0u8..).zip(names) {
+                ui.selectable_value(&mut v, n, *name);
+            }
+        })
+        .response
+        .labelled_by(l.id);
+    if v != was {
+        *byte = *byte & !(mask << shift) | v << shift;
+    }
+    ui.end_row();
 }
 
 /// A hex field of up to three digits (a NAC); the value is applied only when the text is one.

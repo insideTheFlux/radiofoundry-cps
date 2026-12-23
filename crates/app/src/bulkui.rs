@@ -12,6 +12,16 @@ use rfcps_core::bulk::{self, Kind, Table};
 use rfcps_core::Codeplug;
 use std::collections::{BTreeSet, HashMap};
 
+/// The height of a table's row: its boxes (30) whole, with the same room above and below them.
+pub const ROW_H: f32 = 36.0;
+/// The height of a table's heading row.
+pub const HEADING_H: f32 = 30.0;
+
+/// Puts a table's rows edge to edge, so the room around a box is all in its row, on the first and the last one too.
+pub fn rows_touch(ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+}
+
 /// What a table remembers between frames: the checked records and the Bulk Edit form when it is open.
 #[derive(Default)]
 pub struct TableState {
@@ -19,6 +29,33 @@ pub struct TableState {
     form: Option<Form>,
     /// The table's length when last drawn, for tables whose records are named by position.
     len: usize,
+    /// The filter box's text; empty shows every row.
+    filter: String,
+    /// The column the rows are sorted by, and whether the other way round; none: in their own order.
+    sort: Option<(usize, bool)>,
+    /// What the rows were last picked and sorted for, and those rows in order.
+    seen: (Picked, Vec<usize>),
+}
+
+/// The filter, the table's length and the sorting.
+type Picked = (String, usize, Option<(usize, bool)>);
+
+/// What a cell sorts by: a blank one first, then numbers, then text in either case.
+#[derive(PartialEq, PartialOrd)]
+enum Key {
+    Blank,
+    Number(f64),
+    Text(String),
+}
+
+impl Key {
+    fn of(cell: &str) -> Key {
+        let number = || cell.parse::<f64>().ok().filter(|_| cell.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
+        match cell {
+            "" => Key::Blank,
+            _ => number().map_or_else(|| Key::Text(cell.to_lowercase()), Key::Number),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -31,11 +68,25 @@ struct Form {
 }
 
 #[derive(Default)]
-pub struct Tables(HashMap<Table, TableState>);
+pub struct Tables {
+    tables: HashMap<Table, TableState>,
+    /// The codeplug the state is about (`App::doc_serial`).
+    doc: u64,
+}
 
 impl Tables {
-    pub fn of(&mut self, t: Table) -> &mut TableState {
-        self.0.entry(t).or_default()
+    /// The table's state. Another codeplug starts afresh: its records are not those checked or filtered before.
+    pub fn of(&mut self, t: Table, doc: u64) -> &mut TableState {
+        if self.doc != doc {
+            self.tables.clear();
+            self.doc = doc;
+        }
+        self.tables.entry(t).or_default()
+    }
+
+    /// Shows every row again, for a jump to a record the filter may hide.
+    pub fn clear_filters(&mut self) {
+        self.tables.values_mut().for_each(TableState::clear_filter);
     }
 }
 
@@ -54,12 +105,139 @@ impl TableState {
         }
     }
 
+    pub fn clear_filter(&mut self) {
+        self.filter.clear();
+    }
+
+    /// The positions of the rows to draw, in order: those with the filter's text in one of their cells, in either case,
+    /// sorted by the column picked, as in the web editor. `cells` gives the text a row shows, column by column (more may
+    /// follow, for the filter only); `rank` a column's number to sort by where its text does not say it. The rows stay as
+    /// they are until the filter, the sorting or the table's length changes: an edit is taken as it is typed, and no row
+    /// may go or move under the box that is typed in.
+    pub fn shown(&mut self, len: usize, cells: impl Fn(usize) -> Vec<String>, rank: impl Fn(usize, usize) -> Option<f64>) -> Vec<usize> {
+        let f = self.filter.trim().to_lowercase();
+        if f.is_empty() && self.sort.is_none() {
+            self.seen = Default::default();
+            return (0..len).collect();
+        }
+        let matches = |i: usize| f.is_empty() || cells(i).iter().any(|c| c.to_lowercase().contains(&f));
+        let now = (f.clone(), len, self.sort);
+        if self.seen.0 != now {
+            let mut rows: Vec<usize> = (0..len).filter(|&i| matches(i)).collect();
+            if let Some((col, down)) = self.sort {
+                let key = |i: usize| match rank(i, col) {
+                    Some(n) => Key::Number(n),
+                    None => Key::of(cells(i).get(col).map_or("", String::as_str)),
+                };
+                let mut keyed: Vec<(Key, usize)> = rows.iter().map(|&i| (key(i), i)).collect();
+                keyed.sort_by(|a, b| {
+                    let o = a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal);
+                    if down { o.reverse() } else { o }
+                });
+                rows = keyed.into_iter().map(|(_, i)| i).collect();
+            }
+            self.seen = (now, rows);
+        } else {
+            // a row an edit made match joins the others
+            let rows = &mut self.seen.1;
+            let more: Vec<usize> = (0..len).filter(|i| !rows.contains(i) && matches(*i)).collect();
+            if !more.is_empty() {
+                rows.extend(more);
+                if self.sort.is_none() {
+                    rows.sort_unstable();
+                }
+            }
+        }
+        self.seen.1.clone()
+    }
+
+    /// For records that changed places: they are shown in their own order again, as in the web editor, and the filter
+    /// runs anew.
+    pub fn moved(&mut self) {
+        self.sort = None;
+        self.seen = Default::default();
+    }
+
     fn targets(&self, selected: Option<u16>) -> Vec<u16> {
         if self.checked.is_empty() {
             selected.into_iter().collect()
         } else {
             self.checked.iter().copied().collect()
         }
+    }
+}
+
+/// A column's heading, with arrows that say it can be clicked: a click sorts the rows by it, a second one the other way round, a third puts them back in their
+/// own order.
+pub fn heading(ui: &mut Ui, st: &mut TableState, col: usize, title: &str) {
+    let sorted = st.sort.filter(|s| s.0 == col).map(|s| s.1);
+    let state = match sorted {
+        None => "",
+        Some(false) => ", ascending",
+        Some(true) => ", descending",
+    };
+    let p = crate::theme::palette(ui);
+    let text = egui::WidgetText::from(egui::RichText::new(title).strong()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    // the title, a gap and the arrows, which take the same room in every state so the title never moves
+    const ARROW: egui::Vec2 = egui::vec2(7.0, 4.0);
+    let size = egui::vec2(text.size().x + 5.0 + ARROW.x, text.size().y.max(2.0 * ARROW.y + 2.0));
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Sort by {title}{state}")));
+    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Click to sort");
+    let bright = ui.visuals().strong_text_color();
+    let lit = r.hovered() || r.has_focus();
+    let at = egui::pos2(rect.left(), rect.center().y - text.size().y / 2.0);
+    ui.painter().galley_with_override_text_color(at, text, if lit { p.accent } else { bright });
+    // drawn: the program's font has no such arrows. Both, faint, on a column that isn't sorted; the one it is sorted by
+    let arrow = |y: f32, down: bool, color: egui::Color32| {
+        let (left, right) = (rect.right() - ARROW.x, rect.right());
+        let (base, tip) = if down { (y, y + ARROW.y) } else { (y + ARROW.y, y) };
+        let points = vec![egui::pos2(left, base), egui::pos2(right, base), egui::pos2((left + right) / 2.0, tip)];
+        ui.painter().add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
+    };
+    let y = rect.center().y;
+    match sorted {
+        Some(down) => arrow(y - ARROW.y / 2.0, down, if lit { p.accent } else { bright }),
+        None => {
+            let color = if lit { p.accent } else { p.muted.gamma_multiply(0.6) };
+            arrow(y - ARROW.y - 1.0, false, color);
+            arrow(y + 1.0, true, color);
+        }
+    }
+    if r.clicked() {
+        st.sort = match sorted {
+            None => Some((col, false)),
+            Some(false) => Some((col, true)),
+            Some(true) => None,
+        };
+    }
+}
+
+fn filter_id() -> egui::Id {
+    egui::Id::unique("table_filter")
+}
+
+/// The filter box, with a button that empties it.
+pub fn filter_box(ui: &mut Ui, st: &mut TableState) {
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id()).hint_text("Filter").desired_width(130.0))
+            .on_hover_text("Shows the rows with this text")
+            .accessible_name("Filter");
+        if !st.filter.is_empty() && ui.button("Clear").accessible_name("Clear the filter").clicked() {
+            st.clear_filter();
+        }
+    });
+}
+
+/// Under a table whose rows the filter all hides.
+pub fn no_match(ui: &mut Ui, shown: usize, len: usize) {
+    if shown == 0 && len > 0 {
+        ui.label(egui::RichText::new("No rows match the filter.").color(crate::theme::palette(ui).muted));
     }
 }
 
@@ -76,14 +254,14 @@ pub fn row_check(ui: &mut Ui, st: &mut TableState, id: u16, what: &str) {
     }
 }
 
-/// The check box of the heading: all rows or none.
+/// The check box of the heading: all of the rows shown or none of them. Rows a filter hides keep their checks.
 pub fn all_check(ui: &mut Ui, st: &mut TableState, ids: &[u16]) {
     let mut all = !ids.is_empty() && ids.iter().all(|id| st.checked.contains(id));
     if ui.checkbox(&mut all, "").on_hover_text("Pick all").accessible_name("Pick all").changed() {
         if all {
             st.checked.extend(ids.iter().copied());
         } else {
-            st.checked.clear();
+            st.checked.retain(|id| !ids.contains(id));
         }
     }
 }
@@ -96,6 +274,7 @@ pub fn toolbar(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState
     let full = table.len(cp) >= table.max();
     if ui.add_enabled(!full && !targets.is_empty(), egui::Button::new("Duplicate")).clicked() {
         made = bulk::duplicate(cp, table, &targets).first().copied();
+        st.clear_filter(); // the new records are seen
     }
     if !table.fields().is_empty() {
         let label = if st.checked.is_empty() { "Bulk Edit".to_string() } else { format!("Bulk Edit ({})", st.checked.len()) };
