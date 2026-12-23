@@ -119,8 +119,21 @@ fn the_import_and_export_menus_list_their_formats() {
         "CSV tables (a folder)…",
         "qdmr codeplug (YAML)…",
         "CHIRP CSV…",
+        "For USB network (codeplug.bin)…",
     ] {
         h.get_by_label(item);
+    }
+}
+
+#[test]
+fn the_general_tab_shows_the_radio_last_read() {
+    let mut h = harness_on_general();
+    assert!(h.query_by_label("Radio last read").is_none());
+    let v = rfcps_link::Version { board: "DM-32UV".into(), git: "120f0e72".into(), features: vec![] };
+    h.state_mut().last_radio = Some(("/dev/ttyUSB0".into(), v));
+    h.run();
+    for l in ["Radio last read", "DM-32UV", "120f0e72", "/dev/ttyUSB0"] {
+        h.get_by_label(l);
     }
 }
 

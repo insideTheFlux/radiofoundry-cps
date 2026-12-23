@@ -96,6 +96,7 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
 | Format | Import | Export |
 |---|---|---|
 | CSV tables | yes, also saved in GBK or Windows-1252, and with "Analog" or "Digital" as the mode, or all in one `.zip` **(new)** | yes: a folder, or one `.zip` or the open table **(new)** |
+| `codeplug.bin` for a radio in USB network mode (TFTP) **(new)** | no: open it as a codeplug image | yes, with the DMR ID database |
 | CHIRP CSV | yes, channels only; an air band channel is receive only | yes |
 | qdmr YAML | yes | yes |
 | Baofeng UV-5R CHIRP image (`.img`) | yes, channels only | no |
@@ -109,8 +110,6 @@ that qdmr ignores (keys are never written).
 
 The web editor also has these:
 
-- A `codeplug.bin` for TFTP.
-- The connected radio's model and firmware on the General tab.
 - Reading the radio's DMR ID database with the codeplug.
 - Playing a signaling tone on the computer.
 - Unsaved work kept when the program is closed.

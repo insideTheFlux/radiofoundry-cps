@@ -207,6 +207,31 @@ pub fn export_csv_folder(cp: &Codeplug, parent: &Path, name: &str) -> Result<Vec
     Ok(out)
 }
 
+/// Writes `codeplug.bin` for a radio in USB network mode, and says how to send it.
+pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &Path) -> Result<Vec<String>, String> {
+    let mut img = img.clone();
+    let secrets = rfcps_core::kv::count_secrets(img.bytes());
+    if !keys {
+        rfcps_core::kv::without_secrets(img.bytes_mut());
+    }
+    let (file, dropped) = rfcps_core::iddb::tftp_file(&img, end);
+    std::fs::write(path, file).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    let mut out = vec![format!("Wrote {}.", path.display())];
+    if secrets > 0 && !keys {
+        out.push(format!("Its {secrets} secret key(s) are left out."));
+    }
+    if rfcps_core::iddb::read_header(img.bytes()).is_some() {
+        out.push("The DMR ID database is in it.".into());
+    }
+    if dropped > 0 {
+        out.push(format!("{dropped} name(s) of the DMR ID database did not fit the radio and are left out."));
+    }
+    out.push("Put the radio in USB network mode and send the file with curl, which tells the radio the file's size (it needs that to take the DMR ID database):".into());
+    out.push("  curl -T codeplug.bin tftp://<radio address>/codeplug.bin".into());
+    out.push("This editor makes no backup of the radio when you send a file this way. Read the radio first if you want one.".into());
+    Ok(out)
+}
+
 /// Writes one table as a CSV file.
 pub fn export_csv_table(cp: &Codeplug, table: TableKind, path: &Path) -> Result<Vec<String>, String> {
     std::fs::write(path, csv::export_table(cp, table)).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
@@ -244,6 +269,22 @@ pub fn export_chirp_file(cp: &Codeplug, path: &Path) -> Result<Vec<String>, Stri
 mod tests {
     use super::*;
     use rfcps_core::Image;
+
+    #[test]
+    fn a_codeplug_bin_leaves_the_keys_out_unless_asked() {
+        use rfcps_core::kv::{self, Entry};
+        let mut img = Image::blank();
+        let area = kv::encode_area(&[Entry { key: 0x0300, value: vec![1; 19] }], None).unwrap();
+        img.bytes_mut()[kv::KV_ADDR..kv::KV_ADDR + kv::KV_SIZE].copy_from_slice(&area);
+        let p = std::env::temp_dir().join(format!("rfcps-tftp-{}.bin", std::process::id()));
+        for (keys, left) in [(false, 0), (true, 1)] {
+            let lines = export_tftp_file(&img, keys, usize::MAX, &p).unwrap();
+            let file = std::fs::read(&p).unwrap();
+            assert_eq!((file.len(), kv::count_secrets(&file)), (716_384, left));
+            assert_eq!(lines.iter().any(|l| l.contains("left out")), !keys);
+        }
+        std::fs::remove_file(p).unwrap();
+    }
 
     #[test]
     fn the_tables_go_through_a_zip_and_one_table_through_its_file() {

@@ -480,6 +480,23 @@ fn a_kept_identity_gives_the_web_editors_image() {
     }
 }
 
+/// `codeplug.bin` for USB network mode equals the web editor's `tftpBytes` (`tftp_js.mjs`), without an ID database, with one
+/// in either format, and with one cut to the radio's room.
+#[test]
+fn codeplug_bin_equals_the_web_editors() {
+    let Ok(dir) = std::env::var("RFCPS_TFTP_DIR") else {
+        eprintln!("RFCPS_TFTP_DIR not set: skipped");
+        return;
+    };
+    for (n, end) in [(0, usize::MAX), (1, usize::MAX), (2, usize::MAX), (3, 0x100000)] {
+        let img = Image::from_bytes(&std::fs::read(format!("{dir}/{n}.img")).unwrap());
+        let want = std::fs::read(format!("{dir}/{n}.bin")).unwrap();
+        let (got, dropped) = rfcps_core::iddb::tftp_file(&img, end);
+        assert_eq!((got.len(), dropped > 0), (want.len(), n == 3), "file {n}");
+        assert!(got == want, "file {n} differs at {:#x?}", (0..got.len()).find(|&i| got[i] != want[i]));
+    }
+}
+
 /// Delete, Move up and down, Move to and Renumber on every table give the web editor's images (`order_js.mjs`).
 #[test]
 fn delete_move_and_renumber_like_the_web_editor() {

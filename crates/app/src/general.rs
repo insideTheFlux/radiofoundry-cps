@@ -21,7 +21,8 @@ fn group(ui: &mut Ui, title: &str) {
 }
 
 /// `area_newer`: the radio's settings area is of a version this editor doesn't know, so the values below are not written.
-pub fn show(ui: &mut Ui, cp: &mut Codeplug, area_newer: bool) {
+/// `radio`: the port and the VERSION of the radio last read from.
+pub fn show(ui: &mut Ui, cp: &mut Codeplug, area_newer: bool, radio: Option<&(String, rfcps_link::Version)>) {
     let muted = theme::palette(ui).muted;
     let g = &mut cp.general;
     ui.set_max_width(560.0);
@@ -55,6 +56,18 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, area_newer: bool) {
             ui.end_row();
         });
     ui.label(RichText::new("The radio's name is sent as the talker alias. A DMR channel needs a DMR ID to transmit.").size(13.0).color(muted));
+
+    if let Some((port, v)) = radio {
+        group(ui, "Radio last read");
+        let or = |s: &str| if s.is_empty() { "?".to_string() } else { s.to_string() };
+        egui::Grid::new("general_last_radio").num_columns(2).spacing([16.0, 9.0]).show(ui, |ui| {
+            for (label, value) in [("Model", or(&v.board)), ("Firmware", or(&v.git)), ("Port", port.clone())] {
+                ui.label(label);
+                ui.add(egui::Label::new(value).selectable(true));
+                ui.end_row();
+            }
+        });
+    }
 
     group(ui, "Call hang time");
     egui::Grid::new("general_hang")

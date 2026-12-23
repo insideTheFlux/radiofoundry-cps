@@ -340,6 +340,20 @@ pub fn convert(image: &mut Image, format: u8, end: usize) -> Option<Written> {
     write(image, &records, Options { format, text_len, end, fresh: true }).ok()
 }
 
+/// The size of the codeplug in a `codeplug.bin` (tftp.md 3): the image to the end of its last region.
+pub const TFTP_SIZE: usize = 0xAEE60;
+
+/// `codeplug.bin` for the TFTP server of a radio in USB network mode (tftp.md 5.2): the codeplug, and the ID database when
+/// there is one, so one file carries both. The radio takes only format N there, below the end of its image (`end`,
+/// `usize::MAX` when it isn't known): a format C database goes in as format N. The second value is how many names did not fit.
+pub fn tftp_file(image: &Image, end: usize) -> (Vec<u8>, usize) {
+    let mut img = image.clone();
+    let compact = read_header(img.bytes()).is_some_and(|h| h.format == b'C');
+    let dropped = if compact { convert(&mut img, b'N', end).map_or(0, |w| w.dropped) } else { 0 };
+    let len = TFTP_SIZE.max(extent(img.bytes())).min(img.bytes().len());
+    (img.bytes()[..len].to_vec(), dropped)
+}
+
 /// A database header this editor can't parse: the tag is there, but not a format, record size or count `read_header`
 /// takes. It can't be read or rebuilt, only removed (RadioFoundry's web editor offers the same).
 pub fn unreadable(b: &[u8]) -> bool {
@@ -391,6 +405,23 @@ mod tests {
 
     fn rec(id: u32, text: &str) -> Record {
         Record { id, text: text.into() }
+    }
+
+    #[test]
+    fn a_tftp_file_is_the_codeplug_and_the_database_in_format_n() {
+        let img = Image::blank();
+        assert_eq!(tftp_file(&img, usize::MAX), (img.bytes()[..0xAEE60].to_vec(), 0));
+        let recs: Vec<Record> = (1..=40_000).map(|i| rec(i, "K1ABC Ann")).collect();
+        let mut c = img.clone();
+        write(&mut c, &recs, Options { format: b'C', ..Default::default() }).unwrap();
+        let (file, dropped) = tftp_file(&c, usize::MAX);
+        let h = read_header(&file).unwrap();
+        assert_eq!((h.format, h.count, dropped, file.len()), (b'N', 40_000, 0, extent(&file)));
+        assert!(file.len() > TFTP_SIZE && read_header(c.bytes()).unwrap().format == b'C', "the codeplug keeps its own");
+        let end = AREA2 + 100_000;
+        let (file, dropped) = tftp_file(&c, end);
+        assert!(file.len() <= end && dropped > 0);
+        assert_eq!(read_header(&file).unwrap().count as usize + dropped, 40_000);
     }
 
     #[test]

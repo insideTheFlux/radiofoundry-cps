@@ -19,8 +19,8 @@ pub struct RadioFacts {
 
 pub enum Msg {
     Facts(RadioFacts),
-    /// The build's features from VERSION; `None` when the radio did not say.
-    Features(Option<Vec<String>>),
+    /// The radio's VERSION; `None` when it did not say.
+    Version(Option<rfcps_link::Version>),
     Progress(usize, usize),
     Done(Result<Image, String>),
 }
@@ -43,14 +43,14 @@ pub fn read_radio(port: String, ctx: egui::Context, stop: Arc<AtomicBool>) -> Re
                     &stop,
                 )
                 .map_err(|e| e.to_string())?;
-            // one VERSION request gives both the ID database format and the modes the radio runs
-            let features = radio.features().ok();
+            // one VERSION request gives the ID database format, the modes the radio runs and what it is
+            let version = radio.version().ok();
             let facts = RadioFacts {
-                compact: features.as_ref().map(|f| f.iter().any(|x| x == "IDDB_COMPACT")),
+                compact: version.as_ref().map(|v| v.features.iter().any(|x| x == "IDDB_COMPACT")),
                 end: radio.checked_info().ok().map(|i| i.image_end as usize),
             };
             let _ = tx.send(Msg::Facts(facts));
-            let _ = tx.send(Msg::Features(features));
+            let _ = tx.send(Msg::Version(version));
             Ok(img)
         })();
         let _ = tx.send(Msg::Done(result));

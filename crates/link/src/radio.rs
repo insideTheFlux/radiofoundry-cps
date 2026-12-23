@@ -78,6 +78,15 @@ impl From<io::Error> for LinkError {
 
 pub type Result<T> = std::result::Result<T, LinkError>;
 
+/// A radio's answer to VERSION. A line it did not send is empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Version {
+    pub board: String,
+    /// The commit its firmware was built from.
+    pub git: String,
+    pub features: Vec<String>,
+}
+
 pub struct Radio<P> {
     port: P,
     seq: u8,
@@ -231,15 +240,21 @@ impl<P: Read + Write> Radio<P> {
         Ok(String::from_utf8_lossy(&d[5..]).into_owned())
     }
 
-    /// The build's feature names from VERSION (`features=`, debuglink.md 3.1), e.g. `IDDB_COMPACT`.
-    pub fn features(&mut self) -> Result<Vec<String>> {
+    /// What the radio says it is and runs: VERSION (debuglink.md 3.1).
+    pub fn version(&mut self) -> Result<Version> {
         let text = self.request(0x02, &[])?;
         let text = String::from_utf8_lossy(&text);
-        let list = text
-            .lines()
-            .find_map(|l| l.strip_prefix("features="))
-            .unwrap_or("");
-        Ok(list.split(',').filter(|s| !s.is_empty()).map(String::from).collect())
+        let line = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).unwrap_or("").trim().to_string();
+        Ok(Version {
+            board: line("board="),
+            git: line("git="),
+            features: line("features=").split(',').filter(|s| !s.is_empty()).map(String::from).collect(),
+        })
+    }
+
+    /// The build's feature names from VERSION, e.g. `IDDB_COMPACT`.
+    pub fn features(&mut self) -> Result<Vec<String>> {
+        Ok(self.version()?.features)
     }
 
     /// Does the radio's firmware read a format C DMR ID database (iddb-compact.md 6)?

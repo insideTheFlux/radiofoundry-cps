@@ -72,8 +72,10 @@ struct App {
     iddb: iddbtab::IdDbUi,
     /// What the last read learned about the radio (for the ID database).
     radio_facts: worker::RadioFacts,
-    /// The features the running read reported, until its codeplug becomes the document.
-    pending_features: Option<Vec<String>>,
+    /// What the radio of the running read is, until its codeplug becomes the document.
+    pending_version: Option<rfcps_link::Version>,
+    /// The radio last read from, for the General tab: its port and its VERSION.
+    last_radio: Option<(String, rfcps_link::Version)>,
     list: usize,
     /// The selected system's number (the Systems tab).
     system: Option<u16>,
@@ -88,7 +90,8 @@ struct App {
     /// Asking whether to throw away unsaved edits for a new codeplug.
     confirm_new: bool,
     /// Asking whether a saved image may carry the codeplug's secret keys: how many it holds.
-    confirm_keys: Option<usize>,
+    /// The number of secret keys, and whether the file is a `codeplug.bin` for USB network mode.
+    confirm_keys: Option<(usize, bool)>,
     /// The green or red bar under the toolbar after a write; the x closes it.
     banner: Option<(bool, String)>,
     /// A file chooser that is open (on its own thread, so the window stays alive) and what to do with its answer.
@@ -109,6 +112,8 @@ enum Choose {
     ImportStock,
     ImportStockTyt,
     ExportQdmr,
+    /// `codeplug.bin` for a radio in USB network mode, with or without the secret keys.
+    ExportTftp(bool),
     ExportCsv,
     ExportCsvZip,
     ExportCsvTable(rfcps_core::csv::TableKind),
@@ -142,7 +147,8 @@ impl App {
             contact: None,
             iddb: iddbtab::IdDbUi::default(),
             radio_facts: worker::RadioFacts::default(),
-            pending_features: None,
+            pending_version: None,
+            last_radio: None,
             list: 0,
             system: None,
             dtmf: None,
@@ -174,7 +180,7 @@ impl App {
         while let Ok(m) = rx.try_recv() {
             match m {
                 Msg::Facts(f) => self.radio_facts = f,
-                Msg::Features(f) => self.pending_features = f,
+                Msg::Version(v) => self.pending_version = v,
                 Msg::Progress(d, t) => self.progress = (d, t),
                 Msg::Done(r) => done = Some(r),
             }
@@ -185,7 +191,9 @@ impl App {
                 Ok(img) => {
                     let n = img.len();
                     let mut doc = Doc::from_image(img, format!("radio on {}", self.port));
-                    doc.radio_features = self.pending_features.take();
+                    let version = self.pending_version.take();
+                    doc.radio_features = version.as_ref().map(|v| v.features.clone());
+                    self.last_radio = version.map(|v| (self.port.clone(), v));
                     self.doc = Some(doc);
                     self.doc_serial += 1;
                     self.zone = 0;
@@ -288,6 +296,12 @@ impl App {
         match what {
             Choose::Open => self.open_path(&first),
             Choose::Save(keys) => self.save_to(&first, keys),
+            Choose::ExportTftp(keys) => {
+                let end = self.radio_facts.end.unwrap_or(usize::MAX);
+                let Some(doc) = &self.doc else { return };
+                let r = exchange::export_tftp_file(&doc.encoded(), keys, end, &first);
+                self.finish_export("Export for USB network", r);
+            }
             Choose::ImportChirp => self.run_import("Import CHIRP file", "CHIRP import", |cp| exchange::import_chirp_file(cp, &first)),
             Choose::ImportQdmr => self.run_import("Import qdmr codeplug", "qdmr import", |cp| exchange::import_qdmr_file(cp, &first)),
             Choose::ImportCsv => self.run_import("Import CSV tables", "CSV import", |cp| exchange::import_csv_files(cp, &paths)),
@@ -330,12 +344,23 @@ impl App {
 
     /// Save image: asks first when the codeplug holds secret keys (channel-modes.md 8), which a file leaves out unless
     /// the user says so.
-    fn save_clicked(&mut self) {
+    fn save_clicked(&mut self, tftp: bool) {
         let n = self.doc.as_ref().map_or(0, |d| rfcps_core::kv::count_secrets(d.encoded().bytes()));
         if n > 0 {
-            self.confirm_keys = Some(n);
+            self.confirm_keys = Some((n, tftp));
         } else {
-            self.save_dialog(true);
+            self.save_or_tftp(true, tftp);
+        }
+    }
+
+    fn save_or_tftp(&mut self, include_keys: bool, tftp: bool) {
+        if tftp {
+            // the radio takes the file by this name only
+            self.pick(Choose::ExportTftp(include_keys), |d| {
+                d.add_filter("Codeplug for USB network", &["bin"]).set_file_name("codeplug.bin").save_file().into_iter().collect()
+            });
+        } else {
+            self.save_dialog(include_keys);
         }
     }
 
@@ -590,7 +615,7 @@ impl App {
                 .add_enabled(self.doc.is_some(), egui::Button::new("Save image…"))
                 .clicked()
             {
-                self.save_clicked();
+                self.save_clicked(false);
             }
             ui.separator();
             ui.menu_button("Import", |ui| {
@@ -638,6 +663,15 @@ impl App {
                     if ui.button("CHIRP CSV…").clicked() {
                         ui.close();
                         self.export_chirp_dialog();
+                    }
+                    let errors = problems::error_count(&self.problems) > 0;
+                    let r = ui
+                        .add_enabled(!errors, egui::Button::new("For USB network (codeplug.bin)…"))
+                        .on_hover_text("For a radio in USB network mode, sent to it over TFTP")
+                        .on_disabled_hover_text("Fix the errors in the Problems list first.");
+                    if r.clicked() {
+                        ui.close();
+                        self.save_clicked(true);
                     }
                 });
             });
@@ -768,7 +802,7 @@ impl eframe::App for App {
                 self.notice = None;
             }
         }
-        if let Some(n) = self.confirm_keys {
+        if let Some((n, tftp)) = self.confirm_keys {
             let (mut without, mut with, mut cancel) = (false, false, false);
             let m = egui::Modal::new(egui::Id::unique("confirm_keys")).show(ui.ctx(), |ui| {
                 ui.set_width(480.0);
@@ -793,10 +827,8 @@ impl eframe::App for App {
             if without || with || cancel || m.should_close() {
                 self.confirm_keys = None;
             }
-            if without {
-                self.save_dialog(false);
-            } else if with {
-                self.save_dialog(true);
+            if without || with {
+                self.save_or_tftp(with, tftp);
             }
         }
         if self.confirm_new {
@@ -1116,7 +1148,7 @@ impl eframe::App for App {
                         == rfcps_core::kv::AreaState::Newer;
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
-                        .show(ui, |ui| general::show(ui, &mut doc.cp, newer));
+                        .show(ui, |ui| general::show(ui, &mut doc.cp, newer, self.last_radio.as_ref()));
                 }
             }
             let focus = ui.memory(|m| m.focused());
