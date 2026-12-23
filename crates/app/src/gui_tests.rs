@@ -1331,6 +1331,51 @@ fn the_sfr_settings_are_edited_on_a_plain_dmr_channel() {
 }
 
 #[test]
+fn a_channel_has_its_power_saving_roaming_and_location_settings() {
+    let mut h = harness_with_channel_sized(|_| {}, 2000.0);
+    for l in ["No Power Saving", "Roaming Site", "Use Fixed Location"] {
+        click(&mut h, l);
+    }
+    let c = channel(&h);
+    assert!(c.no_eco && c.roam && c.use_location);
+    retype(&mut h, "Latitude", "37.7749");
+    retype(&mut h, "Longitude", "-122.4194");
+    assert_eq!((channel(&h).lat, channel(&h).lon), (37.7749, -122.4194));
+    // out of range or not a number: not taken
+    retype(&mut h, "Latitude", "91");
+    assert_eq!(channel(&h).lat, 37.7749);
+    retype(&mut h, "Latitude", "north");
+    assert_eq!(channel(&h).lat, 37.7749);
+    retype(&mut h, "Latitude", "-33.5");
+    // hidden when cleared, and kept
+    click(&mut h, "Use Fixed Location");
+    assert!(h.query_by_role_and_label(Role::TextInput, "Latitude").is_none());
+    let c = channel(&h);
+    assert_eq!((c.use_location, c.lat, c.lon), (false, -33.5, -122.4194));
+    // the talker alias and the beeps are a DMR channel's
+    assert!(h.query_by_label("Talker Alias TS1").is_none() && h.query_by_label("No Beeps").is_none());
+}
+
+#[test]
+fn a_dmr_channel_has_its_talker_alias_and_beeps() {
+    let mut h = harness_with_channel_sized(|_| {}, 2000.0);
+    pick(&mut h, "Mode", "DMR");
+    pick(&mut h, "Talker Alias TS1", "Text");
+    pick(&mut h, "Talker Alias TS2", "APRS and Text");
+    click(&mut h, "No Beeps");
+    let c = channel(&h);
+    assert_eq!((c.alias_ts1, c.alias_ts2, c.no_beep), (2, 3, true));
+    // an AES channel keeps them; a P25 one has neither, and no roaming
+    pick(&mut h, "Mode", "DMR AES-256");
+    h.get_by_role_and_label(Role::ComboBox, "Talker Alias TS1");
+    h.get_by_role_and_label(Role::CheckBox, "No Beeps");
+    assert!(h.query_by_label("Roaming Site").is_none());
+    pick(&mut h, "Mode", "P25");
+    assert!(h.query_by_label("Talker Alias TS1").is_none() && h.query_by_label("Roaming Site").is_none());
+    h.get_by_role_and_label(Role::CheckBox, "Use Fixed Location");
+}
+
+#[test]
 fn an_sfr_role_without_a_name_is_shown_and_kept() {
     let tweak = |cp: &mut Codeplug| {
         let c = &mut cp.channels[0];
@@ -1452,9 +1497,9 @@ fn move_up_and_down_trade_numbers_and_the_selection_follows() {
 
 #[test]
 fn the_channel_form_puts_the_channel_in_a_zone_and_takes_it_out() {
-    let mut h = harness_with_channel(|cp| {
+    let mut h = harness_with_channel_sized(|cp| {
         cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![] });
-    });
+    }, 2000.0);
     let zones = |h: &H| h.state().doc.as_ref().unwrap().cp.zones[0].channels.clone();
     click(&mut h, "In zone Home, channel 1");
     assert_eq!(zones(&h), [1]);

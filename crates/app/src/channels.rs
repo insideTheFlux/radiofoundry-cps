@@ -568,6 +568,15 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
             let l = ui.label("All-Channel Scan Skip");
             ui.checkbox(&mut c.all_skip, "").labelled_by(l.id);
             ui.end_row();
+            let l = ui.label("No Power Saving");
+            ui.checkbox(&mut c.no_eco, "").labelled_by(l.id);
+            ui.end_row();
+            // roaming hunts DMR repeaters by their own frequencies: a channel of a kind follows its system instead
+            if c.tagged.is_none() {
+                let l = ui.label("Roaming Site");
+                ui.checkbox(&mut c.roam, "").labelled_by(l.id);
+                ui.end_row();
+            }
         });
 
     if c.tagged.is_some() {
@@ -645,6 +654,32 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
         dmr_group(ui, c, choices, false);
         sfr_group(ui, c);
     }
+    location_group(ui, c);
+}
+
+/// The channel's fixed location. The coordinates show only with it on, and are kept when it is cleared.
+fn location_group(ui: &mut Ui, c: &mut Channel) {
+    let number = c.number;
+    group(ui, "Location");
+    egui::Grid::new(("location", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
+        let l = ui.label("Use Fixed Location");
+        ui.checkbox(&mut c.use_location, "").labelled_by(l.id);
+        ui.end_row();
+        if !c.use_location {
+            return;
+        }
+        for (label, salt, value, lim) in [("Latitude", "d_lat", &mut c.lat, 90.0), ("Longitude", "d_lon", &mut c.lon, 180.0)] {
+            let l = ui.label(label);
+            let (r, v) = checked_text(ui, egui::Id::unique((salt, number)), format!("{value:.4}"), 110.0, |t| {
+                t.trim().replace(',', ".").parse::<f64>().ok().filter(|x| x.abs() <= lim)
+            });
+            r.labelled_by(l.id);
+            if let Some(v) = v {
+                *value = v;
+            }
+            ui.end_row();
+        }
+    });
 }
 
 /// The zones the selected channel is in, one check box each: ticking one adds the channel at the zone's end,
@@ -762,6 +797,12 @@ fn dmr_group(ui: &mut Ui, c: &mut Channel, choices: &Choices, aes: bool) {
                 ui.checkbox(&mut c.accept_bad_crc, "").labelled_by(l.id);
                 ui.end_row();
             }
+            const ALIAS: [&str; 4] = ["Off", "APRS", "Text", "APRS and Text"];
+            bits_combo(ui, "Talker Alias TS1", ("dalias1", number), &mut c.alias_ts1, 0, 3, &ALIAS);
+            bits_combo(ui, "Talker Alias TS2", ("dalias2", number), &mut c.alias_ts2, 0, 3, &ALIAS);
+            let l = ui.label("No Beeps");
+            ui.checkbox(&mut c.no_beep, "").labelled_by(l.id);
+            ui.end_row();
         });
 }
 

@@ -64,6 +64,11 @@ fn channel_fields(a: &Channel, b: &Channel) -> Vec<&'static str> {
         (a.sfr, a.sfr_a, a.sfr_b) != (b.sfr, b.sfr_a, b.sfr_b),
         "single frequency repeater",
     );
+    chk((a.alias_ts1, a.alias_ts2) != (b.alias_ts1, b.alias_ts2), "talker alias");
+    chk(a.no_beep != b.no_beep, "beeps");
+    chk(a.no_eco != b.no_eco, "power saving");
+    chk(a.roam != b.roam, "roaming site");
+    chk((a.use_location, a.lat, a.lon) != (b.use_location, b.lat, b.lon), "location");
     v
 }
 
@@ -128,18 +133,13 @@ pub fn changes(old: &Codeplug, new: &Codeplug) -> Vec<Change> {
             }),
             Some(o) => {
                 let f = channel_fields(o, c);
-                if !f.is_empty() || o.lat != c.lat || o.lon != c.lon {
-                    let detail = if f.is_empty() {
-                        "location".to_string()
-                    } else {
-                        f.join(", ")
-                    };
+                if !f.is_empty() {
                     out.push(Change {
                         table: Table::Channels,
                         kind: Kind::Changed,
                         number: Some(c.number),
                         name: c.name.clone(),
-                        detail,
+                        detail: f.join(", "),
                     });
                 }
             }
@@ -358,6 +358,26 @@ mod tests {
     fn identical_codeplugs_have_no_changes() {
         let (a, b) = two();
         assert!(changes(&a, &b).is_empty());
+    }
+
+    #[test]
+    fn every_channel_setting_is_named() {
+        type Set = fn(&mut Channel);
+        let sets: [(Set, &str); 7] = [
+            (|c| c.alias_ts1 = 2, "talker alias"),
+            (|c| c.alias_ts2 = 1, "talker alias"),
+            (|c| c.no_beep = true, "beeps"),
+            (|c| c.no_eco = true, "power saving"),
+            (|c| c.roam = true, "roaming site"),
+            (|c| c.use_location = true, "location"),
+            (|c| (c.name, c.lat) = ("Two".into(), 1.5), "name, location"),
+        ];
+        for (set, detail) in sets {
+            let (a, mut b) = two();
+            set(&mut b.channels[0]);
+            let c = changes(&a, &b);
+            assert_eq!((c.len(), c[0].detail.as_str()), (1, detail));
+        }
     }
 
     #[test]

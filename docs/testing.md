@@ -50,6 +50,7 @@ An RX Only channel (or one with its RX in the air band or broadcast FM) has its 
 
 The single frequency repeater settings of a DMR channel are covered too: each drop-down changes only its own bits of the two
 bytes, clearing the check box hides them and keeps them, and a role this editor has no name for is shown and kept.
+So are a channel's talker alias, beeps, power saving, roaming site and fixed location, each shown only on the channels it applies to.
 
 Channel modes (P25, NXDN and YSF conventional) are covered the same way: the GUI tests switch a channel's mode, edit its NAC,
 RAN, rate and squelch, flip RX Only (the tag's transmit flag), go back to FM, set the unit IDs and the YSF callsign (and a YSF channel's DG-IDs and voice) and show a channel of a
