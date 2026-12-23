@@ -16,37 +16,64 @@ use crate::records::{
 
 // --- RFC 4180 ---
 
-/// Rows of fields. The delimiter is the first of `,` `;` or tab found outside quotes in the first line (Excel writes `;`
-/// in locales with a decimal comma). A leading byte order mark is dropped; blank lines are skipped.
-/// A CSV file's text. UTF-8 when the bytes are valid UTF-8 (a leading byte order mark is dropped); else what a
-/// spreadsheet saves in the system's code page: GBK (Chinese) or Windows-1252 (Western), the same rules as the web
-/// editor's `decodeText`. A GB2312 character is two bytes of 0x80 and up, so in Chinese text such bytes come in even
-/// runs; an accented Latin letter usually stands alone among ASCII. The guess can be wrong for a Western file whose
-/// accented letters all sit in pairs.
-pub fn decode_text(bytes: &[u8]) -> String {
-    if let Ok(s) = std::str::from_utf8(bytes) {
-        return s.strip_prefix('\u{FEFF}').unwrap_or(s).to_string();
-    }
-    let mut run = 0usize;
-    let mut paired = true;
-    for &b in bytes {
-        if b >= 0x80 {
-            run += 1;
-        } else {
-            if run % 2 == 1 {
-                paired = false;
-            }
-            run = 0;
+/// Whether text GBK reads is Chinese: at least half of its two-byte characters are punctuation or GB2312's first level,
+/// the common ones. Two accented small letters in a row ("Estação") and one before a plain letter ("Zürich") read as
+/// rare characters. Two accented capitals ("ESTAÇÃO") read as a common one, so a character that could be those, alone in
+/// a word of plain letters, isn't counted as common.
+fn is_chinese(bytes: &[u8]) -> bool {
+    let capital = |b: u8| (0xC0..=0xDF).contains(&b) && b != 0xD7; // or ß, which has no capital
+    let (mut common, mut all) = (0usize, 0usize);
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        let lead = bytes[i];
+        if lead <= 0x80 {
+            i += 1;
+            continue;
+        }
+        let before = if i > 0 { bytes[i - 1] } else { 0 };
+        let next = bytes[i + 1];
+        let after = bytes.get(i + 2).copied().unwrap_or(0);
+        i += 2;
+        all += 1;
+        if capital(lead)
+            && capital(next)
+            && before < 0x80
+            && after < 0x80
+            && (before.is_ascii_alphabetic() || after.is_ascii_alphabetic())
+        {
+            continue;
+        }
+        if ((0xA1..=0xA9).contains(&lead) || (0xB0..=0xD7).contains(&lead)) && next >= 0xA1 {
+            common += 1;
         }
     }
-    if paired && run % 2 == 0 {
-        if let Some(s) = encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(bytes) {
+    common * 2 >= all
+}
+
+/// A CSV file's text. UTF-8 when most of what isn't ASCII is valid UTF-8 (a program can cut a long name in the middle of
+/// a character; a leading byte order mark is dropped); else what a spreadsheet saves in the system's code page: GBK
+/// (Chinese) or Windows-1252 (Western). The same rules as the web editor's `decodeText`.
+pub fn decode_text(bytes: &[u8]) -> String {
+    let text = encoding_rs::UTF_8.decode_with_bom_removal(bytes).0;
+    let bad = text.chars().filter(|&c| c == '\u{FFFD}').count();
+    let good = text.chars().filter(|&c| c > '\u{7F}' && c != '\u{FFFD}').count();
+    if bad == 0 || good > 2 * bad {
+        return text.into_owned();
+    }
+    if let Some(s) = encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(bytes) {
+        if is_chinese(bytes) {
             return s.into_owned();
         }
+    }
+    // Windows-1252 text hardly ever holds valid UTF-8 characters
+    if good >= bad {
+        return text.into_owned();
     }
     encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes).0.into_owned()
 }
 
+/// Rows of fields. The delimiter is the first of `,` `;` or tab found outside quotes in the first line (Excel writes `;`
+/// in locales with a decimal comma). A leading byte order mark is dropped; blank lines are skipped.
 pub fn parse(text: &str) -> Vec<Vec<String>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let delim = sniff(text);
@@ -1699,6 +1726,10 @@ mod tests {
             "Café\nZürich,Niño"
         );
         assert_eq!(cat(&[b"Ren", &[0xE9]]), "René");
+        // two accented letters in a row are valid GBK too, but not Chinese
+        assert_eq!(cat(&[b"Esta", &[0xE7, 0xE3], b"o,ESTA", &[0xC7, 0xC3], b"O"]), "Estação,ESTAÇÃO");
+        // UTF-8 with one name cut in the middle of a character stays UTF-8
+        assert_eq!(cat(&["中继北京,上".as_bytes(), &[0xE4, 0xB8]]), "中继北京,上\u{FFFD}");
     }
 
     fn sample() -> Codeplug {

@@ -183,17 +183,6 @@ fn diff(a: &Value, b: &Value, path: &str, out: &mut Vec<String>) {
     }
 }
 
-// A CHIRP CSV without the lines whose frequency (the third column) is in the air band
-fn without_air_lines(csv: &str) -> String {
-    let air = |line: &str| {
-        line.split(',')
-            .nth(2)
-            .and_then(|f| f.parse::<f64>().ok())
-            .is_some_and(|mhz| rfcps_core::freqs::listen_band((mhz * 1e6).round() as u64) == Some(rfcps_core::freqs::ListenBand::Air))
-    };
-    csv.lines().filter(|l| !air(l)).collect::<Vec<_>>().join("\n")
-}
-
 fn first_diff_line(a: &str, b: &str) -> String {
     let (x, y): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
     let at = x.iter().zip(&y).position(|(p, q)| p != q).unwrap_or(x.len().min(y.len()));
@@ -294,14 +283,8 @@ fn random_edits_agree_with_the_web_editor() {
         }
         checks += 1;
         let (got, w) = (rfcps_core::chirp::export_chirp(&cp).0, text("chirp.csv"));
-        // Air-band channels (108-137 MHz) are left out of this comparison: the CPS exports them as AM, receive only,
-        // ahead of the web editor (web PR #1772), which still writes them as narrow FM with tones. The CPS's own test
-        // (chirp.rs, airband_am_imports_rx_only_and_exports_as_am) covers them. Take this out when #1772 is merged.
         if got != w && !w.starts_with("ERR ") {
-            let (got, w) = (without_air_lines(&got), without_air_lines(&w));
-            if got != w {
-                fail(case.clone(), "chirp export", first_diff_line(&got, &w));
-            }
+            fail(case.clone(), "chirp export", first_diff_line(&got, &w));
         }
         // 4. the problems: the same level and table, and the same record where both say which
         checks += 1;

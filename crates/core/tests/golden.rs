@@ -354,6 +354,28 @@ fn the_csv_export_with_aprs_and_dtmf_matches_the_web_editor() {
     }
 }
 
+/// Files of every encoding (names in UTF-8, cut UTF-8, GBK, Windows-1252, and random bytes) are read as the same text as
+/// in the web editor (`RFCPS_DECODE`, one "hex bytes<tab>hex UTF-8 text" per line).
+#[test]
+fn text_in_any_encoding_is_read_as_in_the_web_editor() {
+    let Ok(path) = std::env::var("RFCPS_DECODE") else {
+        eprintln!("RFCPS_DECODE not set: skipped");
+        return;
+    };
+    let unhex = |h: &str| -> Vec<u8> {
+        (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
+    };
+    let mut n = 0;
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let (bytes, text) = line.split_once('\t').unwrap();
+        let want = String::from_utf8(unhex(text)).unwrap();
+        assert_eq!(rfcps_core::csv::decode_text(&unhex(bytes)), want, "bytes {bytes}");
+        n += 1;
+    }
+    assert!(n > 1000, "only {n} texts");
+    eprintln!("{n} texts read as in the web editor");
+}
+
 /// The CHIRP export of a real image is, byte for byte, the web editor's (`RFCPS_CHIRP_CSV`).
 #[test]
 fn the_chirp_export_matches_the_web_editor() {
@@ -366,18 +388,7 @@ fn the_chirp_export_matches_the_web_editor() {
     };
     let cp = Codeplug::decode(&Image::from_bytes(&std::fs::read(img_path).unwrap()));
     let (text, dmr) = rfcps_core::chirp::export_chirp(&cp);
-    // Air-band channels (108-137 MHz) are left out, as in differential.rs: the CPS exports them as AM, receive only,
-    // ahead of the web editor (web PR #1772). Take this out when #1772 is merged.
-    let without_air = |csv: &str| -> String {
-        csv.lines()
-            .filter(|l| {
-                let mhz = l.split(',').nth(2).and_then(|f| f.parse::<f64>().ok());
-                mhz.is_none_or(|m| rfcps_core::freqs::listen_band((m * 1e6).round() as u64) != Some(rfcps_core::freqs::ListenBand::Air))
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    assert_eq!(without_air(&text), without_air(&std::fs::read_to_string(csv).unwrap()));
+    assert_eq!(text, std::fs::read_to_string(csv).unwrap());
     eprintln!("chirp export identical to the web editor's ({dmr} DMR channel(s) left out)");
 }
 
