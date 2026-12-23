@@ -3,9 +3,10 @@
 
 # Comparing with the web editor
 
-This editor is meant to match RadioFoundry's web Codeplug Editor (`site/static/js/codeplug/*.js`). The golden tests in
-`crates/core/tests/golden.rs` (and one in `crates/app/src/radioid_api.rs`) check that: each one compares the Rust code's
-result with the web editor's own JavaScript result for the same input. The scripts here make the web editor's side.
+The Unofficial RadioFoundry CPS is meant to match RadioFoundry's web Codeplug Editor (`site/static/js/codeplug/*.js`).
+The golden tests in `crates/core/tests/golden.rs` (and one in `crates/app/src/radioid_api.rs`) check that: each one
+compares the Rust code's result with the web editor's own JavaScript result for the same input. The scripts here make
+the web editor's side.
 
 ## Run it
 

@@ -1,10 +1,13 @@
-# RadioFoundry CPS (Rust)
+# Unofficial RadioFoundry CPS
 
 A native codeplug editor for [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) radios, written in Rust: a
 Windows 11 `.exe`, a Linux program and a macOS app, no browser. First radio: the DM-32UV.
 
-An independent editor, not an official RadioFoundry release. MIT licensed. Anything ported from RadioFoundry keeps its
-notice (see `LICENSE`, `AUTHORS`, `CONTRIBUTORS` and `NOTICE.md`).
+**This is an unofficial, independent editor.** It is not made or released by the RadioFoundry project; please report its
+problems [here](https://github.com/insideTheFlux/radiofoundry-cps/issues), not there. The program's window says RadioFoundry
+CPS, and its files are named `rfcps`.
+
+MIT licensed. Anything ported from RadioFoundry keeps its notice (see `LICENSE`, `AUTHORS`, `CONTRIBUTORS` and `NOTICE.md`).
 
 **Tested on two radios:** the Baofeng DM-32UV and the AnyTone AT-D578UV III PLUS (AT32 version, on RadioFoundry's bring-up
 build). Other RadioFoundry radios may work, since RadioFoundry's spec says the protocol and the image layout are shared; see

@@ -1,7 +1,8 @@
 # Adding a radio
 
-This editor is tested on two radios, the DM-32UV and the AT-D578UV III PLUS. Whether it works on another RadioFoundry radio
-is not known: it has not been tried. This page says what the code assumes and what to check, so a second radio can be tried safely.
+The Unofficial RadioFoundry CPS is tested on two radios, the DM-32UV and the AT-D578UV III PLUS. Whether it works on
+another RadioFoundry radio is not known: it has not been tried. This page says what the code assumes and what to check,
+so a second radio can be tried safely.
 
 ## What the code assumes
 

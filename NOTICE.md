@@ -1,8 +1,8 @@
 # Notice
 
-This project follows RadioFoundry's `FORKING.md`: code or file layouts ported from RadioFoundry keep its MIT license,
-the `AUTHORS` and `CONTRIBUTORS` files (copied from RadioFoundry) and the "The RadioFoundry Authors" copyright line, with
-this project's copyright added below.
+The Unofficial RadioFoundry CPS is not part of the RadioFoundry project. It follows RadioFoundry's `FORKING.md`: code or
+file layouts ported from RadioFoundry keep its MIT license, the `AUTHORS` and `CONTRIBUTORS` files (copied from
+RadioFoundry) and the "The RadioFoundry Authors" copyright line, with this project's copyright added below.
 
 Formats and protocols are implemented from RadioFoundry's `docs/spec/` (open-firmware-cps.md, cps-fast.md,
 codeplug-native.md, dm32-stock-codeplug.md, iddb-compact.md and others) and, where a behavior is the web editor's, from the
