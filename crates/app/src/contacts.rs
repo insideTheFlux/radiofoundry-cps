@@ -102,6 +102,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
     }
     bulkui::no_match(ui, view.len(), cp.contacts.len());
     let height = ui.available_height();
+    bulkui::rows_touch(ui);
     TableBuilder::new(ui)
         .striped(true)
         .resizable(false)
@@ -114,7 +115,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
         .column(Column::exact(120.0))
         .column(Column::exact(100.0))
         .column(Column::exact(92.0))
-        .header(24.0, |mut h| {
+        .header(bulkui::HEADING_H, |mut h| {
             h.col(|ui| {
                 let all: Vec<u16> = view.iter().map(|&i| cp.contacts[i].number).collect();
                 bulkui::all_check(ui, st, &all);
@@ -124,7 +125,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
             }
         })
         .body(|body| {
-            body.rows(26.0, view.len(), |mut row| {
+            body.rows(bulkui::ROW_H, view.len(), |mut row| {
                 let i = view[row.index()];
                 let n = cp.contacts[i].number;
                 row.set_selected(*selected == Some(n));

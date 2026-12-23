@@ -12,6 +12,16 @@ use rfcps_core::bulk::{self, Kind, Table};
 use rfcps_core::Codeplug;
 use std::collections::{BTreeSet, HashMap};
 
+/// The height of a table's row: its boxes (30) whole, with the same room above and below them.
+pub const ROW_H: f32 = 36.0;
+/// The height of a table's heading row.
+pub const HEADING_H: f32 = 30.0;
+
+/// Puts a table's rows edge to edge, so the room around a box is all in its row, on the first and the last one too.
+pub fn rows_touch(ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+}
+
 /// What a table remembers between frames: the checked records and the Bulk Edit form when it is open.
 #[derive(Default)]
 pub struct TableState {
