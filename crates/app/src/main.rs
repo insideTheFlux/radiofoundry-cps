@@ -1112,6 +1112,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             theme::apply(&cc.egui_ctx);
+            theme::load_cjk_fallback(&cc.egui_ctx);
             let mut app = App::new();
             app.iddb.keep_choices_in(worker::data_dir().join("id-database-settings.json"));
             // `rfcps file.bin` opens that image at start.
