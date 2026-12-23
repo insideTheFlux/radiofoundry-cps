@@ -19,6 +19,14 @@ fn type_label(t: CallType) -> &'static str {
     }
 }
 
+fn timeslot_label(v: u8) -> String {
+    if v == 0 {
+        "either".to_string()
+    } else {
+        v.to_string()
+    }
+}
+
 /// Returns true when the person pressed "Add from RadioID" (the ID Database tab is where that is done).
 pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut TableState) -> bool {
     st.prune(|n| cp.contacts.iter().any(|c| c.number == n));
@@ -42,6 +50,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
                     timeslot: 0,
                 });
                 *selected = Some(number);
+                st.clear_filter();
             }
         }
         if ui
@@ -66,6 +75,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
         if ui.button("Add from RadioID").clicked() {
             to_radioid = true;
         }
+        bulkui::filter_box(ui, st);
         ui.label(
             egui::RichText::new(format!(
                 "{} of {} contacts",
@@ -76,6 +86,16 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
         );
     });
     ui.add_space(4.0);
+    let at = selected.and_then(|n| cp.contacts.iter().position(|c| c.number == n));
+    let view = st.shown(cp.contacts.len(), |i| {
+        let c = &cp.contacts[i];
+        vec![c.number.to_string(), c.name.clone(), c.id.to_string(), type_label(c.call_type).into(), timeslot_label(c.timeslot)]
+    });
+    // Delete and Duplicate must not act on a row that isn't seen
+    if at.is_some_and(|i| !view.contains(&i)) {
+        *selected = None;
+    }
+    bulkui::no_match(ui, view.len(), cp.contacts.len());
     let height = ui.available_height();
     TableBuilder::new(ui)
         .striped(true)
@@ -91,7 +111,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
         .column(Column::exact(92.0))
         .header(24.0, |mut h| {
             h.col(|ui| {
-                let all: Vec<u16> = cp.contacts.iter().map(|c| c.number).collect();
+                let all: Vec<u16> = view.iter().map(|&i| cp.contacts[i].number).collect();
                 bulkui::all_check(ui, st, &all);
             });
             for t in ["#", "Name", "DMR ID", "Call Type", "Timeslot"] {
@@ -101,8 +121,8 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
             }
         })
         .body(|body| {
-            body.rows(26.0, cp.contacts.len(), |mut row| {
-                let i = row.index();
+            body.rows(26.0, view.len(), |mut row| {
+                let i = view[row.index()];
                 let n = cp.contacts[i].number;
                 row.set_selected(*selected == Some(n));
                 let c = &mut cp.contacts[i];
@@ -146,13 +166,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
                         .clicked();
                 });
                 row.col(|ui| {
-                    let t = |v: u8| {
-                        if v == 0 {
-                            "either".to_string()
-                        } else {
-                            v.to_string()
-                        }
-                    };
+                    let t = timeslot_label;
                     hit |= egui::ComboBox::from_id_salt(("cts", n))
                         .selected_text(t(c.timeslot))
                         .width(70.0)

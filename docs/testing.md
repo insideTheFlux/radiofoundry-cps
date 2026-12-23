@@ -52,6 +52,9 @@ The single frequency repeater settings of a DMR channel are covered too: each dr
 bytes, clearing the check box hides them and keeps them, and a role this editor has no name for is shown and kept.
 So are a channel's talker alias, beeps, power saving, roaming site and fixed location, each shown only on the channels it applies to.
 
+The filter box is covered as well: which rows it shows, a row that stays until the filter changes, edits and Pick all with rows
+hidden, and that Delete does not act on a contact the filter hides.
+
 Channel modes (P25, NXDN and YSF conventional) are covered the same way: the GUI tests switch a channel's mode, edit its NAC,
 RAN, rate and squelch, flip RX Only (the tag's transmit flag), go back to FM, set the unit IDs and the YSF callsign (and a YSF channel's DG-IDs and voice) and show a channel of a
 mode this editor doesn't edit; the link tests write a tagged channel (its record, then its tag), follow a rename, drop the

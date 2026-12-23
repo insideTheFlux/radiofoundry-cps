@@ -19,6 +19,10 @@ pub struct TableState {
     form: Option<Form>,
     /// The table's length when last drawn, for tables whose records are named by position.
     len: usize,
+    /// The filter box's text; empty shows every row.
+    filter: String,
+    /// The filter and the table's length the rows were last picked for, and those rows.
+    seen: (String, usize, BTreeSet<usize>),
 }
 
 #[derive(Default)]
@@ -31,11 +35,25 @@ struct Form {
 }
 
 #[derive(Default)]
-pub struct Tables(HashMap<Table, TableState>);
+pub struct Tables {
+    tables: HashMap<Table, TableState>,
+    /// The codeplug the state is about (`App::doc_serial`).
+    doc: u64,
+}
 
 impl Tables {
-    pub fn of(&mut self, t: Table) -> &mut TableState {
-        self.0.entry(t).or_default()
+    /// The table's state. Another codeplug starts afresh: its records are not those checked or filtered before.
+    pub fn of(&mut self, t: Table, doc: u64) -> &mut TableState {
+        if self.doc != doc {
+            self.tables.clear();
+            self.doc = doc;
+        }
+        self.tables.entry(t).or_default()
+    }
+
+    /// Shows every row again, for a jump to a record the filter may hide.
+    pub fn clear_filters(&mut self) {
+        self.tables.values_mut().for_each(TableState::clear_filter);
     }
 }
 
@@ -54,12 +72,63 @@ impl TableState {
         }
     }
 
+    pub fn clear_filter(&mut self) {
+        self.filter.clear();
+    }
+
+    /// The positions of the rows to draw: those with the filter's text in one of their cells, in either case, as in the
+    /// web editor. `cells` gives the text a row shows. A row once shown stays until the filter or the table's length
+    /// changes: an edit is taken as it is typed, and no row may go or move under the box that is typed in.
+    pub fn shown(&mut self, len: usize, cells: impl Fn(usize) -> Vec<String>) -> Vec<usize> {
+        let f = self.filter.trim().to_lowercase();
+        if f.is_empty() {
+            self.refilter();
+            return (0..len).collect();
+        }
+        if self.seen.0 != f || self.seen.1 != len {
+            self.seen = (f.clone(), len, BTreeSet::new());
+        }
+        let was = &self.seen.2;
+        let view: Vec<usize> =
+            (0..len).filter(|i| was.contains(i) || cells(*i).iter().any(|c| c.to_lowercase().contains(&f))).collect();
+        self.seen.2 = view.iter().copied().collect();
+        view
+    }
+
+    /// Runs the filter anew, for records that changed places.
+    pub fn refilter(&mut self) {
+        self.seen = Default::default();
+    }
+
     fn targets(&self, selected: Option<u16>) -> Vec<u16> {
         if self.checked.is_empty() {
             selected.into_iter().collect()
         } else {
             self.checked.iter().copied().collect()
         }
+    }
+}
+
+fn filter_id() -> egui::Id {
+    egui::Id::unique("table_filter")
+}
+
+/// The filter box, with a button that empties it.
+pub fn filter_box(ui: &mut Ui, st: &mut TableState) {
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id()).hint_text("Filter").desired_width(130.0))
+            .on_hover_text("Shows the rows with this text")
+            .accessible_name("Filter");
+        if !st.filter.is_empty() && ui.button("Clear").accessible_name("Clear the filter").clicked() {
+            st.clear_filter();
+        }
+    });
+}
+
+/// Under a table whose rows the filter all hides.
+pub fn no_match(ui: &mut Ui, shown: usize, len: usize) {
+    if shown == 0 && len > 0 {
+        ui.label(egui::RichText::new("No rows match the filter.").color(crate::theme::palette(ui).muted));
     }
 }
 
@@ -76,14 +145,14 @@ pub fn row_check(ui: &mut Ui, st: &mut TableState, id: u16, what: &str) {
     }
 }
 
-/// The check box of the heading: all rows or none.
+/// The check box of the heading: all of the rows shown or none of them. Rows a filter hides keep their checks.
 pub fn all_check(ui: &mut Ui, st: &mut TableState, ids: &[u16]) {
     let mut all = !ids.is_empty() && ids.iter().all(|id| st.checked.contains(id));
     if ui.checkbox(&mut all, "").on_hover_text("Pick all").accessible_name("Pick all").changed() {
         if all {
             st.checked.extend(ids.iter().copied());
         } else {
-            st.checked.clear();
+            st.checked.retain(|id| !ids.contains(id));
         }
     }
 }
@@ -96,6 +165,7 @@ pub fn toolbar(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState
     let full = table.len(cp) >= table.max();
     if ui.add_enabled(!full && !targets.is_empty(), egui::Button::new("Duplicate")).clicked() {
         made = bulk::duplicate(cp, table, &targets).first().copied();
+        st.clear_filter(); // the new records are seen
     }
     if !table.fields().is_empty() {
         let label = if st.checked.is_empty() { "Bulk Edit".to_string() } else { format!("Bulk Edit ({})", st.checked.len()) };

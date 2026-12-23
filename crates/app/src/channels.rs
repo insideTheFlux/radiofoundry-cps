@@ -17,6 +17,7 @@ use rfcps_core::systems::System;
 use rfcps_core::records::{Channel, Mode, MAX_CHANNELS};
 use rfcps_core::model::ZONE_MAX_CHANNELS;
 use rfcps_core::Codeplug;
+use std::collections::HashMap;
 
 const POWERS: [(u8, &str); 6] = [
     (0, "Default"),
@@ -58,6 +59,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
             if let Some(c) = new_channel(cp) {
                 *selected = Some(c.number);
                 cp.channels.push(c);
+                st.clear_filter();
             }
         }
         if ui
@@ -78,12 +80,14 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
             if ui.add_enabled(can, egui::Button::new(label)).clicked() {
                 if let Some(n) = at.and_then(|i| cp.move_channel(i, up)) {
                     *selected = Some(n);
+                    st.refilter();
                 }
             }
         }
         if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Channels, st, *selected) {
             *selected = Some(n);
         }
+        bulkui::filter_box(ui, st);
         ui.label(
             egui::RichText::new(format!(
                 "{} of {} channels",
@@ -131,7 +135,30 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
     });
 }
 
+/// The text a channel's row shows, for the filter: the mode by its short and its full name, and no text where a field does
+/// not apply.
+fn row_text(c: &Channel, contacts: &HashMap<u16, &str>) -> Vec<String> {
+    let mhz = |hz: u64| format!("{:.5}", hz as f64 / 1e6);
+    let mut v = vec![c.number.to_string(), c.name.clone(), mhz(c.rx_hz), mode_text(c), c.rx_tone.clone()];
+    if c.kind() != 0 {
+        v.push(modes::kind_label(c.kind()).to_string());
+    }
+    if !tx_freq_locked(c) {
+        v.push(mhz(c.tx_hz));
+    }
+    if !rx_only_shown(c) {
+        v.extend([power_name(c.power), c.tx_tone.clone()]);
+    }
+    if c.mode == Mode::Dmr && c.contact != 0 {
+        v.push(contacts.get(&c.contact).map_or_else(|| format!("#{}", c.contact), |n| (*n).to_string()));
+    }
+    v
+}
+
 fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &Choices, st: &mut TableState) {
+    let contacts: HashMap<u16, &str> = choices.contacts.iter().map(|(n, name)| (*n, name.as_str())).collect();
+    let view = st.shown(cp.channels.len(), |i| row_text(&cp.channels[i], &contacts));
+    bulkui::no_match(ui, view.len(), cp.channels.len());
     let height = ui.available_height();
     egui::ScrollArea::horizontal()
         .auto_shrink([false, false])
@@ -154,7 +181,7 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                 .column(Column::exact(130.0))
                 .header(24.0, |mut h| {
                     h.col(|ui| {
-                        let all: Vec<u16> = cp.channels.iter().map(|c| c.number).collect();
+                        let all: Vec<u16> = view.iter().map(|&i| cp.channels[i].number).collect();
                         bulkui::all_check(ui, st, &all);
                     });
                     for t in [
@@ -174,8 +201,8 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                     }
                 })
                 .body(|body| {
-                    body.rows(26.0, cp.channels.len(), |mut row| {
-                        let i = row.index();
+                    body.rows(26.0, view.len(), |mut row| {
+                        let i = view[row.index()];
                         let number = cp.channels[i].number;
                         row.set_selected(*selected == Some(number));
                         let c = &mut cp.channels[i];
@@ -275,22 +302,26 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
         });
 }
 
-/// The mode as the radio shows it: an FM channel in the air band is received in AM (the web editor says the same). A
-/// channel of a kind (P25, NXDN, ...) shows the kind; choosing a mode makes the channel that mode.
-fn mode_combo(ui: &mut Ui, c: &mut Channel, systems: &[System], salt: (&str, u16)) -> egui::Response {
-    let band = if c.mode == Mode::Fm && c.tagged.is_none() {
-        listen_band(c.rx_hz)
-    } else {
-        None
-    };
-    let kind = c.kind();
-    let shown = match (kind, c.mode, band) {
+/// The receive-only band a plain FM channel is in.
+fn am_or_broadcast(c: &Channel) -> Option<ListenBand> {
+    (c.mode == Mode::Fm && c.tagged.is_none()).then(|| listen_band(c.rx_hz)).flatten()
+}
+
+/// The mode as the table shows it.
+fn mode_text(c: &Channel) -> String {
+    match (c.kind(), c.mode, am_or_broadcast(c)) {
         (0, Mode::Dmr, _) => "DMR".to_string(),
         (0, _, Some(ListenBand::Air)) => "AM".to_string(),
         (0, _, _) => "FM".to_string(),
         (k, _, _) if modes::kind_name(k) != "?" => modes::kind_name(k).to_string(),
         (k, _, _) => format!("Mode {k}"),
-    };
+    }
+}
+
+/// The mode as the radio shows it: an FM channel in the air band is received in AM (the web editor says the same). A
+/// channel of a kind (P25, NXDN, ...) shows the kind; choosing a mode makes the channel that mode.
+fn mode_combo(ui: &mut Ui, c: &mut Channel, systems: &[System], salt: (&str, u16)) -> egui::Response {
+    let (band, kind, shown) = (am_or_broadcast(c), c.kind(), mode_text(c));
     let r = egui::ComboBox::from_id_salt(salt)
         .selected_text(shown)
         .width(58.0)

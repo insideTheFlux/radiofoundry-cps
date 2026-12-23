@@ -42,6 +42,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut 
                 if let Some(n) = (1..=MAX_APRS as u8).find(|n| !cp.aprs.iter().any(|a| a.number == *n)) {
                     cp.aprs.push(Aprs::new(n, &format!("APRS {n}")));
                     *selected = Some(n);
+                    st.clear_filter();
                 }
             }
             ui.horizontal(|ui| {
@@ -50,13 +51,16 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut 
                 }
             });
             ui.label(format!("{} of {MAX_APRS} configurations", cp.aprs.len()));
+            bulkui::filter_box(ui, st);
             ui.separator();
-            let all: Vec<u16> = cp.aprs.iter().map(|a| u16::from(a.number)).collect();
+            let view = st.shown(cp.aprs.len(), |i| vec![cp.aprs[i].number.to_string(), cp.aprs[i].name.clone()]);
+            bulkui::no_match(ui, view.len(), cp.aprs.len());
+            let all: Vec<u16> = view.iter().map(|&i| u16::from(cp.aprs[i].number)).collect();
             ui.horizontal(|ui| {
                 bulkui::all_check(ui, st, &all);
                 ui.label("All");
             });
-            for a in &cp.aprs {
+            for a in view.iter().map(|&i| &cp.aprs[i]) {
                 ui.horizontal(|ui| {
                     bulkui::row_check(ui, st, u16::from(a.number), "APRS configuration");
                     ui.selectable_value(selected, Some(a.number), format!("{}  {}", a.number, a.name));

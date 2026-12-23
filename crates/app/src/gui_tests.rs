@@ -1389,6 +1389,123 @@ fn an_sfr_role_without_a_name_is_shown_and_kept() {
     assert_eq!(channel(&h).sfr_a, 6 | 1 << 6);
 }
 
+// --- The filter box over a table ---
+
+/// Channels 1 Alpha (FM, 146.52), 2 Bravo (DMR, calls Local) and 3 Charlie (FM, 446.0), in the zones Home (1) and Away (3).
+fn harness_to_filter() -> H {
+    harness_with_channel_sized(
+        |cp| {
+            use rfcps_core::records::{CallType, Contact, Mode, Zone};
+            cp.channels[0].name = "Alpha".into();
+            let mut b = Channel::new(2, 146_520_000, 146_520_000);
+            (b.name, b.mode, b.contact) = ("Bravo".into(), Mode::Dmr, 1);
+            let mut c = Channel::new(3, 446_000_000, 446_000_000);
+            c.name = "Charlie".into();
+            cp.channels.extend([b, c]);
+            for (number, name) in [(1, "Local"), (2, "Wide")] {
+                cp.contacts.push(Contact { number, name: name.into(), id: 9000 + u32::from(number), call_type: CallType::Group, timeslot: 0 });
+            }
+            cp.zones.push(Zone { slot: 0, name: "Home".into(), channels: vec![1] });
+            cp.zones.push(Zone { slot: 1, name: "Away".into(), channels: vec![3] });
+        },
+        1400.0,
+    )
+}
+
+/// The channels in the table, by number.
+fn channel_rows(h: &H) -> Vec<u16> {
+    (1..=9).filter(|n| h.query_by_role_and_label(Role::TextInput, &format!("Name, channel {n}")).is_some()).collect()
+}
+
+#[test]
+fn the_filter_shows_the_channels_with_its_text_in_any_column() {
+    let mut h = harness_to_filter();
+    for (text, rows) in [("BRAVO", vec![2]), ("146.52", vec![1, 2]), ("dmr", vec![2]), ("local", vec![2]), (" char ", vec![3]), ("zzz", vec![])] {
+        retype(&mut h, "Filter", text);
+        assert_eq!(channel_rows(&h), rows, "{text:?}");
+    }
+    h.get_by_label("No rows match the filter.");
+    click(&mut h, "Clear the filter");
+    assert_eq!(channel_rows(&h), [1, 2, 3]);
+    assert!(h.query_by_label("Clear the filter").is_none());
+}
+
+#[test]
+fn a_row_stays_until_the_filter_changes_and_an_edit_goes_to_the_right_channel() {
+    let mut h = harness_to_filter();
+    retype(&mut h, "Filter", "charlie");
+    retype(&mut h, "Name, channel 3", "Delta");
+    let names = |h: &H| h.state().doc.as_ref().unwrap().cp.channels.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&h), ["Alpha", "Bravo", "Delta"]);
+    assert_eq!(channel_rows(&h), [3], "still there, though it no longer matches");
+    retype(&mut h, "Filter", "charli");
+    assert!(channel_rows(&h).is_empty());
+}
+
+#[test]
+fn a_channel_moved_under_a_filter_is_shown_once() {
+    let mut h = harness_to_filter();
+    retype(&mut h, "Filter", "bravo");
+    h.get_by_role_and_label(Role::TextInput, "Name, channel 2").focus();
+    h.run();
+    click(&mut h, "Move up");
+    assert_eq!(channel_rows(&h), [1]);
+}
+
+#[test]
+fn pick_all_takes_the_rows_shown_and_a_new_channel_clears_the_filter() {
+    let mut h = harness_to_filter();
+    retype(&mut h, "Filter", "146.52");
+    click(&mut h, "Pick all");
+    h.get_by_label("Bulk Edit (2)");
+    // the hidden rows keep their checks
+    retype(&mut h, "Filter", "bravo");
+    click(&mut h, "Pick all");
+    h.get_by_label("Bulk Edit (1)");
+    click(&mut h, "Add channel");
+    assert_eq!(channel_rows(&h), [1, 2, 3, 4]);
+}
+
+#[test]
+fn a_contact_the_filter_hides_is_not_deleted() {
+    let mut h = harness_to_filter();
+    open_tab(&mut h, "Contacts");
+    h.get_by_role_and_label(Role::TextInput, "Name, contact 1").focus();
+    h.run();
+    assert!(!disabled(&h, "Delete contact"));
+    retype(&mut h, "Filter", "wide");
+    h.run();
+    assert!(disabled(&h, "Delete contact"));
+    // each table has its own filter
+    open_tab(&mut h, "Channels");
+    assert_eq!(channel_rows(&h), [1, 2, 3]);
+}
+
+#[test]
+fn zones_are_filtered_by_their_name_or_a_channel_in_them() {
+    let mut h = harness_to_filter();
+    h.state_mut().tab = Tab::Zones;
+    h.run();
+    let zones = |h: &H| ["Home  (1)", "Away  (1)"].map(|z| h.query_all_by_label(z).count() > 0);
+    assert_eq!(zones(&h), [true, true]);
+    retype(&mut h, "Filter", "home");
+    assert_eq!(zones(&h), [true, false]);
+    retype(&mut h, "Filter", "charlie");
+    assert_eq!(zones(&h), [false, true]);
+}
+
+#[test]
+fn another_codeplug_starts_with_no_filter_and_no_checks() {
+    let mut h = harness_to_filter();
+    click(&mut h, "Pick all");
+    retype(&mut h, "Filter", "zzz");
+    let img = h.state().doc.as_ref().unwrap().encoded();
+    h.state_mut().open_image(img.bytes(), "other.bin".into());
+    h.run();
+    assert_eq!(channel_rows(&h), [1, 2, 3]);
+    assert!(disabled(&h, "Bulk Edit"));
+}
+
 // --- The file chooser runs on its own thread ---
 
 #[test]
