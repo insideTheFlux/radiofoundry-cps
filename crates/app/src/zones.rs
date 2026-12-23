@@ -15,7 +15,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
     }
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.set_width(200.0);
+            ui.set_width(230.0);
             if ui
                 .add_enabled(cp.zones.len() < MAX_ZONES, egui::Button::new("Add zone"))
                 .clicked()
@@ -28,13 +28,11 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
                 *selected = cp.zones.len() - 1;
                 st.clear_filter();
             }
-            // Zones have no field to set on all of them: Duplicate only
-            let sel = (!cp.zones.is_empty()).then_some(*selected as u16);
-            if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Zones, st, sel) {
-                *selected = usize::from(n);
-            }
+            let mut n = (!cp.zones.is_empty()).then_some(*selected as u16);
+            ui.horizontal_wrapped(|ui| bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Zones, st, &mut n));
+            *selected = n.map_or(*selected, usize::from).min(cp.zones.len().saturating_sub(1));
             ui.label(format!("{} of {} zones", cp.zones.len(), MAX_ZONES));
-            bulkui::filter_box(ui, st);
+            ui.horizontal(|ui| bulkui::filter_box(ui, st));
             ui.separator();
             // by its name and its channels' names, as in the web editor: which zones hold this channel?
             let names: HashMap<u16, &str> = cp.channels.iter().map(|c| (c.number, c.name.as_str())).collect();
@@ -73,19 +71,6 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
             ui.horizontal(|ui| {
                 let l = ui.label("Name");
                 name_edit(ui, &mut cp.zones[i].name, 16, 160.0).labelled_by(l.id);
-                if ui.button("Move up").clicked() && i > 0 {
-                    cp.zones.swap(i, i - 1);
-                    *selected = i - 1;
-                    st.moved();
-                }
-                if ui.button("Move down").clicked() && i + 1 < cp.zones.len() {
-                    cp.zones.swap(i, i + 1);
-                    *selected = i + 1;
-                    st.moved();
-                }
-                if ui.button("Delete zone").clicked() {
-                    cp.zones.remove(i);
-                }
             });
             ui.separator();
             if i < cp.zones.len() {

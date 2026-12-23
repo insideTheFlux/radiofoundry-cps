@@ -6,7 +6,7 @@
 
 use rfcps_core::csv::{self, TableKind};
 use rfcps_core::{chirp, chirp_img, qdmr, stock_dm32, stock_tyt, Codeplug};
-use std::io::Read;
+use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
 pub fn import_chirp_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, String> {
@@ -48,14 +48,16 @@ pub fn import_csv_files(
 ) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
     for p in paths {
-        let text = csv::decode_text(
-            &std::fs::read(p).map_err(|e| format!("Could not read {}: {e}", p.display()))?,
-        );
+        let bytes = std::fs::read(p).map_err(|e| format!("Could not read {}: {e}", p.display()))?;
+        if bytes.starts_with(b"PK\x03\x04") {
+            files.extend(csv_files_in_zip(&bytes).map_err(|e| format!("{}: {e}", p.display()))?);
+            continue;
+        }
         let name = p.file_name().map_or_else(
             || p.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        files.push((name, text));
+        files.push((name, csv::decode_text(&bytes)));
     }
     let (results, skipped) = csv::import_all(cp, &files);
     if results.is_empty() {
@@ -91,6 +93,34 @@ pub fn import_csv_files(
         lines.push(format!("{s}: not a codeplug table, skipped."));
     }
     Ok(lines)
+}
+
+/// The biggest CSV file read out of a `.zip`: a full table is a few hundred KB.
+const MAX_CSV: u64 = 16 * 1024 * 1024;
+
+/// The CSV files in a `.zip` (all tables, as this editor or the web editor saves them), by name without their folder.
+fn csv_files_in_zip(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
+    let mut z = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("not a zip file: {e}"))?;
+    let mut files = Vec::new();
+    for i in 0..z.len() {
+        let entry = z.by_index(i).map_err(|e| format!("could not be read: {e}"))?;
+        let full = entry.name().map_err(|e| format!("could not be read: {e}"))?.into_owned();
+        let name = full.rsplit(['/', '\\']).next().unwrap_or_default().to_string();
+        // a Mac's zip has a "._" companion of each file, which is no table
+        if !name.to_ascii_lowercase().ends_with(".csv") || name.starts_with("._") {
+            continue;
+        }
+        let mut data = Vec::new();
+        entry.take(MAX_CSV + 1).read_to_end(&mut data).map_err(|e| format!("could not read {name}: {e}"))?;
+        if data.len() as u64 > MAX_CSV {
+            return Err(format!("{name} is too big to be a codeplug table."));
+        }
+        files.push((name, csv::decode_text(&data)));
+    }
+    if files.is_empty() {
+        return Err("there are no CSV files in it. A radio's backup from the web installer goes under Import, Stock DM-32UV backup.".into());
+    }
+    Ok(files)
 }
 
 /// The data flash of a stock DM-32UV from a backup: a `.zip` from the web installer (its `data-memory.bin`) or the raw
@@ -174,18 +204,55 @@ pub fn export_csv_folder(cp: &Codeplug, parent: &Path, name: &str) -> Result<Vec
         dir.display()
     )];
     out.extend(lines.into_iter().map(|l| format!("  {l}")));
-    out.push(format!(
-        "({})",
-        [
-            TableKind::Contacts,
-            TableKind::RxLists,
-            TableKind::Channels,
-            TableKind::Zones
-        ]
-        .map(TableKind::name)
-        .join(", ")
-    ));
     Ok(out)
+}
+
+/// Writes `codeplug.bin` for a radio in USB network mode, and says how to send it.
+pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &Path) -> Result<Vec<String>, String> {
+    let mut img = img.clone();
+    let secrets = rfcps_core::kv::count_secrets(img.bytes());
+    if !keys {
+        rfcps_core::kv::without_secrets(img.bytes_mut());
+    }
+    let (file, dropped) = rfcps_core::iddb::tftp_file(&img, end);
+    std::fs::write(path, file).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    let mut out = vec![format!("Wrote {}.", path.display())];
+    if secrets > 0 && !keys {
+        out.push(format!("Its {secrets} secret key(s) are left out."));
+    }
+    if rfcps_core::iddb::read_header(img.bytes()).is_some() {
+        out.push("The DMR ID database is in it.".into());
+    }
+    if dropped > 0 {
+        out.push(format!("{dropped} name(s) of the DMR ID database did not fit the radio and are left out."));
+    }
+    out.push("Put the radio in USB network mode and send the file with curl, which tells the radio the file's size (it needs that to take the DMR ID database):".into());
+    out.push("  curl -T codeplug.bin tftp://<radio address>/codeplug.bin".into());
+    out.push("This editor makes no backup of the radio when you send a file this way. Read the radio first if you want one.".into());
+    Ok(out)
+}
+
+/// Writes one table as a CSV file.
+pub fn export_csv_table(cp: &Codeplug, table: TableKind, path: &Path) -> Result<Vec<String>, String> {
+    std::fs::write(path, csv::export_table(cp, table)).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    Ok(vec![format!("Wrote the table {} to {}.", table.name(), path.display())])
+}
+
+/// Writes every table as a CSV file into one `.zip`, as the web editor's "All Tables as CSV".
+pub fn export_csv_zip(cp: &Codeplug, path: &Path) -> Result<Vec<String>, String> {
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut names = Vec::new();
+    let made = (|| {
+        for (name, text) in csv::export_all(cp) {
+            z.start_file(name, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated))?;
+            z.write_all(text.as_bytes())?;
+            names.push(name);
+        }
+        Ok::<_, zip::result::ZipError>(z.finish()?.into_inner())
+    })();
+    let bytes = made.map_err(|e| format!("Could not make the zip file: {e}"))?;
+    std::fs::write(path, bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    Ok(vec![format!("Wrote {} CSV files to {}:", names.len(), path.display()), format!("  {}", names.join(", "))])
 }
 
 pub fn export_chirp_file(cp: &Codeplug, path: &Path) -> Result<Vec<String>, String> {
@@ -202,6 +269,80 @@ pub fn export_chirp_file(cp: &Codeplug, path: &Path) -> Result<Vec<String>, Stri
 mod tests {
     use super::*;
     use rfcps_core::Image;
+
+    #[test]
+    fn a_codeplug_bin_leaves_the_keys_out_unless_asked() {
+        use rfcps_core::kv::{self, Entry};
+        let mut img = Image::blank();
+        let area = kv::encode_area(&[Entry { key: 0x0300, value: vec![1; 19] }], None).unwrap();
+        img.bytes_mut()[kv::KV_ADDR..kv::KV_ADDR + kv::KV_SIZE].copy_from_slice(&area);
+        let p = std::env::temp_dir().join(format!("rfcps-tftp-{}.bin", std::process::id()));
+        for (keys, left) in [(false, 0), (true, 1)] {
+            let lines = export_tftp_file(&img, keys, usize::MAX, &p).unwrap();
+            let file = std::fs::read(&p).unwrap();
+            assert_eq!((file.len(), kv::count_secrets(&file)), (716_384, left));
+            assert_eq!(lines.iter().any(|l| l.contains("left out")), !keys);
+        }
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn the_tables_go_through_a_zip_and_one_table_through_its_file() {
+        let dir = std::env::temp_dir().join(format!("rfcps-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cp = Codeplug::decode(&Image::blank());
+        let mut c = rfcps_core::records::Channel::new(1, 146_520_000, 146_520_000);
+        c.name = "\u{4e2d}\u{7ee7}".into();
+        cp.channels.push(c);
+        cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![1] });
+        let all = dir.join("all.zip");
+        let lines = export_csv_zip(&cp, &all).unwrap();
+        assert!(lines[0].starts_with("Wrote 6 CSV files") && lines[1].contains("channels.csv"));
+        let mut back = Codeplug::decode(&Image::blank());
+        import_csv_files(&mut back, std::slice::from_ref(&all)).unwrap();
+        assert_eq!((&back.channels, &back.zones), (&cp.channels, &cp.zones));
+        // one table alone: the others are left as they are
+        let one = dir.join("t.csv");
+        cp.channels[0].name = "Renamed".into();
+        export_csv_table(&cp, TableKind::Channels, &one).unwrap();
+        import_csv_files(&mut back, &[one]).unwrap();
+        assert_eq!((back.channels[0].name.as_str(), back.zones.len()), ("Renamed", 1));
+        // folders, a Mac's companion files and other files in the zip; a zip with no table; a broken one
+        let zip_of = |files: &[(&str, &str)]| {
+            let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            for (n, t) in files {
+                z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(t.as_bytes()).unwrap();
+            }
+            z.finish().unwrap().into_inner()
+        };
+        let table = csv::export_table(&cp, TableKind::Channels);
+        let got = csv_files_in_zip(&zip_of(&[("a/b/channels.csv", &table), ("__MACOSX/a/b/._channels.csv", "x"), ("readme.txt", "x")])).unwrap();
+        assert_eq!(got.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["channels.csv"]);
+        assert!(csv_files_in_zip(&zip_of(&[("data-memory.bin", "x")])).unwrap_err().contains("no CSV files"));
+        std::fs::write(&all, b"PK\x03\x04broken").unwrap();
+        let before = back.clone();
+        assert!(import_csv_files(&mut back, &[all]).unwrap_err().contains("all.zip"));
+        assert_eq!(back, before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Our `.zip` for the web editor to open, and the web editor's for us (`tools/webcompare/csvzip_js.mjs`).
+    #[test]
+    fn the_zip_of_tables_works_in_both_editors() {
+        let (Ok(img), Ok(dir)) = (std::env::var("RFCPS_IMAGE"), std::env::var("RFCPS_CSVZIP_DIR")) else {
+            eprintln!("RFCPS_IMAGE / RFCPS_CSVZIP_DIR not set: skipped");
+            return;
+        };
+        let cp = Codeplug::decode(&Image::from_bytes(&std::fs::read(img).unwrap()));
+        let dir = Path::new(&dir);
+        export_csv_zip(&cp, &dir.join("ours.zip")).unwrap();
+        let theirs = csv_files_in_zip(&std::fs::read(dir.join("theirs.zip")).unwrap()).unwrap();
+        let ours = csv_files_in_zip(&std::fs::read(dir.join("ours.zip")).unwrap()).unwrap();
+        assert_eq!(theirs.len(), 6);
+        assert_eq!(ours, theirs);
+    }
 
     #[test]
     fn a_chirp_file_round_trips_through_the_files_api() {

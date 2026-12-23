@@ -33,6 +33,9 @@ editor's own model: 39 channels, 7 zones, 10 contacts and 2 RX lists.
 | `qdmr_js.mjs` | `RFCPS_QDMR_DIR` | its qdmr YAML export, and an export imported again |
 | `edit_kv.mjs` | `RFCPS_KV_DIR` | the settings-area sectors for fixed key edits, with the radio-merge case |
 | `patch_js.mjs` | `RFCPS_PATCH_DIR` | patch blocks both ways: the web editor's LZ4 patches decode in Rust, and this editor's decode with the web editor's decoder (`gen`, the lz4_spec test, `check`) |
+| `tftp_js.mjs` | `RFCPS_TFTP_DIR` | `codeplug.bin` for USB network mode, without and with an ID database |
+| `csvzip_js.mjs` | `RFCPS_CSVZIP_DIR` | the `.zip` of all CSV tables: the web editor's for us to open, and ours opened by the web editor |
+| `order_js.mjs` | `RFCPS_ORDER_DIR` | whole images after Delete, Move up and down, Move to and Renumber |
 | `edit_modes.mjs` | `RFCPS_MODES_DIR` | whole images for P25 and NXDN channel edits, and for one codeplug into a radio that keeps its identity |
 | `chirp_img_js.mjs` | `RFCPS_CHIRPIMG_DIR` | made-up CHIRP images of a UV-5R, the codeplug image the web editor makes of each, its notes or error |
 | `stock_tyt_js.mjs` | `RFCPS_STOCKTYT_DIR` | made-up stock TYT-family codeplugs, the codeplug image the web editor makes of each, and its notes |

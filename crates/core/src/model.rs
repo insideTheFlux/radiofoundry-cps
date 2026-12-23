@@ -147,16 +147,6 @@ impl Codeplug {
         keys_ok && modes_ok
     }
 
-    /// Takes an APRS configuration out. Channels and VFOs that named it name none.
-    pub fn remove_aprs(&mut self, number: u8) {
-        self.aprs.retain(|p| p.number != number);
-        for c in self.channels.iter_mut().chain(self.vfo.iter_mut().flatten()) {
-            if c.aprs == number {
-                c.aprs = 0;
-            }
-        }
-    }
-
     /// A system the codeplug has, by number (1-255).
     pub fn system(&self, number: u16) -> Option<&crate::systems::System> {
         self.systems.iter().find(|s| s.number == number)
@@ -184,43 +174,6 @@ impl Codeplug {
 
     pub fn channel(&self, number: u16) -> Option<&Channel> {
         self.channels.iter().find(|c| c.number == number)
-    }
-
-    /// Moves the channel at list position `i` one place up (`up`) or down, trading numbers with its neighbor. A
-    /// channel's number is its record's slot, so everything that names a channel by number follows the trade: zone
-    /// members, and the fallback channel of a trunked channel or a system. A stale fallback (its name no longer
-    /// matched when read) is kept as found. Returns the moved channel's new number, `None` at either end. A CPS-only
-    /// extra: the web Codeplug Editor has no channel reordering.
-    pub fn move_channel(&mut self, i: usize, up: bool) -> Option<u16> {
-        let j = if up { i.checked_sub(1)? } else { i + 1 };
-        if i >= self.channels.len() || j >= self.channels.len() {
-            return None;
-        }
-        let (a, b) = (self.channels[i].number, self.channels[j].number);
-        let trade = |n: &mut u16| {
-            if *n == a {
-                *n = b;
-            } else if *n == b {
-                *n = a;
-            }
-        };
-        self.channels[i].number = b;
-        self.channels[j].number = a;
-        self.channels.swap(i, j);
-        for z in &mut self.zones {
-            z.channels.iter_mut().for_each(trade);
-        }
-        for c in &mut self.channels {
-            if let Some(crate::modes::Fallback::Channel(n)) = c.tagged.as_mut().map(|t| &mut t.fallback) {
-                trade(n);
-            }
-        }
-        for s in &mut self.systems {
-            if let crate::modes::Fallback::Channel(n) = &mut s.fallback {
-                trade(n);
-            }
-        }
-        Some(b)
     }
 
     /// Puts channel `number` in the zone at list position `zone` (at its end) or takes it out. Adding to a full zone
@@ -653,11 +606,8 @@ mod tests {
         let mut s = crate::systems::System::new(crate::systems::SYSTEM_P25_TRUNK, "Sys");
         s.fallback = Fallback::Channel(5);
         cp.systems.push(s);
-        // Either end can't move further.
-        assert_eq!(cp.move_channel(0, true), None);
-        assert_eq!(cp.move_channel(2, false), None);
         // "Five" up: it takes number 2, "Two" takes 5, and the zone and the system's fallback follow.
-        assert_eq!(cp.move_channel(2, true), Some(2));
+        crate::order::move_by_one(&mut cp, crate::bulk::Table::Channels, &[5], true);
         let names: Vec<_> = cp.channels.iter().map(|c| (c.number, c.name.as_str())).collect();
         assert_eq!(names, [(1, "One"), (2, "Five"), (5, "Two")]);
         assert_eq!(cp.zones[0].channels, [5, 2]);

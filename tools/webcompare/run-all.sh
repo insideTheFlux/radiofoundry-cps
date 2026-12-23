@@ -52,6 +52,15 @@ mkdir -p "$out/aprs/qdmr"
 cp fixtures/rich_aprs.yaml "$out/aprs/qdmr/rich.yaml"
 node qdmr_aprs_js.mjs "$out/aprs/aprs1.bin" "$out/base.bin" "$out/aprs/qdmr" >/dev/null
 
+echo "-- codeplug.bin for USB network mode"
+node tftp_js.mjs "$out/base.bin" "$out/tftp" >/dev/null
+
+echo "-- the zip of CSV tables"
+node csvzip_js.mjs save "$out/base.bin" "$out/csvzip" >/dev/null
+
+echo "-- delete, move, renumber"
+node order_js.mjs "$out/aprs/aprs1.bin" "$out/order" >/dev/null
+
 echo "-- ID database and RadioID"
 node iddb_gold.mjs "$out/iddb" >/dev/null
 node iddbc_gold.mjs "$out/iddbc" >/dev/null
@@ -79,6 +88,8 @@ RFCPS_STOCKTYT_DIR="$out/stocktyt" \
 RFCPS_SYS_DIR="$out/sys" \
 RFCPS_T3_DIR="$out/t3" \
 RFCPS_APRS_DIR="$out/aprs" \
+RFCPS_ORDER_DIR="$out/order" \
+RFCPS_TFTP_DIR="$out/tftp" \
 RFCPS_IDDB_DIR="$out/iddb" \
 RFCPS_IDDBC_DIR="$out/iddbc" \
 RFCPS_RID_DIR="$out/rid" \
@@ -95,6 +106,10 @@ RFCPS_IMAGE="$out/base.bin" \
   cargo test -p rfcps a_real_image_draws_on_every_tab 2>&1 | tee -a "$out/app.log" | grep -E "^test |test result|panicked" || true
 RFCPS_PATCH_DIR="$out/patch" \
   cargo test -p rfcps-link --test lz4_spec 2>&1 | tee "$out/lz4.log" | grep -E "^test |test result" || true
+# the zip of CSV tables, each editor's opened by the other
+RFCPS_IMAGE="$out/base.bin" RFCPS_CSVZIP_DIR="$out/csvzip" \
+  cargo test -p rfcps the_zip_of_tables_works_in_both_editors -- --nocapture 2>&1 | tee -a "$out/app.log" | grep -E "^test |test result|panicked" || true
+(cd "$here" && node csvzip_js.mjs open "$out/base.bin" "$out/csvzip") || { echo "SOME TESTS FAILED: the web editor does not open this editor's zip of CSV tables" >&2; exit 1; }
 # the patches made here, decoded by the web editor's decoder
 (cd "$here" && node patch_js.mjs check "$out/patch") || { echo "SOME TESTS FAILED: the web editor's decoder does not take this editor's patches" >&2; exit 1; }
 

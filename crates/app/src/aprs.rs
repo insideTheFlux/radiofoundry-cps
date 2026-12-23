@@ -45,13 +45,11 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut 
                     st.clear_filter();
                 }
             }
-            ui.horizontal(|ui| {
-                if let Some(n) = bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Aprs, st, selected.map(u16::from)) {
-                    *selected = Some(n as u8);
-                }
-            });
+            let mut n = selected.map(u16::from);
+            ui.horizontal_wrapped(|ui| bulkui::toolbar(ui, cp, rfcps_core::bulk::Table::Aprs, st, &mut n));
+            *selected = n.map(|n| n as u8).or(cp.aprs.first().map(|a| a.number));
             ui.label(format!("{} of {MAX_APRS} configurations", cp.aprs.len()));
-            bulkui::filter_box(ui, st);
+            ui.horizontal(|ui| bulkui::filter_box(ui, st));
             ui.separator();
             let view = st.shown(cp.aprs.len(), |i| vec![cp.aprs[i].number.to_string(), cp.aprs[i].name.clone()], |_, _| None);
             bulkui::no_match(ui, view.len(), cp.aprs.len());
@@ -74,13 +72,13 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u8>, st: &mut 
                 return;
             };
             egui::ScrollArea::vertical().id_salt("aprs_form").auto_shrink([false, false]).show(ui, |ui| {
-                form(ui, cp, number, selected);
+                form(ui, cp, number);
             });
         });
     });
 }
 
-fn form(ui: &mut Ui, cp: &mut Codeplug, number: u8, selected: &mut Option<u8>) {
+fn form(ui: &mut Ui, cp: &mut Codeplug, number: u8) {
     let muted = theme::palette(ui).muted;
     let used = cp.channels.iter().filter(|c| c.aprs == number).count();
     let Some(a) = cp.aprs.iter_mut().find(|a| a.number == number) else { return };
@@ -215,26 +213,4 @@ fn form(ui: &mut Ui, cp: &mut Codeplug, number: u8, selected: &mut Option<u8>) {
         ui.end_row();
     });
     ui.label(RichText::new("Degrees, south and west negative. Ambiguity 0 is exact; each step blurs the position by a digit.").size(13.0).color(muted));
-
-    group(ui, "Delete");
-    let confirm = egui::Id::unique(("aprs_delete", number));
-    let asking = ui.data(|d| d.get_temp::<bool>(confirm)).unwrap_or(false);
-    if asking {
-        ui.label(if used > 0 {
-            format!("Delete this configuration? {used} channel(s) stop using it.")
-        } else {
-            "Delete this configuration?".to_string()
-        });
-        ui.horizontal(|ui| {
-            if ui.button("Yes, delete it").clicked() {
-                ui.data_mut(|d| d.remove::<bool>(confirm));
-                cp.remove_aprs(number);
-                *selected = None;
-            } else if ui.button("Cancel").clicked() {
-                ui.data_mut(|d| d.remove::<bool>(confirm));
-            }
-        });
-    } else if ui.button("Delete configuration…").clicked() {
-        ui.data_mut(|d| d.insert_temp(confirm, true));
-    }
 }
