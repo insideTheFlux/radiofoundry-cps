@@ -55,7 +55,10 @@ PLIST
 
 cp LICENSE AUTHORS CONTRIBUTORS NOTICE.md README.md dist/THIRD_PARTY_LICENSES.txt "$STAGE/"
 cat > "$STAGE/OPEN-ME.txt" <<NOTE
-RadioFoundry CPS $VERSION for macOS ($ARCH). The app is not signed or notarized, so macOS blocks it the first time.
+RadioFoundry CPS $VERSION for macOS ($ARCH).
+Unofficial, independent editor: not made or released by the RadioFoundry project.
+
+The app is not signed or notarized, so macOS blocks it the first time.
 Either right-click (or Control-click) RadioFoundry CPS.app and choose Open, then Open again; or, in Terminal:
   xattr -dr com.apple.quarantine "RadioFoundry CPS.app"
 This build has been compiled and has passed its tests on a Mac runner. Whether it can read and write a radio over the

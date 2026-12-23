@@ -1,6 +1,6 @@
 [package]
 name = "rfcps"
-description = "RadioFoundry codeplug editor for Windows and Linux"
+description = "Unofficial codeplug editor for RadioFoundry radios, for Windows, Linux and macOS"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

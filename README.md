@@ -1,6 +1,6 @@
 # Unofficial RadioFoundry CPS
 
-A native codeplug editor for [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) radios, written in Rust: a
+An unofficial, native codeplug editor for [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) radios, written in Rust: a
 Windows 11 `.exe`, a Linux program and a macOS app, no browser. First radio: the DM-32UV.
 
 **This is an unofficial, independent editor.** It is not made or released by the RadioFoundry project; please report its
@@ -37,7 +37,7 @@ Channels, zones, contacts and settings are not affected.
 
 ## Download
 
-Get the [latest release](https://github.com/insideTheFlux/radiofoundry-cps/releases/latest): `rfcps-*-linux-x86_64.tar.gz`
+These are unofficial builds, made here and not by the RadioFoundry project. Get the [latest release](https://github.com/insideTheFlux/radiofoundry-cps/releases/latest): `rfcps-*-linux-x86_64.tar.gz`
 and `rfcps_*_amd64.deb` for Linux, `rfcps-*-windows-x86_64.zip` for Windows 11 (unsigned, so SmartScreen asks once), and
 `rfcps-*-macos-aarch64.zip` (Apple Silicon) or `rfcps-*-macos-x86_64.zip` (Intel) for macOS. The Mac app is unsigned too:
 right-click it and choose Open the first time. Version 0.5.9 read and wrote a DM-32UV and an AT-D578UV III PLUS on one Intel Mac
@@ -192,7 +192,8 @@ bar and buttons (a native Wayland window gets a plain frame there). `RFCPS_WAYLA
 |---|---|
 | Linux (Ubuntu, Debian) | `packaging/build-linux.sh` makes `dist/*.tar.gz` and `dist/*.deb`; the tarball has an `install.sh` (per user, or `PREFIX=/usr/local sudo ./install.sh`; `./install.sh uninstall` removes it) |
 | Windows 11 | on a Windows computer with Rust and the Visual Studio C++ Build Tools: `powershell -ExecutionPolicy Bypass -File packaging\build-windows.ps1` makes `dist\*.zip` with `rfcps.exe` |
-| Both | `.github/workflows/release.yml` builds and tests both on GitHub when it is run, or when a `v*` tag is pushed |
+| macOS | on a Mac with Rust: `packaging/build-macos.sh aarch64` (Apple Silicon) or `packaging/build-macos.sh x86_64` (Intel) makes `dist/*.zip` with the app |
+| All three | `.github/workflows/release.yml` builds and tests them on GitHub when it is run, or when a `v*` tag is pushed |
 
 Windows: the radio's cable needs its serial driver (FTDI or CH340); Windows 11 usually installs it by itself. An unsigned
 program makes SmartScreen ask "Run anyway?" once.

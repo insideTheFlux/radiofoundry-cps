@@ -35,10 +35,12 @@ Installed-Size: $SIZE
 Depends: libc6 (>= 2.31)
 Recommends: libgl1, libxkbcommon0
 Maintainer: insideTheFlux <5977335+insideTheFlux@users.noreply.github.com>
-Description: RadioFoundry codeplug editor
+Description: Unofficial codeplug editor for RadioFoundry radios
  Reads, edits and writes the codeplug of a RadioFoundry radio over its USB or
  programming cable. To use a serial port, add your user to the "dialout" group
  and log in again.
+ .
+ This is an independent editor, not made or released by the RadioFoundry project.
 CONTROL
 	fakeroot dpkg-deb --build "$D" "dist/rfcps_${VERSION}_amd64.deb" > /dev/null
 	echo "dist/rfcps_${VERSION}_amd64.deb"
