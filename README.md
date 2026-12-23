@@ -15,9 +15,9 @@ build). Other RadioFoundry radios may work, since RadioFoundry's spec says the p
 
 | System | What was checked |
 |---|---|
-| Linux | Both radios, read and write. Each write test ended with the backup restored and the radio byte for byte as it began (0.6.0) |
-| Windows 11 | Both radios, read and write (0.5.8; later versions not checked again) |
-| macOS | See [Download](#download) |
+| Linux | Both radios, read and write. Each write test ended with the backup restored and the radio byte for byte as it began (the code of 0.7.0) |
+| Windows 11 | The program itself: tables, tones, files, unsaved work (0.7.0). Both radios, read and write (0.5.8; later versions not checked again) |
+| macOS | The program itself, on an Intel Mac (0.7.0). Radios: see [Download](#download) |
 
 ## Warning: versions 0.5.6 to 0.6.0 can erase the names in a radio's DMR ID database
 
@@ -27,7 +27,7 @@ Channels, zones, contacts and settings are not affected.
 - **What to do:** after each write, read the radio again (or open your file again) before you write again. One write after each
   read is safe, and so is a radio without an ID database.
 - **If it happened:** the backups don't hold the database. Build it again on the ID Database tab, or in RadioFoundry's web editor.
-- **Fixed** in the source here, not yet in a release.
+- **Fixed in 0.7.0.** Please update.
 
 ## What you should know
 
@@ -40,15 +40,15 @@ Channels, zones, contacts and settings are not affected.
 Get the [latest release](https://github.com/insideTheFlux/radiofoundry-cps/releases/latest): `rfcps-*-linux-x86_64.tar.gz`
 and `rfcps_*_amd64.deb` for Linux, `rfcps-*-windows-x86_64.zip` for Windows 11 (unsigned, so SmartScreen asks once), and
 `rfcps-*-macos-aarch64.zip` (Apple Silicon) or `rfcps-*-macos-x86_64.zip` (Intel) for macOS. The Mac app is unsigned too:
-right-click it and choose Open the first time. It was tried on one Intel Mac (macOS 12.7.6) with a DM-32UV and an AT-D578UV III PLUS,
-read and write. On Apple Silicon one outside tester ran it on an Apple M4 with a TYT MD-UV390 and reports that it works and reads
+right-click it and choose Open the first time. Version 0.5.9 read and wrote a DM-32UV and an AT-D578UV III PLUS on one Intel Mac
+(macOS 12.7.6). On Apple Silicon one outside tester ran it on an Apple M4 with a TYT MD-UV390 and reports that it works and reads
 the radio; writes and other radios have not been reported.
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md). It keeps pace with RadioFoundry's web Codeplug Editor;
-each release's notes say which RadioFoundry commit it matches (0.6.0: `dd35ee19e`, 0.5.9: `a4b7d594f`).
+each release's notes say which RadioFoundry commit it matches (0.7.0: `d7e27d9a0`, 0.6.0: `dd35ee19e`).
 
 ## What it does
 
-Items marked **(new)** are in the source here and not yet in the 0.6.0 download.
+Items marked **(new)** came with 0.7.0.
 
 **Reading and writing**
 
@@ -60,7 +60,6 @@ Items marked **(new)** are in the source here and not yet in the 0.6.0 download.
   and boot text **(new)**.
 - Proposes file names with the date and time, and exports CSV tables into a new folder each time, so nothing is overwritten
   **(new)**.
-
 - Keeps unsaved edits when the window is closed or the program or computer stops, and offers them at the next start
   **(new)**. The copy is in `~/RadioFoundry-CPS/drafts` with its secret keys, readable by your account only, and goes once the
   edits are saved or written. New, Open and Read ask before they replace unsaved edits **(new)**.
@@ -86,7 +85,7 @@ Items marked **(new)** are in the source here and not yet in the 0.6.0 download.
 | Mode | What is edited |
 |---|---|
 | P25 and NXDN conventional | NAC or RAN, squelch, rate, an NXDN channel's system and transmit key, the unit IDs |
-| YSF **(new)** | TX and RX DG-ID, DN or VW voice, the callsign. Not yet written to a radio |
+| YSF **(new)** | TX and RX DG-ID, DN or VW voice, the callsign |
 | P25 trunked | Identity, sites, control channels, channel plan. Listen only until you turn the transmit side on |
 | DMR Tier III | Network, options, fixed plan, channels, key |
 | NXDN conventional systems | Scrambler keys, shown only when asked |

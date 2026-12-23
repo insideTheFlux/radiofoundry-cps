@@ -1,5 +1,66 @@
 # Changes in the Unofficial RadioFoundry CPS
 
+## 0.7.0
+
+**Please update if your radio holds a DMR ID database.** Versions 0.5.6 to 0.6.0 can erase its names (see Fixed).
+
+This version is level with the web Codeplug Editor as of RadioFoundry `d7e27d9a0` (2026-12-23), except that it does not
+prepare the storage of a radio that comes straight from its original firmware. The comparison tests (35 tests, 3 x 100
+random-edit cases, 0 mismatches) pass against it.
+
+### Fixed
+
+- **The names in a radio's DMR ID database could be erased.** A read took only the database's header, and a second write
+  in a row sent that header back as if it were the database, to the same radio or to the next one. Channels, zones,
+  contacts and settings were not affected. If it happened to you, build the database again on the ID Database tab: the
+  backups don't hold it.
+- **A renumbered system** keeps its traffic keys and its Tier III records.
+- **A backup never replaces another one.** Two writes within one second used the same file name.
+- **Signaling tones:** the frequency boxes are wide enough for four digits (1400 was shown as 14).
+- **CSV and CHIRP files** saved in GBK or Windows-1252 are read, and "Analog" and "Digital" work as a CSV file's mode.
+- **CHIRP import:** a channel in the air band is receive only with no tone, whatever its mode.
+- **Problems list:** a missing TX contact is a warning only when PTT would fall back to talkgroup 9.
+
+### Added
+
+- **The DMR ID database is read with the codeplug.** It asks first when that takes 20 seconds or more.
+- **Unsaved work is kept** when the window is closed or the program or computer stops, and offered at the next start.
+  The copy holds the codeplug's secret keys; your account alone can read it, and it goes once you save or write. New,
+  Open and Read ask before they replace unsaved edits.
+- **One codeplug into several radios:** a box in the write window keeps each radio's own name, DMR ID, P25 and NXDN unit
+  IDs and boot text.
+- **A Stop button** on reading.
+- **Tables:** a filter box, and sorting by a click on a heading, on the side lists too. Sorting changes only what you see.
+- **Delete, Move up, Move down, Move to a number and Renumber** on every table, for all of the checked rows. What names a
+  moved record follows it.
+- **Channel settings:** single frequency repeater, talker alias, beeps, power saving, roaming site and fixed location, and
+  an APRS configuration in any mode.
+- **YSF channels:** TX and RX DG-ID, DN or VW voice, and the callsign.
+- **Play** for the signaling tones, on the computer's speaker.
+- **CSV:** the open table alone, or all tables in one `.zip`.
+- **`codeplug.bin`** for a radio in USB network mode.
+- **Names in Chinese** are drawn, with a font of the system.
+- **The General tab** shows the radio that was read last.
+
+### Changed
+
+- **File names** carry the date and time, and each CSV export goes into a new folder, so nothing is overwritten.
+- **The name in the documents** is now the Unofficial RadioFoundry CPS. The program and its files keep their names.
+
+### What was tested
+
+- **Windows 11 and an Intel Mac**, by hand, on a test build made just before this version: starting, filter and sorting,
+  Play, unsaved work, saving and opening, and the CSV `.zip`. No radio was connected in these tests.
+- **Baofeng DM-32UV and AnyTone AT-D578UV III PLUS**, from Linux: the new channel settings, YSF channels, Move, Delete,
+  Renumber, the keep box and the ID database (5,000 made-up names, two writes in a row) were written and read back. The
+  radios were then restored, byte for byte. `codeplug.bin` was tried on the AT-D578UV III PLUS only. One radio of each,
+  one tester.
+- **Single frequency repeater:** a DM-32UV set up with this editor repeated a test call on the air. The quality of the
+  repeated voice was not measured.
+- **Apple Silicon:** built, and the tests pass on an Apple Silicon runner. Nobody has tried this version on one yet.
+- **After those tests** only one thing changed in the program: how it guesses the encoding of a CSV or CHIRP file that is
+  not in UTF-8. It is checked against the web editor, not by hand.
+
 ## 0.6.0
 
 Same editor as 0.5.9 plus the additions below. It is level with the web Codeplug Editor as of RadioFoundry
