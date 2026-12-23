@@ -6,13 +6,15 @@ Windows 11 `.exe`, a Linux program and a macOS app, no browser. First radio: the
 An independent editor, not an official RadioFoundry release. MIT licensed. Anything ported from RadioFoundry keeps its
 notice (see `LICENSE`, `AUTHORS`, `CONTRIBUTORS` and `NOTICE.md`).
 
-**Tested on two radios:** the Baofeng DM-32UV, on Windows 11 and Linux, and the AnyTone AT-D578UV III PLUS (AT32 version, on
-RadioFoundry's bring-up build, read and write on Linux). Other RadioFoundry radios may work, since RadioFoundry's spec says the protocol and the
-image layout are shared, but none has been tried; see [Adding a radio](docs/adding-a-radio.md). Version 0.5.3 was
-checked on Linux, including a real write (a test channel, zone, contacts, RX group list and boot text added, removed
-and the backup restored, ending byte for byte as it began); 0.5.4 changes only the width of one box on the screen, 0.5.5 how blocked P25 systems are shown and written, 0.5.6 lets one codeplug be written to several radios in a row
-(not tried on a radio), and 0.5.7 settles the port after opening it, so a radio that loses the first reply still reads (checked
-on an AT-D578UV III PLUS), and 0.5.8 adds moving a channel up or down and picking its zones on its form (tried on Windows) and lets Windows read and write an AnyTone AT-D578UV III PLUS (AT32 version) (checked, and the DM-32UV on Windows too). Windows was not checked again for 0.5.3 to 0.5.7; 0.5.8 was checked on Windows 11.
+**Tested on two radios:** the Baofeng DM-32UV and the AnyTone AT-D578UV III PLUS (AT32 version, on RadioFoundry's bring-up
+build). Other RadioFoundry radios may work, since RadioFoundry's spec says the protocol and the image layout are shared; see
+[Adding a radio](docs/adding-a-radio.md).
+
+| System | What was checked |
+|---|---|
+| Linux | Both radios, read and write. Each write test ended with the backup restored and the radio byte for byte as it began (0.6.0) |
+| Windows 11 | Both radios, read and write (0.5.8; later versions not checked again) |
+| macOS | See [Download](#download) |
 
 ## What you should know
 
@@ -33,12 +35,48 @@ each release's notes say which RadioFoundry commit it matches (0.6.0: `dd35ee19e
 
 ## What it does
 
-- Reads a radio's codeplug over its programming cable or USB (the fast codeplug protocol), in under a second.
-- Moves a channel up or down (zones and fallbacks follow its new number) and puts it in zones from its own form;
-  neither is in the web editor.
-- Edits channels, zones, contacts, RX group lists and the general settings (including the settings area: ARS server, IP gateway, tones and signaling tones), P25 and NXDN conventional channels (mode, NAC or RAN, squelch, rate, an NXDN channel's system and transmit key), YSF channels (TX and RX DG-ID, DN or VW voice) and the P25 and NXDN unit IDs and the YSF callsign, P25 trunked systems (identity, sites, control channels, channel plan; listen only until you turn the transmit side on), DMR Tier III systems (network, options, fixed plan, channels, key) NXDN conventional systems (scrambler keys, shown only when asked) with channels on them, and DMR AES-256 channels and systems (a PI key ID per channel; the AES keys, shown only when asked, each started random or filled by Generate), the recommended ham P25 and Tier III systems from a site's control channel, Accept Invalid CRC, a DMR channel's single frequency repeater settings (role, framing, inbound timeslot, hang time, color code), a channel's talker alias, beeps, power saving, roaming site and fixed location, names in Chinese (three bytes a character), DTMF contacts and APRS configurations, a filter box over each table, sorting by a click on a column's heading, with undo, a Problems list (the web editor's
-  checks) and the web editor's look, light or dark. On a receive-only channel the transmit fields are grayed; tone
-  fields have a searchable list of the CTCSS tones and DCS codes, and the TX timeout is a list.
+Items marked **(new)** are in the source here and not yet in the 0.6.0 download.
+
+**Reading and writing**
+
+- Reads a radio's codeplug over its programming cable or USB (the fast codeplug protocol), in under a second. A Stop button
+  ends a read **(new)**.
+- Writes safely: a list of what will change, a backup of the radio's codeplug first, only the changed blocks, a refusal if the
+  radio changed since it was read, and a read-back check. A backup never replaces another one **(new)**.
+- Puts one codeplug into several radios. A box in the write window keeps each radio's own name, DMR ID, P25 and NXDN unit IDs
+  and boot text **(new)**.
+- Proposes file names with the date and time, and exports CSV tables into a new folder each time, so nothing is overwritten
+  **(new)**.
+
+**Editing**
+
+- Channels, zones, contacts, RX group lists, DTMF contacts, APRS configurations and the general settings (ARS server, IP
+  gateway, tones and signaling tones), with undo.
+- Tables with Duplicate and Bulk Edit, a filter box **(new)** and sorting by a click on a column's heading **(new)**.
+- A DMR channel's single frequency repeater settings, talker alias and beeps, and a channel's power saving, roaming site and
+  fixed location **(new)**.
+- A Problems list with the web editor's checks. On a receive-only channel the transmit fields are grayed; tone fields have a
+  searchable list of the CTCSS tones and DCS codes.
+- Moves a channel up or down (zones and fallbacks follow its new number) and puts it in zones from its own form; the zones on
+  the form are not in the web editor.
+- Names in Chinese (three bytes a character), drawn with a font of the system **(new)**.
+- The web editor's look, light or dark.
+
+**Digital modes**
+
+| Mode | What is edited |
+|---|---|
+| P25 and NXDN conventional | NAC or RAN, squelch, rate, an NXDN channel's system and transmit key, the unit IDs |
+| YSF **(new)** | TX and RX DG-ID, DN or VW voice, the callsign. Not yet written to a radio |
+| P25 trunked | Identity, sites, control channels, channel plan. Listen only until you turn the transmit side on |
+| DMR Tier III | Network, options, fixed plan, channels, key |
+| NXDN conventional systems | Scrambler keys, shown only when asked |
+| DMR AES-256 | A PI key ID per channel; the keys, shown only when asked, each started random or filled by Generate |
+
+The recommended ham P25 and Tier III systems can be added from a site's control channel.
+
+**DMR ID database**
+
 - Builds the DMR ID database from a RadioID `user.csv` (downloaded here on a button, fetched for a few regions through RadioID's API, or opened from a file; the choices are kept in `~/RadioFoundry-CPS/id-database-settings.json`, never the API key; regions, call
   sign prefixes, name templates), or adds those users as contacts; the database is sent in its own step after the
   codeplug. The download is the only network use: one request to radioid.net, and only when you press the button. A
@@ -47,11 +85,29 @@ each release's notes say which RadioFoundry commit it matches (0.6.0: `dd35ee19e
   On a radio whose firmware takes patch blocks, a refresh sends only what changed since the last database written: the
   editor keeps a copy of it in `~/RadioFoundry-CPS/iddb-cache-*.bin` (public RadioID data, a megabyte or two; delete it any
   time), and uses a block of it only where its checksum is the radio's.
-- Writes to the radio safely: a list of what will change, a backup of the radio's codeplug first, only the changed
-  blocks, a refusal if the radio changed since it was read, and a read-back check. A codeplug from a file can go into
-  several radios: a box in the write window keeps each radio's own name, DMR ID, P25 and NXDN unit IDs and boot text.
-- Imports a stock DM-32UV backup (the web installer's `.zip`), a stock TYT-family codeplug (the MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt` file; checked against the web editor on made-up files, not yet on a real radio's), qdmr YAML codeplugs, CHIRP CSV or a Baofeng UV-5R CHIRP image (`.img`; channels only), and CSV tables; exports qdmr YAML, CSV tables and CHIRP CSV. A qdmr file carries the systems and channel modes in a `radioFoundry` block that qdmr ignores (keys are never written).
-  CSV, CHIRP and qdmr files are the web editor's: they work in both editors.
+
+**Import and export**
+
+| Format | Import | Export |
+|---|---|---|
+| CSV tables | yes, also saved in GBK or Windows-1252, and with "Analog" or "Digital" as the mode **(new)** | yes |
+| CHIRP CSV | yes, channels only; an air band channel is receive only | yes |
+| qdmr YAML | yes | yes |
+| Baofeng UV-5R CHIRP image (`.img`) | yes, channels only | no |
+| Stock DM-32UV backup (the web installer's `.zip`) | yes | no |
+| Stock TYT-family codeplug (MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt`) | yes; checked on made-up files, not on a real radio's | no |
+
+CSV, CHIRP and qdmr files work in both editors. A qdmr file carries the systems and channel modes in a `radioFoundry` block
+that qdmr ignores (keys are never written).
+
+### Not here yet
+
+The web editor also has these:
+
+- A Renumber button that closes the gaps in a table's numbers.
+- A `codeplug.bin` for TFTP.
+- An APRS configuration on a channel of a mode other than FM and plain DMR.
+- Sorting on the Zones, RX Group Lists and APRS tabs.
 
 ## Screenshots
 
