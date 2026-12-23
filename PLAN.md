@@ -2,9 +2,9 @@
 
 ## Goal
 
-A native editor for RadioFoundry radios: a Windows 11 (x86-64) `.exe` and a Linux program, all Rust, no browser. It stays
-at parity with RadioFoundry's web Codeplug Editor (`site/static/js/codeplug/` in the RadioFoundry repository) and follows
-the specs in its `docs/spec/`. First radio: the DM-32UV.
+The Unofficial RadioFoundry CPS, a native editor for RadioFoundry radios: a Windows 11 (x86-64) `.exe` and a Linux
+program, all Rust, no browser. It stays at parity with RadioFoundry's web Codeplug Editor (`site/static/js/codeplug/` in
+the RadioFoundry repository) and follows the specs in its `docs/spec/`. First radio: the DM-32UV.
 
 ## Status
 

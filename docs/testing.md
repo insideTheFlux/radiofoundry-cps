@@ -1,4 +1,4 @@
-# Testing
+# Testing the Unofficial RadioFoundry CPS
 
 `cargo test --workspace` runs the unit tests on synthetic images. No radio and no personal data are needed.
 
