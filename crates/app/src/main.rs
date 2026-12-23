@@ -9,6 +9,7 @@ mod cli;
 mod contacts;
 mod doc;
 mod download;
+mod drafts;
 mod radioid_api;
 mod exchange;
 mod general;
@@ -88,7 +89,13 @@ struct App {
     show_problems: bool,
     notice: Option<(String, Vec<String>)>,
     /// Asking whether to throw away unsaved edits for a new codeplug.
-    confirm_new: bool,
+    /// What was asked for that would replace unsaved edits, while the person is asked about it.
+    confirm_replace: Option<Replace>,
+    /// Unsaved work kept across a restart; none in the tests and when its folder can't be written.
+    drafts: Option<drafts::Drafts>,
+    /// Unsaved work of an earlier run, offered at start, and the one whose Delete was pressed once.
+    found: Vec<drafts::Found>,
+    delete_found: Option<usize>,
     /// Asking whether a saved image may carry the codeplug's secret keys: how many it holds.
     /// The number of secret keys, and whether the file is a `codeplug.bin` for USB network mode.
     confirm_keys: Option<(usize, bool)>,
@@ -98,6 +105,14 @@ struct App {
     chooser: Option<(Choose, Receiver<Vec<PathBuf>>)>,
     /// The window's context, for the chooser's thread to repaint it.
     ctx: Option<egui::Context>,
+}
+
+/// What replaces the open codeplug.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Replace {
+    New,
+    Open,
+    Read,
 }
 
 /// What a file chooser that is open is for.
@@ -159,7 +174,10 @@ impl App {
             doc_serial: 0,
             show_problems: true,
             notice: None,
-            confirm_new: false,
+            confirm_replace: None,
+            drafts: None,
+            found: Vec::new(),
+            delete_found: None,
             tables: bulkui::Tables::default(),
             confirm_keys: None,
             banner: None,
@@ -259,14 +277,102 @@ impl App {
         self.status = "A new, empty codeplug.".into();
     }
 
-    fn ask_new(&mut self) {
-        let unsaved = self.doc.as_mut().is_some_and(|d| d.unsaved());
-        if unsaved {
-            self.confirm_new = true;
+    /// Starts a new codeplug, opens a file or reads the radio, after a question when that throws away unsaved edits.
+    fn ask_replace(&mut self, what: Replace, ctx: &egui::Context) {
+        if self.doc.as_mut().is_some_and(|d| d.unsaved()) {
+            self.confirm_replace = Some(what);
         } else {
-            self.new_codeplug();
+            self.replace(what, ctx);
         }
     }
+
+    fn replace(&mut self, what: Replace, ctx: &egui::Context) {
+        match what {
+            Replace::New => self.new_codeplug(),
+            Replace::Open => self.open_dialog(),
+            Replace::Read => self.start_read(ctx),
+        }
+    }
+
+    /// Finds the unsaved work earlier runs left, and keeps this one's from now on.
+    fn use_drafts(&mut self, dir: PathBuf) {
+        self.drafts = drafts::Drafts::open(dir);
+        self.found = self.drafts.as_ref().map_or_else(Vec::new, drafts::Drafts::found);
+    }
+
+    fn restore(&mut self, i: usize) {
+        match self.found[i].restore() {
+            Ok(mut d) => {
+                let found = self.found.remove(i);
+                self.status = format!("Restored the unsaved work, kept {}.", found.age());
+                self.doc_serial += 1;
+                self.zone = 0;
+                // the old copy goes only once this run has its own
+                let kept = self.drafts.as_mut().is_some_and(|k| k.keep(&mut d, self.doc_serial).is_ok());
+                self.doc = Some(d);
+                if kept {
+                    found.delete();
+                }
+                self.found.clear();
+            }
+            Err(e) => self.status = e,
+        }
+    }
+
+    fn found_dialog(&mut self, ui: &mut egui::Ui) {
+        if self.found.is_empty() {
+            return;
+        }
+        let (mut restore, mut delete, mut later) = (None, None, false);
+        let m = egui::Modal::new(egui::Id::unique("found_drafts")).show(ui.ctx(), |ui| {
+            ui.set_width(520.0);
+            ui.heading("Unsaved work was found");
+            ui.add_space(6.0);
+            ui.label("The program was closed or stopped before these edits were saved to a file or written to a radio.");
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for (i, f) in self.found.iter().enumerate() {
+                    ui.strong(std::path::Path::new(&f.source).file_name().map_or(f.source.clone(), |n| n.to_string_lossy().into_owned()));
+                    ui.label(format!("{}: {}", f.age(), f.what));
+                    ui.horizontal(|ui| {
+                        if ui.add(theme::primary(ui, "Restore", 15.0)).clicked() {
+                            restore = Some(i);
+                        }
+                        let sure = self.delete_found == Some(i);
+                        if ui.button(if sure { "Yes, delete it for good" } else { "Delete" }).clicked() {
+                            if sure {
+                                delete = Some(i);
+                            } else {
+                                self.delete_found = Some(i);
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                }
+            });
+            if ui.button("Not now").on_hover_text("Asks again at the next start").clicked() {
+                later = true;
+            }
+        });
+        if let Some(i) = restore {
+            self.delete_found = None;
+            self.restore(i);
+        } else if let Some(i) = delete {
+            self.delete_found = None;
+            self.found.remove(i).delete();
+        } else if later || m.should_close() {
+            self.found.clear();
+        }
+    }
+
+    /// Keeps a copy of unsaved edits (`drafts`).
+    fn keep_draft(&mut self, ctx: &egui::Context) {
+        let Some(k) = &mut self.drafts else { return };
+        if let Err(e) = k.follow(self.doc.as_mut(), self.doc_serial, ctx) {
+            self.status = e;
+        }
+    }
+
 
     /// Opens a file chooser without blocking the window; `chosen` takes its answer.
     fn pick(&mut self, what: Choose, run: impl FnOnce(rfd::FileDialog) -> Vec<PathBuf> + Send + 'static) {
@@ -575,7 +681,7 @@ impl App {
                 .add_enabled(!busy && !self.port.is_empty(), read)
                 .clicked()
             {
-                self.start_read(&ui.ctx().clone());
+                self.ask_replace(Replace::Read, &ui.ctx().clone());
             }
             let errors = problems::error_count(&self.problems);
             let dirty = self.doc.as_mut().is_some_and(|d| d.dirty() || d.from_file || d.iddb_pending);
@@ -606,10 +712,10 @@ impl App {
         // File and edit buttons on a row of their own, so a window resize never splits them from each other
         ui.horizontal_wrapped(|ui| {
             if ui.button("New").clicked() {
-                self.ask_new();
+                self.ask_replace(Replace::New, &ui.ctx().clone());
             }
             if ui.button("Open image…").clicked() {
-                self.open_dialog();
+                self.ask_replace(Replace::Open, &ui.ctx().clone());
             }
             if ui
                 .add_enabled(self.doc.is_some(), egui::Button::new("Save image…"))
@@ -759,7 +865,20 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let (Some(k), Some(d)) = (&mut self.drafts, &mut self.doc) {
+            let _ = k.keep(d, self.doc_serial);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+        self.keep_draft(&ui.ctx().clone());
+    }
+}
+
+impl App {
+    fn draw(&mut self, ui: &mut egui::Ui) {
         // egui leaves its root window node unnamed; a screen reader then announces an empty window
         ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |n| n.set_label("RadioFoundry CPS"));
         self.ctx = Some(ui.ctx().clone());
@@ -831,16 +950,21 @@ impl eframe::App for App {
                 self.save_or_tftp(with, tftp);
             }
         }
-        if self.confirm_new {
+        if let Some(what) = self.confirm_replace {
             let (mut go, mut cancel) = (false, false);
-            let m = egui::Modal::new(egui::Id::unique("confirm_new")).show(ui.ctx(), |ui| {
+            let (title, by, yes) = match what {
+                Replace::New => ("Start a new codeplug?", "A new codeplug replaces it.", "Start new"),
+                Replace::Open => ("Open another codeplug?", "The file you open replaces it.", "Open another"),
+                Replace::Read => ("Read from the radio?", "The radio's codeplug replaces it.", "Read"),
+            };
+            let m = egui::Modal::new(egui::Id::unique("confirm_replace")).show(ui.ctx(), |ui| {
                 ui.set_width(440.0);
-                ui.heading("Start a new codeplug?");
+                ui.heading(title);
                 ui.add_space(6.0);
-                ui.label("The edits in this codeplug have not been saved to a file or written to the radio. A new codeplug replaces it.");
+                ui.label(format!("The edits in this codeplug have not been saved to a file or written to the radio. {by}"));
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.add(theme::primary(ui, "Start new", 15.0)).clicked() {
+                    if ui.add(theme::primary(ui, yes, 15.0)).clicked() {
                         go = true;
                     }
                     if ui.button("Cancel").clicked() {
@@ -848,13 +972,14 @@ impl eframe::App for App {
                     }
                 });
             });
-            if go {
-                self.new_codeplug();
-            }
             if go || cancel || m.should_close() {
-                self.confirm_new = false;
+                self.confirm_replace = None;
+            }
+            if go {
+                self.replace(what, &ui.ctx().clone());
             }
         }
+        self.found_dialog(ui);
         let ctx = ui.ctx().clone();
         let port = self.port.clone();
         if let Some(msg) = self.flow.show(&ctx, &port, self.doc.as_mut()) {
@@ -1206,6 +1331,7 @@ fn main() -> eframe::Result<()> {
             theme::load_cjk_fallback(&cc.egui_ctx);
             let mut app = App::new();
             app.iddb.keep_choices_in(worker::data_dir().join("id-database-settings.json"));
+            app.use_drafts(worker::data_dir().join("drafts"));
             // `rfcps file.bin` opens that image at start.
             if let Some(path) = std::env::args_os().nth(1) {
                 match std::fs::read(&path) {

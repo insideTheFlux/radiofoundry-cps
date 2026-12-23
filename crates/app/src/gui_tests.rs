@@ -442,18 +442,80 @@ fn disabled_by_prefix(h: &H, prefix: &str) -> bool {
 #[test]
 fn new_asks_before_it_throws_away_edits() {
     let mut h = harness_with_doc();
-    h.state_mut().confirm_new = true;
+    h.state_mut().confirm_replace = Some(Replace::New);
     h.run();
     h.get_by_label("Start a new codeplug?");
     click(&mut h, "Cancel");
-    assert!(!h.state().confirm_new);
+    assert!(h.state().confirm_replace.is_none());
     assert!(h.state().doc.is_some());
 
-    h.state_mut().confirm_new = true;
+    h.state_mut().confirm_replace = Some(Replace::New);
     h.run();
     click(&mut h, "Start new");
-    assert!(!h.state().confirm_new);
+    assert!(h.state().confirm_replace.is_none());
     assert_eq!(h.state().doc.as_ref().unwrap().source, "new codeplug");
+}
+
+#[test]
+fn open_and_read_ask_before_they_throw_away_edits() {
+    let mut app = App::with_ports(vec![PortInfo { name: "/dev/none".into(), description: "x".into(), usb: true, likely: true }]);
+    app.port = "/dev/none".into();
+    app.new_codeplug();
+    let mut h = harness_with(app);
+    h.state_mut().tab = Tab::Channels;
+    h.run();
+    click(&mut h, "Add channel");
+    for (button, title) in [("Open image…", "Open another codeplug?"), ("Read from radio", "Read from the radio?"), ("New", "Start a new codeplug?")] {
+        click(&mut h, button);
+        h.get_by_label(title);
+        click(&mut h, "Cancel");
+        assert_eq!(h.state().doc.as_ref().unwrap().cp.channels.len(), 1);
+        assert!(h.state().reading.is_none() && h.state().chooser.is_none());
+    }
+}
+
+#[test]
+fn unsaved_work_is_offered_at_the_next_start() {
+    let dir = std::env::temp_dir().join(format!("rfcps-gui-drafts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let start = || {
+        let mut app = App::with_ports(Vec::new());
+        app.use_drafts(dir.clone());
+        app
+    };
+    let mut app = start();
+    app.new_codeplug();
+    let mut h = harness_with(app);
+    h.state_mut().tab = Tab::Channels;
+    h.run();
+    click(&mut h, "Add channel");
+    // the window is closed: the copy is written then, if it wasn't yet
+    eframe::App::on_exit(h.state_mut(), None);
+    drop(h);
+
+    // not now: it is still there next time
+    let mut h = harness_with(start());
+    h.get_by_label("Unsaved work was found");
+    h.get_by_label("just now: 1 channels, 0 zones, 0 contacts");
+    click(&mut h, "Not now");
+    assert!(h.query_by_label("Unsaved work was found").is_none() && h.state().doc.is_none());
+    drop(h);
+
+    let mut h = harness_with(start());
+    click(&mut h, "Restore");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(d.cp.channels.len() == 1 && d.unsaved() && d.from_file);
+    drop(h);
+
+    // restored and closed again with no new edit: still not lost. Then deleted, which takes two clicks
+    let mut h = harness_with(start());
+    click(&mut h, "Delete");
+    h.get_by_label("Unsaved work was found");
+    click(&mut h, "Yes, delete it for good");
+    assert!(h.query_by_label("Unsaved work was found").is_none());
+    drop(h);
+    assert!(start().found.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

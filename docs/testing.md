@@ -52,6 +52,9 @@ The single frequency repeater settings of a DMR channel are covered too: each dr
 bytes, clearing the check box hides them and keeps them, and a role this editor has no name for is shown and kept.
 So are a channel's talker alias, beeps, power saving, roaming site and fixed location, each shown only on the channels it applies to.
 
+Unsaved work kept across a restart is covered in `drafts.rs` (a draft of a program that is gone is offered, another window's is
+not, a damaged one is left alone) and through the app: closed with an edit, started again, Not now, Restore and Delete.
+
 The filter box is covered as well: which rows it shows, a row that stays until the filter changes, edits and Pick all with rows
 hidden, and that Delete does not act on a contact the filter hides. Delete, Move up and down, Move to and Renumber are covered on
 the checked rows, with the question before several are deleted, and `order_js.mjs` compares whole images with the web
