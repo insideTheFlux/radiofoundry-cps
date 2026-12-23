@@ -299,7 +299,7 @@ impl App {
                 let Some(doc) = &self.doc else { return };
                 let (title, r) = match what {
                     Choose::ExportQdmr => ("Export qdmr codeplug", exchange::export_qdmr_file(&doc.cp, &first)),
-                    Choose::ExportCsv => ("Export CSV tables", exchange::export_csv_folder(&doc.cp, &first)),
+                    Choose::ExportCsv => ("Export CSV tables", exchange::export_csv_folder(&doc.cp, &first, &worker::dated_name(&doc.source, &worker::stamp(), "-csv"))),
                     _ => ("Export CHIRP CSV", exchange::export_chirp_file(&doc.cp, &first)),
                 };
                 self.finish_export(title, r);
@@ -335,9 +335,15 @@ impl App {
         }
     }
 
+    /// The file name a save proposes (`worker::dated_name`).
+    fn dated_name(&self, end: &str) -> String {
+        worker::dated_name(self.doc.as_ref().map_or("", |d| d.source.as_str()), &worker::stamp(), end)
+    }
+
     fn save_dialog(&mut self, include_keys: bool) {
-        self.pick(Choose::Save(include_keys), |d| {
-            d.add_filter("Codeplug image", &["bin"]).set_file_name("codeplug.bin").save_file().into_iter().collect()
+        let name = self.dated_name(".bin");
+        self.pick(Choose::Save(include_keys), move |d| {
+            d.add_filter("Codeplug image", &["bin"]).set_file_name(name).save_file().into_iter().collect()
         });
     }
 
@@ -405,7 +411,7 @@ impl App {
         if self.doc.is_none() {
             return;
         }
-        let name = format!("codeplug-{}.yaml", worker::stamp());
+        let name = self.dated_name(".yaml");
         self.pick(Choose::ExportQdmr, move |d| {
             d.add_filter("qdmr codeplug", &["yaml"]).set_file_name(name).save_file().into_iter().collect()
         });
@@ -432,7 +438,7 @@ impl App {
             return;
         }
         self.pick(Choose::ExportCsv, |d| {
-            d.set_title("Choose a folder for the CSV files").pick_folder().into_iter().collect()
+            d.set_title("Choose where to make the folder of CSV files").pick_folder().into_iter().collect()
         });
     }
 
@@ -440,8 +446,9 @@ impl App {
         if self.doc.is_none() {
             return;
         }
-        self.pick(Choose::ExportChirp, |d| {
-            d.add_filter("CHIRP CSV", &["csv"]).set_file_name("channels-chirp.csv").save_file().into_iter().collect()
+        let name = self.dated_name("-chirp.csv");
+        self.pick(Choose::ExportChirp, move |d| {
+            d.add_filter("CHIRP CSV", &["csv"]).set_file_name(name).save_file().into_iter().collect()
         });
     }
 

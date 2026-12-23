@@ -91,6 +91,22 @@ pub fn backup_dir() -> std::path::PathBuf {
     data_dir().join("backups")
 }
 
+/// Saves a backup as `<name>.bin` in `dir`, or `<name>-2.bin` and so on when that is taken: a backup never replaces
+/// another one, also with two writes in the same second. Returns the file it made.
+fn save_backup(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    let mut n = 1;
+    loop {
+        let path = dir.join(if n == 1 { format!("{name}.bin") } else { format!("{name}-{n}.bin") });
+        // create_new fails on a file that exists, so two running copies of the program can't pick the same name
+        match std::fs::File::create_new(&path).and_then(|mut f| f.write_all(bytes)) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(format!("could not save the backup {}: {e}", path.display())),
+        }
+    }
+}
+
 /// UTC date and time as `YYYYMMDD-HHMMSS`, for file names.
 pub fn stamp() -> String {
     let secs = std::time::SystemTime::now()
@@ -113,6 +129,27 @@ pub fn stamp() -> String {
         rem % 3600 / 60,
         rem % 60
     )
+}
+
+/// The file name a save proposes: the name of the image file that is open (`source`), or "codeplug" for one that came from
+/// a radio or is new, then the date and time, so a save doesn't land on an older one. A date an earlier save put at the
+/// end, here or in the web editor, is replaced.
+pub fn dated_name(source: &str, stamp: &str, end: &str) -> String {
+    let path = std::path::Path::new(source);
+    let is_image = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin"));
+    let stem = path.file_stem().filter(|_| is_image).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let mut name = stem.as_str();
+    // YYYYMMDD-HHMMSS, and the web editor's YYYY-MM-DD-HHMM
+    for date in ["-00000000-000000", "-0000-00-00-0000"] {
+        let at = name.len().saturating_sub(date.len());
+        let dated = name.is_char_boundary(at)
+            && name.len() >= date.len()
+            && name[at..].bytes().zip(date.bytes()).all(|(c, d)| if d == b'0' { c.is_ascii_digit() } else { c == d });
+        if dated {
+            name = &name[..at];
+        }
+    }
+    format!("{}-{stamp}{end}", if name.is_empty() { "codeplug" } else { name })
 }
 
 /// The ID database goes in a session of its own after the codeplug (iddb-compact.md 4.3). It is not part of the backup:
@@ -224,9 +261,7 @@ pub fn write_radio(
                 .next()
                 .unwrap_or("radio")
                 .to_string();
-            let backup = dir.join(format!("codeplug-{}-{name}.bin", stamp()));
-            std::fs::write(&backup, current.bytes())
-                .map_err(|e| format!("could not save the backup {}: {e}", backup.display()))?;
+            let backup = save_backup(&dir, &format!("codeplug-{}-{name}", stamp()), current.bytes())?;
             say(WriteMsg::Phase("Writing to the radio…".into()));
             let report = radio
                 .write_image(basis, &image, &mut |d, t| say(WriteMsg::Progress(d, t)))
@@ -256,6 +291,39 @@ mod tests {
     use rfcps_core::iddb::{self, Options, Record};
     use rfcps_core::Image;
     use rfcps_link::{fake::FakeRadio, Radio};
+
+    #[test]
+    fn a_save_proposes_the_open_files_name_with_a_new_date() {
+        let name = |source| super::dated_name(source, "20261222-101500", ".bin");
+        // not from an image file
+        for source in ["", "new codeplug", "radio on /dev/ttyUSB0", "radio on COM3", "CSV import"] {
+            assert_eq!(name(source), "codeplug-20261222-101500.bin", "{source:?}");
+        }
+        assert_eq!(name("/home/u/Club radios.bin"), "Club radios-20261222-101500.bin");
+        // an earlier save's date goes, this editor's or the web editor's; other digits stay
+        assert_eq!(name("/home/u/club-20261221-235959.BIN"), "club-20261222-101500.bin");
+        assert_eq!(name("dm32-codeplug-2026-12-21-2359.bin"), "dm32-codeplug-20261222-101500.bin");
+        assert_eq!(name("-20261221-235959.bin"), "codeplug-20261222-101500.bin");
+        assert_eq!(name("field day 2026.bin"), "field day 2026-20261222-101500.bin");
+        assert_eq!(name("\u{4e2d}\u{7ee7}\u{53f0}\u{4e2d}\u{7ee7}\u{53f0}.bin"), "\u{4e2d}\u{7ee7}\u{53f0}\u{4e2d}\u{7ee7}\u{53f0}-20261222-101500.bin");
+        assert_eq!(super::dated_name("a.bin", "20261222-101500", "-chirp.csv"), "a-20261222-101500-chirp.csv");
+    }
+
+    #[test]
+    fn a_backup_never_replaces_another() {
+        let dir = std::env::temp_dir().join(format!("rfcps-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = "codeplug-20261222-101500-ttyUSB0";
+        for (bytes, file) in [(b"one", ""), (b"two", "-2"), (b"thr", "-3")] {
+            assert_eq!(super::save_backup(&dir, name, bytes).unwrap(), dir.join(format!("{name}{file}.bin")));
+        }
+        assert_eq!(std::fs::read(dir.join(format!("{name}.bin"))).unwrap(), b"one");
+        assert_eq!(std::fs::read(dir.join(format!("{name}-2.bin"))).unwrap(), b"two");
+        // a folder that isn't there is an error, not another try
+        assert!(super::save_backup(&dir.join("gone"), name, b"x").unwrap_err().contains("could not save the backup"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn compact_image() -> Image {
         let recs: Vec<Record> = (1..=200).map(|i| Record { id: 5000 + i, text: format!("K{i}ABC Name {i}") }).collect();
