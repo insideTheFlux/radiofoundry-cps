@@ -10,43 +10,48 @@ This version is level with the web Codeplug Editor as of RadioFoundry `d7e27d9a0
 prepare the storage of a radio that comes straight from its original firmware. The comparison tests (35 tests, 3 x 100
 random-edit cases, 0 mismatches) pass against it.
 
+The numbers link to the RadioFoundry pull requests that brought the same thing to the web editor. Entries without a
+number are this editor's own.
+
 ### Fixed
 
 - **The names in a radio's DMR ID database could be erased.** A read took only the database's header, and a second write
   in a row sent that header back as if it were the database, to the same radio or to the next one. Channels, zones,
   contacts and settings were not affected. If it happened to you, build the database again on the ID Database tab: the
   backups don't hold it.
-- **A renumbered system** keeps its traffic keys and its Tier III records.
+- **A renumbered system** keeps its traffic keys ([#1890]) and its Tier III records ([#1998]).
 - **A backup never replaces another one.** Two writes within one second used the same file name.
 - **Signaling tones:** the frequency boxes are wide enough for four digits (1400 was shown as 14).
-- **CSV and CHIRP files** saved in GBK or Windows-1252 are read, and "Analog" and "Digital" work as a CSV file's mode.
-- **CHIRP import:** a channel in the air band is receive only with no tone, whatever its mode.
-- **Problems list:** a missing TX contact is a warning only when PTT would fall back to talkgroup 9.
+- **CSV and CHIRP files** saved in GBK or Windows-1252 are read ([#2049], [#2180]). "Analog" and "Digital" work as a CSV
+  file's mode ([#2122]), and a new channel whose mode can't be read is skipped, not added as FM ([#2093]).
+- **CHIRP import:** a channel in the air band is receive only with no tone, whatever its mode ([#1772]).
+- **Problems list:** a missing TX contact is a warning only when PTT would fall back to talkgroup 9 ([#2141]).
 
 ### Added
 
-- **The DMR ID database is read with the codeplug.** It asks first when that takes 20 seconds or more.
-- **Unsaved work is kept** when the window is closed or the program or computer stops, and offered at the next start.
-  The copy holds the codeplug's secret keys; your account alone can read it, and it goes once you save or write. New,
-  Open and Read ask before they replace unsaved edits.
-- **One codeplug into several radios:** a box in the write window keeps each radio's own name, DMR ID, P25 and NXDN unit
-  IDs and boot text.
-- **A Stop button** on reading.
-- **Tables:** a filter box, and sorting by a click on a heading, on the side lists too. Sorting changes only what you see.
+- **The DMR ID database is read with the codeplug.** It asks first when that takes 20 seconds or more ([#283]).
+- **Unsaved work is kept** when the window is closed or the program or computer stops, and offered at the next start
+  ([#86]). The copy holds the codeplug's secret keys; your account alone can read it, and it goes once you save or
+  write. New, Open and Read ask before they replace unsaved edits.
+- **One codeplug into several radios:** a box in the write window keeps each radio's own name, DMR ID and boot text
+  ([#280]), and its P25 and NXDN unit IDs ([#2165]).
+- **A Stop button** on reading ([#86]).
+- **Tables:** a filter box, and sorting by a click on a heading, on the side lists too ([#86]). Sorting changes only what
+  you see.
 - **Delete, Move up, Move down, Move to a number and Renumber** on every table, for all of the checked rows. What names a
-  moved record follows it.
+  moved record follows it ([#86]; Move to a number: [#2164]).
 - **Channel settings:** single frequency repeater, talker alias, beeps, power saving, roaming site and fixed location, and
-  an APRS configuration in any mode.
-- **YSF channels:** TX and RX DG-ID, DN or VW voice, and the callsign.
-- **Play** for the signaling tones, on the computer's speaker.
-- **CSV:** the open table alone, or all tables in one `.zip`.
-- **`codeplug.bin`** for a radio in USB network mode.
+  an APRS configuration in any mode ([#86]).
+- **YSF channels:** TX and RX DG-ID, DN or VW voice, and the callsign ([#1358]).
+- **Play** for the signaling tones, on the computer's speaker ([#599]).
+- **CSV:** the open table alone, or all tables in one `.zip` ([#86]).
+- **`codeplug.bin`** for a radio in USB network mode ([#86]).
 - **Names in Chinese** are drawn, with a font of the system.
-- **The General tab** shows the radio that was read last.
+- **The General tab** shows the radio that was read last ([#86]).
 
 ### Changed
 
-- **File names** carry the date and time, and each CSV export goes into a new folder, so nothing is overwritten.
+- **File names** carry the date and time ([#474]), and each CSV export goes into a new folder, so nothing is overwritten.
 - **The name in the documents** is now the Unofficial RadioFoundry CPS. The program and its files keep their names.
 
 ### What was tested
@@ -62,6 +67,23 @@ random-edit cases, 0 mismatches) pass against it.
 - **Apple Silicon:** built, and the tests pass on an Apple Silicon runner. Nobody has tried this version on one yet.
 - **After those tests** only one thing changed in the program: how it guesses the encoding of a CSV or CHIRP file that is
   not in UTF-8. It is checked against the web editor, not by hand.
+
+[#86]: https://github.com/RadioFoundry/RadioFoundry/issues/86
+[#280]: https://github.com/RadioFoundry/RadioFoundry/pull/280
+[#283]: https://github.com/RadioFoundry/RadioFoundry/pull/283
+[#474]: https://github.com/RadioFoundry/RadioFoundry/pull/474
+[#599]: https://github.com/RadioFoundry/RadioFoundry/pull/599
+[#1358]: https://github.com/RadioFoundry/RadioFoundry/pull/1358
+[#1772]: https://github.com/RadioFoundry/RadioFoundry/pull/1772
+[#1890]: https://github.com/RadioFoundry/RadioFoundry/pull/1890
+[#1998]: https://github.com/RadioFoundry/RadioFoundry/pull/1998
+[#2049]: https://github.com/RadioFoundry/RadioFoundry/pull/2049
+[#2093]: https://github.com/RadioFoundry/RadioFoundry/pull/2093
+[#2122]: https://github.com/RadioFoundry/RadioFoundry/pull/2122
+[#2141]: https://github.com/RadioFoundry/RadioFoundry/pull/2141
+[#2164]: https://github.com/RadioFoundry/RadioFoundry/pull/2164
+[#2165]: https://github.com/RadioFoundry/RadioFoundry/pull/2165
+[#2180]: https://github.com/RadioFoundry/RadioFoundry/pull/2180
 
 ## 0.6.0
 
