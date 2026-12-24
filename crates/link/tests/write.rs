@@ -531,6 +531,57 @@ fn dtmf_contacts_and_aprs_configurations_write_only_their_blocks_and_delete_clea
     assert!(now.dtmf_contacts.is_empty() && now.aprs.is_empty());
 }
 
+/// Any one message of a write may get lost, on its way to the radio or back: the write goes through, and says so. On a radio
+/// that writes each block as it ends, on one that stages them, and with blocks sent as patches.
+#[test]
+fn a_write_survives_the_loss_of_any_one_message() {
+    let base = image();
+    let mut cp = Codeplug::decode(&base);
+    cp.channels[1].name = "Renamed".into();
+    cp.general.radio_name = "N1CALL".into();
+    let edited = cp.encode(&base);
+    for (stage_max, patch_blocks) in [(0, false), (8, false), (0, true), (8, true)] {
+        // `lose` picks what the radio loses; returns how many messages there were
+        let write = |lose: &dyn Fn(&mut FakeRadio), what: &str| {
+            let mut f = FakeRadio::new(base.bytes());
+            (f.stage_max, f.patch_blocks) = (stage_max, patch_blocks);
+            lose(&mut f);
+            let mut radio = Radio::new(f);
+            radio.timeout = std::time::Duration::from_millis(10);
+            let report = radio.write_image(&base, &edited, &mut |_, _| {}).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(report.blocks, 2, "{what}");
+            let all = fake(&mut radio).requests;
+            assert_eq!((fake(&mut radio).drop_request, fake(&mut radio).drop_reply_to), (None, None), "{what}: it was lost");
+            assert!(radio.verify(&edited).unwrap().is_empty(), "{what}");
+            all
+        };
+        let all = write(&|_| {}, "nothing lost");
+        for lost in 1..=all {
+            let what = format!("message {lost} of {all}, staging {stage_max}, patches {patch_blocks}");
+            write(&|f| f.drop_request = Some(lost), &format!("{what}, to the radio"));
+            write(&|f| f.drop_reply_to = Some(lost), &format!("{what}, from the radio"));
+        }
+    }
+}
+
+/// The radio ends a write session 10 s after its last request, five times what a reply is waited for. When the reply to a
+/// block's END is lost, the block goes out again before that: else a radio without staging is left with half a codeplug.
+#[test]
+fn a_block_whose_end_is_not_answered_goes_out_again_in_the_same_session() {
+    let (radio, base, mut cp) = setup();
+    let mut f = radio.into_inner();
+    let timeout = std::time::Duration::from_millis(100);
+    (f.session_life, f.drop_next_end_reply) = (Some(timeout * 5), true);
+    let mut radio = Radio::new(f);
+    radio.timeout = timeout;
+    cp.channels[1].name = "Renamed".into();
+    cp.general.radio_name = "N1CALL".into();
+    let edited = cp.encode(&base);
+    let report = radio.write_image(&base, &edited, &mut |_, _| {}).unwrap();
+    assert_eq!((report.blocks, fake(&mut radio).written_blocks.len()), (2, 3), "the first block twice");
+    assert!(radio.verify(&edited).unwrap().is_empty());
+}
+
 /// A write on a fresh connection to a radio that loses the first reply: `settle` takes it, the write goes through.
 #[test]
 fn settle_takes_a_lost_first_reply_before_a_write() {

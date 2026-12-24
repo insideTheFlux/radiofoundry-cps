@@ -121,14 +121,36 @@ fn a_read_brings_the_id_database_header() {
     assert!(Codeplug::decode(&got).iddb.is_none());
 }
 
-/// The AT32 AT-D578UV loses the reply to the first request after its port opens: without `settle` the read fails.
+/// Any one message of a read may get lost, on its way to the radio or back: it is asked for again. The first one too, which
+/// the AT32 AT-D578UV loses after its port opens.
 #[test]
-fn a_lost_first_reply_fails_a_read_without_settle() {
+fn a_read_survives_the_loss_of_any_one_message() {
+    let base = image();
+    let mut plain = Radio::new(FakeRadio::new(base.bytes()));
+    plain.read_image(&mut |_, _| {}).unwrap();
+    let all = plain.port_mut().requests;
+    for lost in 1..=all {
+        for to_the_radio in [true, false] {
+            let mut fake = FakeRadio::new(base.bytes());
+            *(if to_the_radio { &mut fake.drop_request } else { &mut fake.drop_reply_to }) = Some(lost);
+            let mut radio = Radio::new(fake);
+            radio.timeout = std::time::Duration::from_millis(10);
+            let got = radio.read_image(&mut |_, _| {});
+            let got = got.unwrap_or_else(|e| panic!("message {lost} of {all}, to the radio: {to_the_radio}: {e}"));
+            assert_eq!(got.bytes(), base.bytes());
+        }
+    }
+}
+
+/// A radio that says nothing, not to the ping either, is not asked again: a wrong port is reported as soon as before.
+#[test]
+fn a_silent_radio_is_asked_only_once() {
     let mut fake = FakeRadio::new(image().bytes());
-    fake.drop_replies = 1;
+    fake.drop_replies = usize::MAX;
     let mut radio = Radio::new(fake);
-    radio.timeout = std::time::Duration::from_millis(100);
-    assert!(matches!(radio.read_image(&mut |_, _| {}), Err(LinkError::Timeout)));
+    radio.timeout = std::time::Duration::from_millis(20);
+    assert!(matches!(radio.codeplug_info(), Err(LinkError::Timeout)));
+    assert_eq!(radio.port_mut().requests, 2, "the request and the ping");
 }
 
 /// `settle` (what `open` does after opening the port) takes the lost reply, so the read that follows works.

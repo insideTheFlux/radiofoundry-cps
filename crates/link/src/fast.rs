@@ -123,10 +123,14 @@ fn rd32(d: &[u8], o: usize) -> u32 {
 }
 
 impl<P: Read + Write> Radio<P> {
+    /// One operation of the protocol. One that only looks is asked again when its answer got lost.
     fn codeplug(&mut self, op: u8, args: &[u8]) -> Result<Vec<u8>> {
         let mut p = vec![op];
         p.extend_from_slice(args);
-        self.request(CMD_CODEPLUG, &p)
+        match op {
+            OP_INFO | OP_SUMS | OP_READ | OP_STATUS => self.ask(CMD_CODEPLUG, &p),
+            _ => self.request(CMD_CODEPLUG, &p),
+        }
     }
 
     pub fn codeplug_info(&mut self) -> Result<Info> {
@@ -283,6 +287,8 @@ const OP_COMMIT: u8 = 7;
 const OP_STATUS: u8 = 8;
 const OP_ABORT: u8 = 9;
 
+/// A write session is open, between two blocks.
+const STATE_OPEN: u8 = 1;
 pub const STATE_COMMITTING: u8 = 3;
 pub const STATE_DONE: u8 = 4;
 
@@ -311,7 +317,16 @@ impl<P: Read + Write> Radio<P> {
     /// Opens a write session: direct (each block written as it ends) or staged (all or none at COMMIT). Returns the
     /// staging area's block count (0 for direct).
     pub fn codeplug_begin(&mut self, staged: bool) -> Result<u16> {
-        let d = self.codeplug(OP_BEGIN, &[u8::from(staged)])?;
+        let begin = [OP_BEGIN, u8::from(staged)];
+        let d = match self.request_once(CMD_CODEPLUG, &begin, self.timeout)? {
+            Some(d) => d,
+            // The answer got lost: the session may be open, and the radio refuses a second one. Nothing is in it yet, so
+            // it is ended and begun again.
+            None => {
+                let _ = self.codeplug_abort();
+                self.request(CMD_CODEPLUG, &begin)?
+            }
+        };
         if d.len() < 2 {
             return Err(LinkError::Protocol("BEGIN reply too short".into()));
         }
@@ -417,12 +432,10 @@ impl<P: Read + Write> Radio<P> {
             d.extend_from_slice(piece);
             self.codeplug(OP_DATA, &d)?;
         }
-        // END writes the flash: allow it more time than a read
-        let keep = self.timeout;
-        self.timeout = std::time::Duration::from_secs(5);
-        let r = self.codeplug(OP_END, &[]);
-        self.timeout = keep;
-        r.map(|_| ())
+        // END writes the flash: allow it more time than a read. Not much more: the radio ends the session 10 s after its
+        // last request, and when the answer is lost the block goes out again in the same session.
+        let end = self.request_once(CMD_CODEPLUG, &[OP_END], self.timeout * 5 / 2)?;
+        end.map(|_| ()).ok_or(LinkError::Timeout)
     }
 
     pub fn codeplug_status(&mut self) -> Result<Status> {
@@ -441,7 +454,16 @@ impl<P: Read + Write> Radio<P> {
 
     /// Ends the session. A staged session copies its blocks in now; this waits until it is done.
     pub fn codeplug_commit(&mut self, wait: std::time::Duration) -> Result<()> {
-        self.codeplug(OP_COMMIT, &[])?;
+        if let Err(e) = self.codeplug(OP_COMMIT, &[]) {
+            if !matches!(e, LinkError::Timeout) {
+                return Err(e);
+            }
+            // No answer says nothing of the commit; STATUS does, here and below. With the session still open the radio never
+            // got it.
+            if self.codeplug_status()?.state == STATE_OPEN {
+                self.codeplug(OP_COMMIT, &[])?;
+            }
+        }
         let end = std::time::Instant::now() + wait;
         loop {
             let s = self.codeplug_status()?;

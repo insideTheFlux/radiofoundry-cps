@@ -10,6 +10,7 @@ use rfcps_core::iddb::AREA1;
 use rfcps_core::image::{read_blocks, BLOCK};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
+use std::time::{Duration, Instant};
 
 struct Open {
     addr: usize,
@@ -62,6 +63,14 @@ pub struct FakeRadio {
     /// Handle the request with this number (1 = the first) without sending its reply, as the AT32 AT-D578UV on
     /// Windows can lose a reply in the middle of a read.
     pub drop_reply_to: Option<usize>,
+    /// Never hear the request with this number: it got lost on its way to the radio.
+    pub drop_request: Option<usize>,
+    /// Handle the next END without sending its reply, once.
+    pub drop_next_end_reply: bool,
+    /// End a write session this long after its last codeplug request, as a radio does after 10 s (cps-fast.md 3.4); `None`
+    /// never does. A ping doesn't count as one.
+    pub session_life: Option<Duration>,
+    last_codeplug: Instant,
     /// Hold back the reply to the request with this number until the next reply is sent, then send both: what a
     /// computer's USB driver does with a transfer that never gets its end marker.
     pub hold_reply_to: Option<usize>,
@@ -89,6 +98,10 @@ impl FakeRadio {
             change_before_end: None,
             drop_replies: 0,
             drop_reply_to: None,
+            drop_request: None,
+            drop_next_end_reply: false,
+            session_life: None,
+            last_codeplug: Instant::now(),
             hold_reply_to: None,
             held: Vec::new(),
         }
@@ -132,6 +145,16 @@ impl FakeRadio {
 
     fn handle(&mut self, cmd: u8, seq: u8, p: &[u8]) {
         self.requests += 1;
+        if self.drop_request == Some(self.requests) {
+            self.drop_request = None;
+            return;
+        }
+        if cmd == 0x1C {
+            if self.session_life.is_some_and(|life| self.last_codeplug.elapsed() > life) {
+                self.session = None;
+            }
+            self.last_codeplug = Instant::now();
+        }
         match (cmd, p.first()) {
             (0x01, _) => {
                 let mut r = vec![0];
@@ -338,6 +361,9 @@ impl FakeRadio {
                 } else {
                     self.image[open.addr..open.addr + BLOCK].copy_from_slice(&data);
                     self.written_blocks.push(open.addr);
+                }
+                if std::mem::take(&mut self.drop_next_end_reply) {
+                    return;
                 }
                 self.reply(cmd, seq, vec![0]);
             }
