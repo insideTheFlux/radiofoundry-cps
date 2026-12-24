@@ -78,6 +78,8 @@ impl From<io::Error> for LinkError {
 
 pub type Result<T> = std::result::Result<T, LinkError>;
 
+const CMD_PING: u8 = 0x01;
+
 /// A radio's answer to VERSION. A line it did not send is empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Version {
@@ -91,7 +93,7 @@ pub struct Radio<P> {
     port: P,
     seq: u8,
     buf: Vec<u8>,
-    /// How long to wait for a reply.
+    /// How long to wait for a reply. The end of a block's write is given two and a half times as long.
     pub timeout: Duration,
     /// Where `RFCPS_TRACE` asks for a log of the link's traffic, if anywhere.
     trace: Option<(std::fs::File, Instant)>,
@@ -145,6 +147,20 @@ impl<P: Read + Write> Radio<P> {
 
     /// Sends one command and returns the reply payload after its status byte.
     pub fn request(&mut self, cmd: u8, payload: &[u8]) -> Result<Vec<u8>> {
+        self.request_once(cmd, payload, self.timeout)?.ok_or(LinkError::Timeout)
+    }
+
+    /// `request` for a command that changes nothing on the radio: sent once more when its answer got lost.
+    pub(crate) fn ask(&mut self, cmd: u8, payload: &[u8]) -> Result<Vec<u8>> {
+        match self.request_once(cmd, payload, self.timeout)? {
+            Some(answer) => Ok(answer),
+            None => self.request(cmd, payload),
+        }
+    }
+
+    /// Sends one command and waits `wait` for its answer. `None`: the radio is there, but the answer (or the command) got
+    /// lost. A radio that says nothing at all is `LinkError::Timeout`.
+    pub(crate) fn request_once(&mut self, cmd: u8, payload: &[u8], wait: Duration) -> Result<Option<Vec<u8>>> {
         if payload.len() > frame::MAX_REQUEST {
             return Err(LinkError::Protocol(format!(
                 "request of {} bytes",
@@ -154,20 +170,19 @@ impl<P: Read + Write> Radio<P> {
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
         self.send(cmd, seq, payload)?;
-        let mut end = Instant::now() + self.timeout;
-        let mut nudged = !self.nudge;
+        let mut end = Instant::now() + wait;
+        let mut ping_seq = None;
         loop {
             let f = match self.next_frame(end) {
                 Ok(f) => f,
-                // No reply in time: send a ping (not the request again, so nothing is done twice) and wait once more
-                // for this one. A reply the computer is holding back is let through by the next one behind it; the
-                // ping's own reply is skipped below as an answer to another request.
-                Err(LinkError::Timeout) if !nudged => {
-                    nudged = true;
+                // No reply in time: send a ping (not the request again, so nothing is done twice). A reply the computer is
+                // holding back is let through by the next one behind it. The radio answers in order, so a ping's reply that
+                // comes first says that this one is lost.
+                Err(LinkError::Timeout) if self.nudge && ping_seq.is_none() => {
                     self.log(format_args!("no reply to seq {seq}: nudge"));
                     self.seq = self.seq.wrapping_add(1);
-                    let ping_seq = self.seq;
-                    self.send(0x01, ping_seq, b"nudge")?;
+                    ping_seq = Some(self.seq);
+                    self.send(CMD_PING, self.seq, b"nudge")?;
                     end = Instant::now() + self.timeout;
                     continue;
                 }
@@ -181,6 +196,10 @@ impl<P: Read + Write> Radio<P> {
                     reason: None,
                 });
             }
+            if f.cmd == (CMD_PING | 0x80) && Some(f.seq) == ping_seq {
+                self.log(format_args!("the reply to seq {seq} is lost"));
+                return Ok(None);
+            }
             if f.cmd != (cmd | 0x80) || f.seq != seq {
                 continue; // a late answer to an earlier request
             }
@@ -193,7 +212,7 @@ impl<P: Read + Write> Radio<P> {
                     reason: rest.first().copied(),
                 });
             }
-            return Ok(rest.to_vec());
+            return Ok(Some(rest.to_vec()));
         }
     }
 
@@ -233,7 +252,7 @@ impl<P: Read + Write> Radio<P> {
 
     /// One section of the radio's live view (GET_VIEW, debuglink.md 3.7): its `key=value` text. Read only.
     pub fn view(&mut self, section: u8) -> Result<String> {
-        let d = self.request(0x09, &[section])?;
+        let d = self.ask(0x09, &[section])?;
         if d.len() < 5 {
             return Err(LinkError::Protocol("GET_VIEW reply too short".into()));
         }
@@ -242,7 +261,7 @@ impl<P: Read + Write> Radio<P> {
 
     /// What the radio says it is and runs: VERSION (debuglink.md 3.1).
     pub fn version(&mut self) -> Result<Version> {
-        let text = self.request(0x02, &[])?;
+        let text = self.ask(0x02, &[])?;
         let text = String::from_utf8_lossy(&text);
         let line = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).unwrap_or("").trim().to_string();
         Ok(Version {
@@ -265,7 +284,7 @@ impl<P: Read + Write> Radio<P> {
     /// The radio's own lookup of a DMR ID in the ID database it holds (debuglink.md 3.23). ID 0 asks only about the
     /// database. Read only.
     pub fn iddb_lookup(&mut self, id: u32) -> Result<IddbAnswer> {
-        let d = self.request(0x1F, &id.to_le_bytes())?;
+        let d = self.ask(0x1F, &id.to_le_bytes())?;
         if d.len() < 6 {
             return Err(LinkError::Protocol("IDDB reply too short".into()));
         }
@@ -296,7 +315,7 @@ impl<P: Read + Write> Radio<P> {
 
     /// Asks the radio to echo some bytes; proves a RadioFoundry debug link is on the other end.
     pub fn ping(&mut self) -> Result<()> {
-        let echo = self.request(0x01, b"rfcps")?;
+        let echo = self.ask(CMD_PING, b"rfcps")?;
         if echo == b"rfcps" {
             Ok(())
         } else {

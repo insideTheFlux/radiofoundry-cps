@@ -210,3 +210,27 @@ fn a_database_that_is_only_a_header_is_never_written() {
     assert!(r.write_iddb(&read, &mut |_, _| {}).is_err());
     assert_eq!(r.port_mut().image(), held);
 }
+
+/// Any one message may get lost while an ID database is written and read back.
+#[test]
+fn an_id_database_survives_the_loss_of_any_one_message() {
+    let mut img = Image::blank();
+    iddb::write_n(&mut img, &records(400), 16, usize::MAX).unwrap();
+    let go = std::sync::atomic::AtomicBool::new(false);
+    let run = |lose: &dyn Fn(&mut FakeRadio), what: &str| {
+        let mut r = radio();
+        r.timeout = std::time::Duration::from_millis(10);
+        lose(r.port_mut());
+        r.write_iddb(&img, &mut |_, _| {}).unwrap_or_else(|e| panic!("{what}, write: {e}"));
+        let seen = r.iddb_seen(&Default::default()).unwrap_or_else(|e| panic!("{what}, header: {e}")).unwrap();
+        assert_eq!(seen.header.count, 400, "{what}");
+        let got = r.read_iddb_until(&Default::default(), &mut |_, _| {}, &go).unwrap_or_else(|e| panic!("{what}, read: {e}")).unwrap();
+        assert_eq!(iddb::read(got.bytes()), iddb::read(img.bytes()), "{what}");
+        r.port_mut().requests
+    };
+    let all = run(&|_| {}, "nothing lost");
+    for lost in 1..=all {
+        run(&|f| f.drop_request = Some(lost), &format!("message {lost} of {all}, to the radio"));
+        run(&|f| f.drop_reply_to = Some(lost), &format!("message {lost} of {all}, from the radio"));
+    }
+}
