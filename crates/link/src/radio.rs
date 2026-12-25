@@ -32,6 +32,10 @@ pub enum LinkError {
     IddbTooBig(usize, u32),
     /// The person stopped a read. Nothing was changed on the radio.
     Stopped,
+    /// The radio stores no codeplug yet: another firmware's data is where it keeps its settings (settings-store.md 5).
+    Unprepared,
+    /// The radio stores nothing: its flash memory did not start.
+    NoFlash,
 }
 
 impl std::fmt::Display for LinkError {
@@ -46,6 +50,8 @@ impl std::fmt::Display for LinkError {
             LinkError::Settings(e) => write!(f, "the codeplug's settings area: {e}"),
             LinkError::Timeout => write!(f, "the radio did not answer"),
             LinkError::Stopped => write!(f, "stopped; nothing was read"),
+            LinkError::Unprepared => write!(f, "This radio isn't prepared for RadioFoundry yet, so it can't store a codeplug: the original firmware's data is still where RadioFoundry keeps its settings. Nothing was written.\n\nTo prepare it, open the Codeplug Editor on RadioFoundry's website, choose Write to Radio and then Prepare Radio. It offers a write after that: cancel it. From then on this editor can write to the radio."),
+            LinkError::NoFlash => write!(f, "This radio's memory did not start, so it can't store a codeplug. Nothing was written. Turn the radio off and on, then try again."),
             LinkError::Status {
                 status,
                 reason: None,

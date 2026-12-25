@@ -11,6 +11,10 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const CMD_CODEPLUG: u8 = 0x1C;
+const CMD_STORAGE: u8 = 0x0F;
+/// STORAGE INFO's answer for a settings region with another firmware's data in it.
+const REGION_FOREIGN: u8 = 2;
+const ST_UNKNOWN_CMD: u8 = 1;
 const OP_INFO: u8 = 0;
 const OP_SUMS: u8 = 1;
 const OP_READ: u8 = 2;
@@ -160,6 +164,22 @@ impl<P: Read + Write> Radio<P> {
         let info = self.codeplug_info()?;
         info.check_layout()?;
         Ok(info)
+    }
+
+    /// `checked_info` before a write. A radio that can't store a codeplug refuses to begin one with a bare reason code,
+    /// and INFO says so first: then it is asked why, with STORAGE INFO (debuglink.md 3.13), which changes nothing.
+    pub fn writable_info(&mut self) -> Result<Info> {
+        let info = self.checked_info()?;
+        if info.flash_writable {
+            return Ok(info);
+        }
+        Err(match self.ask(CMD_STORAGE, &[0]) {
+            Ok(d) if d.first() == Some(&REGION_FOREIGN) => LinkError::Unprepared,
+            // a firmware without the command: of the two, the memory rarely fails
+            Err(LinkError::Status { status: ST_UNKNOWN_CMD, .. }) => LinkError::Unprepared,
+            Ok(_) | Err(LinkError::Status { .. }) => LinkError::NoFlash,
+            Err(e) => e,
+        })
     }
 
     /// The CRC-32 of up to 16 consecutive blocks from `addr`, and which of them are blank.

@@ -131,7 +131,8 @@ The web editor can also:
 
 - open the radio backups (`.zip`) of the web installer. Import here reads only a stock DM-32UV's.
 - read and write a radio whose firmware is from before October 18, 2026, and has no fast codeplug protocol.
-- prepare the storage of a radio that comes straight from its original firmware.
+- prepare the storage of a radio that comes straight from its original firmware. This editor says when a radio needs that,
+  and what to do **(next)**.
 - switch a radio from USB network mode to its serial port.
 - offer newer firmware, and make a bug report when something fails.
 - show itself in Spanish, Italian or Chinese.

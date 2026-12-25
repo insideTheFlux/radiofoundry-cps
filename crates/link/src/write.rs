@@ -218,7 +218,7 @@ impl<P: Read + Write> Radio<P> {
         image: &Image,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<WriteReport> {
-        let info = self.checked_info()?;
+        let info = self.writable_info()?;
         let changed = self.verify_with(base, false)?;
         if !changed.is_empty() {
             return Err(LinkError::RadioChanged(changed.len()));
@@ -428,7 +428,7 @@ impl<P: Read + Write> Radio<P> {
         if iddb::hollow(image.bytes()) {
             return Err(LinkError::Protocol("the codeplug has only the header of an ID database, not its names; it was not written".into()));
         }
-        let info = self.checked_info()?;
+        let info = self.writable_info()?;
         let need = iddb::end(image.bytes());
         if need > info.image_end as usize {
             return Err(LinkError::IddbTooBig(need, info.image_end));
