@@ -55,6 +55,9 @@ node qdmr_aprs_js.mjs "$out/aprs/aprs1.bin" "$out/base.bin" "$out/aprs/qdmr" >/d
 echo "-- text in other encodings"
 node decode_js.mjs "$out/decode.txt" >/dev/null
 
+echo "-- what a file holds"
+node detect_js.mjs "$out/detect" >/dev/null
+
 echo "-- codeplug.bin for USB network mode"
 node tftp_js.mjs "$out/base.bin" "$out/tftp" >/dev/null
 
@@ -94,6 +97,7 @@ RFCPS_APRS_DIR="$out/aprs" \
 RFCPS_ORDER_DIR="$out/order" \
 RFCPS_TFTP_DIR="$out/tftp" \
 RFCPS_DECODE="$out/decode.txt" \
+RFCPS_DETECT_DIR="$out/detect" \
 RFCPS_IDDB_DIR="$out/iddb" \
 RFCPS_IDDBC_DIR="$out/iddbc" \
 RFCPS_RID_DIR="$out/rid" \

@@ -35,6 +35,7 @@ editor's own model: 39 channels, 7 zones, 10 contacts and 2 RX lists.
 | `patch_js.mjs` | `RFCPS_PATCH_DIR` | patch blocks both ways: the web editor's LZ4 patches decode in Rust, and this editor's decode with the web editor's decoder (`gen`, the lz4_spec test, `check`) |
 | `tftp_js.mjs` | `RFCPS_TFTP_DIR` | `codeplug.bin` for USB network mode, without and with an ID database |
 | `decode_js.mjs` | `RFCPS_DECODE` | how it reads the bytes of a CSV file in UTF-8, GBK, Windows-1252 or cut in the middle of a character, with and without a byte order mark |
+| `detect_js.mjs` | `RFCPS_DETECT_DIR` | what it takes a file for when it is opened, and the image it opens: name fields, made-up codeplugs of every layout, random edits and cuts of them |
 | `csvzip_js.mjs` | `RFCPS_CSVZIP_DIR` | the `.zip` of all CSV tables: the web editor's for us to open, and ours opened by the web editor |
 | `order_js.mjs` | `RFCPS_ORDER_DIR` | whole images after Delete, Move up and down, Move to (a number in use and a free one, rows in the order shown) and Renumber, with bytes in the records that no field shows |
 | `demo-codeplug.mjs` | none | the invented codeplug of the README's screenshots |

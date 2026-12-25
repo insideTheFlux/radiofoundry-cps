@@ -376,6 +376,79 @@ fn text_in_any_encoding_is_read_as_in_the_web_editor() {
     eprintln!("{n} texts read as in the web editor");
 }
 
+/// A file is taken for what the web editor takes it for, and gives the same image, byte for byte (`RFCPS_DETECT_DIR`,
+/// `detect_js.mjs`): name fields one by one, then whole files with random edits and cuts. One difference is meant: a
+/// codeplug the web editor refuses only because of records without a name opens here.
+#[test]
+fn a_file_is_recognized_as_in_the_web_editor() {
+    use rfcps_core::detect::{self, Layout, Name, Opened, Refused};
+    use rfcps_core::stock_tyt::Family;
+    let Ok(dir) = std::env::var("RFCPS_DETECT_DIR") else {
+        eprintln!("RFCPS_DETECT_DIR not set: skipped");
+        return;
+    };
+    let unhex = |h: &str| -> Vec<u8> {
+        (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
+    };
+    let mut names = 0;
+    for line in std::fs::read_to_string(format!("{dir}/names.txt")).unwrap().lines() {
+        let (field, want) = line.split_once('\t').unwrap();
+        let got = match detect::name(&unhex(field)) {
+            Name::Good => "good",
+            Name::Bad => "bad",
+            Name::Empty => "empty",
+        };
+        assert_eq!(got, want, "the name {field}");
+        names += 1;
+    }
+    let sum = |b: &[u8]| {
+        b.as_chunks().0.iter().fold(0u32, |h, w| h.wrapping_mul(31).wrapping_add(u32::from_le_bytes(*w)))
+    };
+    let mut files = std::collections::HashMap::new();
+    let (mut cases, mut unnamed) = (0, 0);
+    for line in std::fs::read_to_string(format!("{dir}/cases.jsonl")).unwrap().lines() {
+        let c: serde_json::Value = serde_json::from_str(line).unwrap();
+        let base = c["base"].as_str().unwrap();
+        let file = files.entry(base.to_string()).or_insert_with(|| std::fs::read(format!("{dir}/{base}.bin")).unwrap());
+        // cut to a length, or zeros up to it
+        let mut b = file.clone();
+        b.resize(c["len"].as_u64().unwrap() as usize, 0);
+        for e in c["edits"].as_array().unwrap() {
+            let (at, bytes) = (e[0].as_u64().unwrap() as usize, unhex(e[1].as_str().unwrap()));
+            b[at..at + bytes.len()].copy_from_slice(&bytes);
+        }
+        let found = detect::classify(&b);
+        let layout = match found.layout {
+            Layout::OpenFw => "openfw",
+            Layout::Blank => "blank",
+            Layout::Tyt(Family::Uv380) => "tyt-uv380",
+            Layout::Tyt(Family::Md380) => "tyt-md380",
+            Layout::TytRdt => "tyt-uv380-rdt",
+            Layout::Dm32 => "baofeng-dm32",
+            Layout::Unknown => "unknown",
+        };
+        let what = &line[..line.len().min(300)];
+        assert_eq!(layout, c["layout"].as_str().unwrap(), "{what}");
+        assert_eq!((found.good as u64, found.bad as u64), (c["good"].as_u64().unwrap(), c["bad"].as_u64().unwrap()), "{what}");
+        let (kind, at) = (c["kind"].as_str().unwrap(), c["sum"].as_u64().unwrap());
+        match detect::open(&b) {
+            Ok(Opened::Codeplug(image)) if kind == "foreign" => {
+                assert_eq!((layout, c["named"].as_str().unwrap()), ("unknown", "openfw"), "{what}");
+                assert!(image.bytes().starts_with(&b[..b.len().min(image.len())]), "{what}");
+                unnamed += 1;
+            }
+            Ok(Opened::Codeplug(image)) => assert_eq!(("image", u64::from(sum(image.bytes()))), (kind, at), "{what}"),
+            Ok(Opened::Converted(image, ..)) => assert_eq!(("converted", u64::from(sum(image.bytes()))), (kind, at), "{what}"),
+            Err(Refused::Firmware) => assert_eq!(kind, "firmware_not_codeplug", "{what}"),
+            Err(Refused::TytRdt) => assert_eq!((kind, layout), ("foreign", "tyt-uv380-rdt"), "{what}"),
+            Err(Refused::Unknown) => assert!(kind == "unknown_file" || (kind == "foreign" && layout == "unknown"), "{what}"),
+        }
+        cases += 1;
+    }
+    assert!(names > 10_000 && cases > 500, "{names} names, {cases} files");
+    eprintln!("{names} names and {cases} files recognized as in the web editor ({unnamed} opened here in spite of unnamed records)");
+}
+
 /// The CHIRP export of a real image is, byte for byte, the web editor's (`RFCPS_CHIRP_CSV`).
 #[test]
 fn the_chirp_export_matches_the_web_editor() {

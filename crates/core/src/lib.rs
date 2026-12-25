@@ -9,6 +9,7 @@ pub mod bulk;
 pub mod chirp;
 pub mod chirp_img;
 pub mod csv;
+pub mod detect;
 pub mod diff;
 pub mod fields;
 pub mod freqs;
