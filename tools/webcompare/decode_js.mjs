@@ -21,10 +21,12 @@ const utf8 = ["北京", "上海中继", "Estação", "Zürich", "😀"];
 const cases = [Buffer.alloc(0), Buffer.from("\uFEFFname,id\r\n"), ...western.map(latin1), ...chinese.map(gbk), ...utf8.map((s) => Buffer.from(s))];
 const kinds = [() => latin1(pick(western)), () => gbk(pick(chinese)), () => Buffer.from(pick(utf8)),
 	() => { const b = Buffer.from(pick(utf8)); return b.subarray(0, 1 + rnd(b.length)); },
+	() => Buffer.from("\uFFFD"),	// a file can hold the replacement character itself
 	() => Buffer.from(Array.from({ length: 1 + rnd(4) }, () => 0x80 + rnd(128)))];
 for (let i = 0; i < 4000; i++) {
 	const mixed = rnd(4) === 0, kind = pick(kinds), parts = [];
 	for (let j = 1 + rnd(8); j > 0; j--) parts.push(rnd(2) ? Buffer.from(pick(plain)) : (mixed ? pick(kinds) : kind)());
+	if (rnd(5) === 0) parts.unshift(Buffer.from("\uFEFF"));
 	cases.push(Buffer.concat(parts));
 }
 writeFileSync(process.argv[2], cases.map((b) => `${b.toString("hex")}\t${Buffer.from(decodeText(b)).toString("hex")}\n`).join(""));

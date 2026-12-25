@@ -50,14 +50,19 @@ fn is_chinese(bytes: &[u8]) -> bool {
     common * 2 >= all
 }
 
-/// A CSV file's text. UTF-8 when most of what isn't ASCII is valid UTF-8 (a program can cut a long name in the middle of
-/// a character; a leading byte order mark is dropped); else what a spreadsheet saves in the system's code page: GBK
-/// (Chinese) or Windows-1252 (Western). The same rules as the web editor's `decodeText`.
+/// A CSV file's text. UTF-8 when the file is valid UTF-8, starts with its byte order mark (which is dropped), or most of
+/// what isn't ASCII is valid UTF-8 (a program can cut a long name in the middle of a character); else what a spreadsheet
+/// saves in the system's code page: GBK (Chinese) or Windows-1252 (Western). The same rules as the web editor's
+/// `decodeText`.
 pub fn decode_text(bytes: &[u8]) -> String {
     let text = encoding_rs::UTF_8.decode_with_bom_removal(bytes).0;
+    // valid as a whole: a replacement character in it is one the file holds, not a byte that could not be read
+    if std::str::from_utf8(bytes).is_ok() || bytes.starts_with(b"\xEF\xBB\xBF") {
+        return text.into_owned();
+    }
     let bad = text.chars().filter(|&c| c == '\u{FFFD}').count();
     let good = text.chars().filter(|&c| c > '\u{7F}' && c != '\u{FFFD}').count();
-    if bad == 0 || good > 2 * bad {
+    if good > 2 * bad {
         return text.into_owned();
     }
     if let Some(s) = encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(bytes) {
@@ -1730,6 +1735,10 @@ mod tests {
         assert_eq!(cat(&[b"Esta", &[0xE7, 0xE3], b"o,ESTA", &[0xC7, 0xC3], b"O"]), "Estação,ESTAÇÃO");
         // UTF-8 with one name cut in the middle of a character stays UTF-8
         assert_eq!(cat(&["中继北京,上".as_bytes(), &[0xE4, 0xB8]]), "中继北京,上\u{FFFD}");
+        // valid UTF-8 that holds a replacement character is read as it is
+        assert_eq!(cat(&["Caf\u{FFFD}\nBar".as_bytes()]), "Caf\u{FFFD}\nBar");
+        // a byte order mark says UTF-8, however many names were cut
+        assert_eq!(cat(&["\u{FEFF}é,".as_bytes(), &[0xE4, 0xB8], b",x,", &[0xC3], b"\n"]), "é,\u{FFFD},x,\u{FFFD}\n");
     }
 
     fn sample() -> Codeplug {
