@@ -333,7 +333,7 @@ pub struct T3System {
     pub no_roaming: bool,
     pub accept_stun: bool,
     pub ip_gateway: bool,
-    /// Seconds on the fallback channel before the system is tried again; 0 = 30.
+    /// Seconds the radio looks for the system before it goes to the fallback channel; 0 = 30 (dmr-trunking.md 12.5).
     pub fallback_hold: u8,
     /// The fixed plan: the MS transmit frequency of the first channel (0 = no fixed plan), its LCN, the separation
     /// code (an index into 5, 6.25, 10, 12.5, 15, 20, 25, 30 kHz), the duplex split and the two plan flags.

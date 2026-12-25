@@ -27,6 +27,7 @@ const FREQS = [146520000, 146940000, 147060000, 162400000, 162550000, 118000000,
 const ch = (m) => (m.channels.length ? pick(m.channels) : null);
 const num = (x) => (x && typeof x === "object" ? x.number ?? null : typeof x === "number" ? x : null);
 
+const plain = (m) => { const c = m.channels.filter((x) => !x.kind); return c.length ? pick(c) : null; };	// what a fallback may name
 const OPS = {
 	rename: (m) => { const c = ch(m); if (c) c.name = chance(0.05) ? "" : chance(0.05) ? "Sixteen chars!!!" : word(16); },
 	freq: (m) => { const c = ch(m); if (c) { c.rxHz = pick(FREQS); c.txHz = chance(0.7) ? c.rxHz : pick(FREQS); } },
@@ -70,6 +71,8 @@ const OPS = {
 		if (t === 3 && chance(0.25)) { if (chance(0.5)) s.fields.wacn = 0xBEE00 + rnd(256); else s.fields.sysid = 0x00A; }
 		else Object.assign(s.fields, { model: rnd(4), net: rnd(4), category: pick(["a", "b"]), colorCode: rnd(16), allCalls: chance(0.5), privateCalls: chance(0.5), acceptAls: chance(0.3), planBaseHz: chance(0.5) ? 0 : 440000000 + 12500 * rnd(100), planFirstLcn: rnd(4095), planSep: rnd(8), planSplitHz: chance(0.5) ? 0 : 5000000, leaveDbm: rnd(256) - 128, powerSave: rnd(8), fallbackHold: rnd(256), sites: Array.from({ length: rnd(5) }, () => rnd(4)) });
 		s.tx = chance(0.5); s.ownId = chance(0.5) ? 0 : 1 + rnd(16776415);
+		s.sharing = rnd(4);	// 3: a level nobody knows yet
+		if (chance(0.6)) s.fallback = plain(m);
 		const nEntries = 1 + rnd(4);
 		for (let i = 0; i < nEntries; i++) {
 			if (t === 1) s.entries.push({ cls: 0, control: i === 0, flags: 0, chan: 1 + rnd(4094), rxHz: 430000000 + 12500 * rnd(500), txHz: 430000000 + 12500 * rnd(500), cc: chance(0.5) ? null : rnd(16) });
@@ -112,15 +115,22 @@ const OPS = {
 	},
 	aesPick: (m) => { const c = m.channels.find((x) => x.kind === 5 && chance(0.5)); if (!c) return; if (chance(0.3)) c.params.id = null; else if (c.system && typeof c.system === "object" && c.system.trafficKeys.length) c.params.id = pick(c.system.trafficKeys).id; },
 	sysEdit: (m) => { if (!m.systems.length) return; const s = pick(m.systems); if (chance(0.5)) s.name = word(16); if (chance(0.5)) s.tx = !s.tx; if (s.entries.length && chance(0.5)) s.entries.splice(rnd(s.entries.length), 1); },
+	fallback: (m) => {
+		const s = m.systems.filter((x) => x.type === 1 || x.type === 3); if (s.length && chance(0.6)) pick(s).fallback = chance(0.3) ? null : plain(m);
+		const c = m.channels.filter((x) => x.kind === 1 || x.kind === 3); if (c.length) { const x = pick(c); x.fallback = chance(0.3) ? null : plain(m); if (chance(0.3)) x.noFallback = !x.noFallback; }
+		if (m.systems.length && chance(0.4)) pick(m.systems).sharing = rnd(3);
+	},
 	sysDel: (m) => { if (m.systems.length) remove(m, "systems", [pick(m.systems)]); },
 };
-const WEIGHT = { aesSys: 2, aesKeyEdit: 2, aesPick: 2, nxdnSys: 2, keyEdit: 2, nxdnTx: 2, listEdit: 3, manyChannels: 1, bigZone: 2, zoneShuffle: 2, kind: 5, sysAdd: 3, sysEdit: 2, rename: 3, delChannel: 2, zoneEdit: 2, unitIds: 2 };
+const WEIGHT = { fallback: 4, aesSys: 2, aesKeyEdit: 2, aesPick: 2, nxdnSys: 2, keyEdit: 2, nxdnTx: 2, listEdit: 3, manyChannels: 1, bigZone: 2, zoneShuffle: 2, kind: 5, sysAdd: 3, sysEdit: 2, rename: 3, delChannel: 2, zoneEdit: 2, unitIds: 2 };
 const OPNAMES = Object.keys(OPS).flatMap((k) => Array(WEIGHT[k] || 1).fill(k));
 
+// A fallback: none, a channel's number, or below 0 a number as stored whose name no longer matches
+const fb = (x) => (x == null ? null : typeof x === "number" ? -x : num(x));
 const cleanProblems = (ps) => ps.map((p) => ({ level: p.level, table: p.table, number: p.item && typeof p.item === "object" ? p.item.number ?? null : null }));
 
 function sysDump(s) {
-	return ({ number: s.number, type: s.type, name: s.name, sharing: s.sharing, ownId: s.ownId, tx: s.tx, needsKey: s.needsKey, fields: s.fields, entries: s.entries.map(({ raw, ...e }) => (s.type === 3 && e.cls === 0 && e.chan === undefined ? { ...e, chan: ((e.iden & 15) << 12) | (e.chanNo & 0xFFF) } : e)), hasSecret: !!s.secret, trafficKeys: (s.trafficKeys ?? []).map((k) => ({ id: k.id, seed: k.seed ?? null, key: k.key ?? null, flags: k.flags, slot: k.slot ?? null })) });
+	return ({ number: s.number, type: s.type, name: s.name, sharing: s.sharing, fallback: fb(s.fallback), ownId: s.ownId, tx: s.tx, needsKey: s.needsKey, fields: s.fields, entries: s.entries.map(({ raw, ...e }) => (s.type === 3 && e.cls === 0 && e.chan === undefined ? { ...e, chan: ((e.iden & 15) << 12) | (e.chanNo & 0xFFF) } : e)), hasSecret: !!s.secret, trafficKeys: (s.trafficKeys ?? []).map((k) => ({ id: k.id, seed: k.seed ?? null, key: k.key ?? null, flags: k.flags, slot: k.slot ?? null })) });
 }
 
 function dump(m) {
@@ -131,7 +141,7 @@ function dump(m) {
 			sigBegin: m.general.sigBegin ?? null, sigEnd: m.general.sigEnd ?? null, sigIdle: m.general.sigIdle ?? null },
 		modeSettings: { p25: m.modeSettings?.[2]?.unitId ?? 0, nxdn: m.modeSettings?.[4]?.unitId ?? 0, ysf: m.modeSettings?.[103]?.callsign ?? "" },
 		channels: m.channels.map((c) => ({ number: c.number, name: c.name, rxHz: c.rxHz, txHz: c.txHz, mode: c.mode, power: c.power, tot: c.tot, rxTone: c.rxTone, txTone: c.txTone, bw: c.bw, rxOnly: c.rxOnly, allSkip: c.allSkip, zoneSkip: c.zoneSkip, vox: c.vox, squelch: c.squelch, colorCode: c.colorCode, timeslot: c.timeslot, contact: n(c.contact), rxList: n(c.rxList), aprs: n(c.aprs), dmrId: c.dmrId, noBeep: c.noBeep, noEco: c.noEco, dmo: c.dmo, roam: c.roam, aliasTs1: c.aliasTs1, aliasTs2: c.aliasTs2, useLocation: c.useLocation, lat: c.lat, lon: c.lon, sfr: c.sfr, sfrA: c.sfrA, sfrB: c.sfrB, toneBurst: c.toneBurst, acceptBadCrc: c.acceptBadCrc,
-			kind: c.kind || 0, tagTx: c.kind ? !!c.tagTx : null, baseOwn: c.kind ? !!c.baseOwn : null, noFallback: c.kind ? !!c.noFallback : null, system: c.kind ? n(c.system) : null, params: c.kind ? c.params : null })),
+			kind: c.kind || 0, tagTx: c.kind ? !!c.tagTx : null, baseOwn: c.kind ? !!c.baseOwn : null, noFallback: c.kind ? !!c.noFallback : null, fallback: c.kind ? fb(c.fallback) : null, system: c.kind ? n(c.system) : null, params: c.kind ? c.params : null })),
 		zones: m.zones.map((z) => ({ name: z.name, channels: z.channels.map(n) })),
 		contacts: m.contacts.map((c) => ({ number: c.number, name: c.name, id: c.id, type: c.type, timeslot: c.timeslot })),
 		rxLists: m.rxLists.map((l) => ({ number: l.number, name: l.name, contacts: l.contacts.map(n) })),

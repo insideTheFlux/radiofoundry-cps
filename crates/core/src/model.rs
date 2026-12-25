@@ -6,6 +6,7 @@
 // `site/static/js/codeplug/model.js`. Read-only for now.
 
 use crate::image::Image;
+use crate::modes::Fallback;
 use crate::records::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -210,6 +211,24 @@ impl Codeplug {
     /// The codeplug written onto a copy of the image it was decoded from. Only records that differ from what the
     /// image holds are rewritten, so everything this model doesn't cover (vendor bytes, APRS, DTMF, the keyed
     /// settings, the channel modes) comes through unchanged, and an unedited codeplug encodes to the same bytes.
+    /// The channels a fallback may name (channel-modes.md 7.3): the plain ones by number, then the current one when it
+    /// isn't one of them, so a list shows what is stored.
+    pub fn fallback_channels(&self, current: &Fallback) -> Vec<(Fallback, String)> {
+        let mut plain: Vec<_> = self.channels.iter().filter(|c| c.kind() == 0).collect();
+        plain.sort_by_key(|c| c.number);
+        let text = |c: &Channel| format!("{}  {}", c.number, c.name);
+        let mut out: Vec<_> = plain.into_iter().map(|c| (Fallback::Channel(c.number), text(c))).collect();
+        match current {
+            Fallback::Stale(n) => out.push((current.clone(), format!("#{n} (gone or renamed)"))),
+            Fallback::Channel(n) if !out.iter().any(|(f, _)| f == current) => {
+                let shown = self.channel(*n).map_or_else(|| format!("#{n} (missing)"), text);
+                out.push((current.clone(), shown));
+            }
+            _ => {}
+        }
+        out
+    }
+
     pub fn encode(&self, base: &Image) -> Image {
         let mut img = base.clone();
         let b = img.bytes_mut();
@@ -600,6 +619,26 @@ mod tests {
             ),
             (1, 1, 1, 0)
         );
+    }
+
+    #[test]
+    fn a_fallback_may_name_a_plain_channel_and_what_is_stored_stays_listed() {
+        let mut cp = Codeplug::decode(&Image::blank());
+        for (n, name) in [(7, "Seven"), (2, "Two"), (5, "Trunked")] {
+            let mut c = Channel::new(n, 146_520_000, 146_520_000);
+            c.name = name.into();
+            cp.channels.push(c);
+        }
+        cp.systems.push(crate::systems::System::new(crate::systems::SYSTEM_T3, "Net"));
+        crate::systems::number_systems(&mut cp.systems);
+        let systems = cp.systems.clone();
+        crate::modes::set_kind(&mut cp.channels[2], crate::modes::KIND_T3, Mode::Dmr, &systems);
+        let list = |current: &Fallback| cp.fallback_channels(current).into_iter().map(|(_, t)| t).collect::<Vec<_>>();
+        assert_eq!(list(&Fallback::None), ["2  Two", "7  Seven"]);
+        assert_eq!(list(&Fallback::Channel(7)), ["2  Two", "7  Seven"]);
+        assert_eq!(list(&Fallback::Channel(5)), ["2  Two", "7  Seven", "5  Trunked"], "a channel of a mode, as stored");
+        assert_eq!(list(&Fallback::Stale(3)), ["2  Two", "7  Seven", "#3 (gone or renamed)"]);
+        assert_eq!(cp.fallback_channels(&Fallback::Stale(3))[2].0, Fallback::Stale(3));
     }
 
     #[test]

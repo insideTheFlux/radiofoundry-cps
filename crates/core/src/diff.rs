@@ -4,6 +4,7 @@
 //! What differs between two codeplugs, for a person to read before a write.
 
 use crate::model::Codeplug;
+use crate::modes::{Fallback, Tagged};
 use crate::problems::Table;
 use crate::records::Channel;
 
@@ -35,7 +36,12 @@ fn channel_fields(a: &Channel, b: &Channel) -> Vec<&'static str> {
     chk(a.rx_hz != b.rx_hz, "RX");
     chk(a.tx_hz != b.tx_hz, "TX");
     chk(a.mode != b.mode, "mode");
-    chk(a.tagged != b.tagged, "channel mode");
+    // a channel on a system can change its fallback alone
+    let mode = |c: &Channel| c.tagged.clone().map(|t| Tagged { fallback: Fallback::None, no_fallback: false, raw: Vec::new(), ..t });
+    let fallback = |c: &Channel| c.tagged.as_ref().map(|t| (t.fallback.clone(), t.no_fallback));
+    let only_fallback = mode(a) == mode(b) && fallback(a) != fallback(b);
+    chk(a.tagged != b.tagged && !only_fallback, "channel mode");
+    chk(only_fallback, "fallback channel");
     chk(a.power != b.power, "power");
     chk(a.tot != b.tot, "TX timeout");
     chk(a.rx_tone != b.rx_tone, "RX tone");
@@ -298,8 +304,14 @@ pub fn changes(old: &Codeplug, new: &Codeplug) -> Vec<Change> {
                 if o.tx != n.tx {
                     f.push(if n.tx { "transmit side on" } else { "listen only" });
                 }
-                if o.fields != n.fields || o.own_id != n.own_id || o.sharing != n.sharing {
+                if o.fields != n.fields || o.own_id != n.own_id {
                     f.push("settings");
+                }
+                if o.fallback != n.fallback {
+                    f.push("fallback channel");
+                }
+                if o.sharing != n.sharing {
+                    f.push("sharing");
                 }
                 if o.entries.len() != n.entries.len()
                     || o.entries.iter().zip(&n.entries).any(|(a, b)| a.cls != b.cls || a.group != b.group || a.control != b.control || a.body != b.body)
@@ -458,6 +470,29 @@ mod tests {
         assert_eq!(ch[0].detail, "transmit side on");
         let ch = changes(&b, &a);
         assert!(ch.iter().any(|c| c.table == Table::Systems && c.kind == Kind::Removed));
+        // Its fallback channel and what it shares are named, each by itself.
+        let mut c = b.clone();
+        c.systems[0].fallback = Fallback::Channel(1);
+        assert_eq!(changes(&b, &c)[0].detail, "fallback channel");
+        c.systems[0].fallback = Fallback::None;
+        c.systems[0].sharing = crate::systems::SHARE_WHOLE;
+        assert_eq!(changes(&b, &c)[0].detail, "sharing");
+    }
+
+    #[test]
+    fn a_trunked_channels_own_fallback_is_named() {
+        use crate::modes;
+        let (mut a, _) = two();
+        modes::set_kind(&mut a.channels[0], modes::KIND_T3, crate::records::Mode::Dmr, &[]);
+        let edit = |f: &dyn Fn(&mut Tagged)| {
+            let mut b = a.clone();
+            f(b.channels[0].tagged.as_mut().unwrap());
+            changes(&a, &b).into_iter().map(|c| c.detail).collect::<Vec<_>>()
+        };
+        assert_eq!(edit(&|t| t.fallback = Fallback::Channel(9)), ["fallback channel"]);
+        assert_eq!(edit(&|t| t.no_fallback = true), ["fallback channel"]);
+        assert_eq!(edit(&|t| t.system = 3), ["channel mode"]);
+        assert_eq!(edit(&|t| (t.system, t.fallback) = (3, Fallback::Channel(9))), ["channel mode"]);
     }
 
     #[test]

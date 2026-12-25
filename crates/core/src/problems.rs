@@ -448,7 +448,7 @@ pub fn validate(cp: &Codeplug, bands: Option<&[(u64, u64)]>) -> Vec<Problem> {
             add(warn, Table::Channels, n, name, "This channel transmits encrypted or scrambled voice on an amateur frequency. Most countries, including the US, do not allow encrypted messages on amateur bands.".into());
         }
         match &t.fallback {
-            Fallback::Stale(k) => add(warn, Table::Channels, n, name, format!("The fallback channel {k} is gone or renamed: the system's fallback is used.")),
+            Fallback::Stale(k) => add(warn, Table::Channels, n, name, format!("The fallback channel {k} is gone or renamed: the radio ignores it.")),
             Fallback::Channel(k) if cp.channel(*k).is_some_and(|f| f.tagged.is_some()) => {
                 add(warn, Table::Channels, n, name, "The fallback channel is itself of a mode; use a plain channel.".into())
             }
@@ -548,7 +548,7 @@ pub fn validate(cp: &Codeplug, bands: Option<&[(u64, u64)]>) -> Vec<Problem> {
             add(warn, Table::Systems, n, name, "The system needs its secret but has none.".into());
         }
         match &s.fallback {
-            Fallback::Stale(k) => add(warn, Table::Systems, n, name, format!("The fallback channel {k} is gone or renamed.")),
+            Fallback::Stale(k) => add(warn, Table::Systems, n, name, format!("The fallback channel {k} is gone or renamed: the radio ignores it.")),
             Fallback::Channel(k) if cp.channel(*k).is_some_and(|f| f.tagged.is_some()) => {
                 add(warn, Table::Systems, n, name, "The fallback channel is itself of a mode; use a plain channel.".into())
             }
