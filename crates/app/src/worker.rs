@@ -111,12 +111,16 @@ pub enum WriteMsg {
     Done(Result<WriteDone, String>),
 }
 
-/// What a radio kept of its own in a write, 0 or empty for none.
+/// The identity a radio has after a write that kept its own, 0 or empty for none.
 pub struct Kept {
     pub name: String,
     pub dmr_id: u32,
     /// The P25 and NXDN unit IDs, when the radio or the codeplug has one.
     pub units: Option<(u32, u16)>,
+    /// What of it was edited in the codeplug, and so written as edited.
+    pub edited: rfcps_core::records::Edited,
+    /// The codeplug has no room for the radio's unit IDs: `units` are the codeplug's.
+    pub units_full: bool,
 }
 
 pub struct WriteDone {
@@ -254,14 +258,14 @@ fn send_iddb<P: std::io::Read + std::io::Write>(
 }
 
 /// Writes a codeplug to a radio on a new thread: the radio's current codeplug is read and saved first (and the write
-/// does not start if that fails), then the changed blocks are written and the radio is read back. `keep_identity` leaves
-/// the radio its own name, IDs and boot text, whatever `image` says.
+/// does not start if that fails), then the changed blocks are written and the radio is read back. `keep` leaves the radio
+/// its own name, IDs and boot text, but for what was edited in `image` since it had the identity given.
 pub fn write_radio(
     port: String,
     base: Option<Image>,
     image: Image,
     iddb: bool,
-    keep_identity: bool,
+    keep: Option<rfcps_core::records::Identity>,
     ctx: egui::Context,
 ) -> Receiver<WriteMsg> {
     let (tx, rx) = channel();
@@ -284,16 +288,21 @@ pub fn write_radio(
             // the backup says nothing of a database it doesn't hold
             rfcps_core::iddb::drop_hollow(&mut current);
             let current = current;
-            let (image, kept) = if keep_identity {
-                let g = rfcps_core::records::decode_general(current.bytes());
-                let (own, file) = (rfcps_core::modes::unit_ids(current.bytes()), rfcps_core::modes::unit_ids(image.bytes()));
+            let (image, kept) = if let Some(opened) = keep {
+                use rfcps_core::{modes::unit_ids, records};
+                let sent = records::keep_identity(&image, &current, Some(&opened));
+                // what goes to the radio: its own, with what was edited as edited
+                let g = records::decode_general(sent.image.bytes());
+                let (own, file) = (unit_ids(sent.image.bytes()), unit_ids(image.bytes()));
                 let units = [&own, &file].iter().any(|s| s.p25_unit_id != 0 || s.nxdn_unit_id != 0);
                 let kept = Kept {
                     name: g.radio_name,
                     dmr_id: g.dmr_id,
                     units: units.then_some((own.p25_unit_id, own.nxdn_unit_id)),
+                    edited: records::Identity::of(&image).edited(&opened),
+                    units_full: sent.units_full,
                 };
-                (rfcps_core::records::keep_identity(&image, &current)?, Some(kept))
+                (sent.image, Some(kept))
             } else {
                 (image, None)
             };

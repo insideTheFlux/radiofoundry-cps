@@ -71,7 +71,7 @@ fn run<P: Read + Write>(radio: &mut Radio<P>, dir: &Path, step: &str, a: &[Strin
             cp.contacts.push(Contact { number: tg, name: format!("{TAG} TG"), id: 9_999_001, call_type: CallType::Group, timeslot: 0 });
             let pc = free_c(&cp);
             cp.contacts.push(Contact { number: pc, name: format!("{TAG} PC"), id: 9_999_002, call_type: CallType::Private, timeslot: 0 });
-            cp.zones.push(Zone { slot: cp.zones.len(), name: format!("{TAG} ZN"), channels: vec![ch as u16] });
+            cp.zones.push(Zone { slot: cp.zones.len(), name: format!("{TAG} ZN"), channels: vec![ch as u16], last: 0 });
             let ln = free(cp.rx_lists.iter().map(|l| usize::from(l.number)).collect(), MAX_RX_LISTS) as u8;
             cp.rx_lists.push(RxList { number: ln, name: format!("{TAG} RX"), contacts: vec![tg] });
             cp.general.boot_line2 = TAG.to_string();

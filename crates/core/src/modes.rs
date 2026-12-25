@@ -758,21 +758,27 @@ fn unit_entries(mut entries: Vec<Entry>, p25: u32, nxdn: u16) -> Vec<Entry> {
 }
 
 /// An image's radio-wide unit IDs replaced by those of the radio (`have`: its bytes), as the web editor's `keepUnitIds`
-/// does. A radio without one gets none: with the file's it would transmit another radio's ID. An image without a
-/// readable settings area is left alone (a write then keeps the radio's own area). `Err` when they don't fit.
-pub fn keep_unit_ids(bytes: &mut [u8], have: &[u8]) -> Result<(), &'static str> {
+/// does. A radio without one gets none: with the file's it would transmit another radio's ID. An ID edited since `opened`
+/// (the identity the image was opened or last written with) stays. An image without a readable settings area is left
+/// alone (a write then keeps the radio's own area). False, and nothing changed, when they don't fit.
+pub fn keep_unit_ids(bytes: &mut [u8], have: &[u8], opened: Option<&crate::records::Identity>) -> bool {
     let area = kv::decode_area(bytes);
     if area.state != kv::AreaState::Valid {
-        return Ok(());
+        return true;
     }
-    let own = unit_ids(have);
+    let (own, now) = (unit_ids(have), unit_ids(bytes));
+    let edited = |was: fn(&crate::records::Identity) -> u32, now: u32| opened.is_some_and(|o| was(o) != now);
+    let p25 = if edited(|o| o.p25_unit_id, now.p25_unit_id) { now.p25_unit_id } else { own.p25_unit_id };
+    let nxdn = if edited(|o| o.nxdn_unit_id.into(), now.nxdn_unit_id.into()) { now.nxdn_unit_id } else { own.nxdn_unit_id };
     let entries = kv::dedupe(&area.entries);
-    let out = unit_entries(entries.clone(), own.p25_unit_id, own.nxdn_unit_id);
-    if kv::put_entries(bytes, &entries, &out) {
-        Ok(())
-    } else {
-        Err("the codeplug's settings area has no room for this radio's P25 and NXDN unit IDs")
-    }
+    let out = unit_entries(entries.clone(), p25, nxdn);
+    kv::put_entries(bytes, &entries, &out)
+}
+
+/// The NXDN unit ID a radio with this DMR ID transmits with none set: the DMR ID where it can be one, else 1, as every other
+/// radio set up like that (nxdn.md, the web editor's `unitFallback`). With no P25 unit ID a radio transmits its DMR ID.
+pub fn nxdn_unit_fallback(dmr_id: u32) -> u32 {
+    if (1..=NXDN_UNIT_MAX).contains(&dmr_id) { dmr_id } else { 1 }
 }
 
 /// The radio-wide records an image holds; none when its settings area can't be read.
@@ -827,8 +833,9 @@ pub fn mode_entries(
         let Some(tg) = &c.tagged else { continue };
         let here = kv::get_value(&out, key).and_then(decode_tag);
         let read = decode_tag(&tg.raw);
-        // The tag the channel came with: the one at its number, else the one it had where it was read.
-        let src = here.filter(|h| h.kind == tg.kind).or_else(|| read.filter(|r| r.kind == tg.kind));
+        // The tag the channel came with, else the one at its number: a moved channel's parameters no field covers (those
+        // of a kind this program doesn't know) go with it.
+        let src = read.filter(|r| r.kind == tg.kind).or_else(|| here.filter(|h| h.kind == tg.kind));
         let mut params = src.as_ref().map_or_else(Vec::new, |s| s.params.clone());
         let unchanged = src.as_ref().is_some_and(|s| decode_params(tg.kind, &s.params) == tg.params);
         if !unchanged {
@@ -1185,6 +1192,11 @@ mod tests {
         }
         let out = me(&chans, &ModeSettings::default(), &entries, HashMap::new);
         assert_eq!(decode_tag(&out[0].value).unwrap().params, vec![0, 7]);
+    }
+
+    #[test]
+    fn without_an_nxdn_unit_id_the_dmr_id_serves_where_it_can_be_one() {
+        assert_eq!([0, 1, 4321, 65519, 65520, 9_991_234].map(nxdn_unit_fallback), [1, 1, 4321, 65519, 1, 1]);
     }
 
     #[test]

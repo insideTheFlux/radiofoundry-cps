@@ -24,6 +24,7 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut usize, st: &mut Table
                     slot: cp.zones.len(),
                     name: format!("Zone {}", cp.zones.len() + 1),
                     channels: Vec::new(),
+                    last: 0,
                 });
                 *selected = cp.zones.len() - 1;
                 st.clear_filter();

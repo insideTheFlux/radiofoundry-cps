@@ -515,7 +515,7 @@ pub fn import_stock(cp: &mut Codeplug, bytes: &[u8], family: Family) -> Report {
     cp.zones = zones
         .into_iter()
         .enumerate()
-        .map(|(slot, (name, channels))| Zone { slot, name, channels })
+        .map(|(slot, (name, channels))| Zone { slot, name, channels, last: 0 })
         .collect();
     cp.dtmf_contacts.clear();
     cp.aprs.clear();

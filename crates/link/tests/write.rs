@@ -624,7 +624,7 @@ fn a_kept_identity_has_the_radio_s_p25_and_nxdn_unit_ids() {
     for (own, file, expect) in cases {
         let mut radio = Radio::new(FakeRadio::new(own.bytes()));
         let current = radio.read_image(&mut |_, _| {}).unwrap();
-        let want = keep_identity(file, &current).unwrap();
+        let want = keep_identity(file, &current, None).image;
         radio.write_image(&current, &want, &mut |_, _| {}).unwrap();
         let now = Image::from_bytes(fake(&mut radio).image());
         assert_eq!(units(&now), expect);
@@ -636,7 +636,7 @@ fn a_kept_identity_has_the_radio_s_p25_and_nxdn_unit_ids() {
     let own = with(3333, 4444, Some(5));
     let mut radio = Radio::new(FakeRadio::new(own.bytes()));
     let current = radio.read_image(&mut |_, _| {}).unwrap();
-    let want = keep_identity(&image(), &current).unwrap();
+    let want = keep_identity(&image(), &current, None).image;
     radio.write_image(&current, &want, &mut |_, _| {}).unwrap();
     assert_eq!(units(&Image::from_bytes(fake(&mut radio).image())), (3333, 4444));
 }
@@ -656,7 +656,7 @@ fn one_codeplug_goes_into_two_radios_and_each_keeps_its_own_identity() {
         own.general.boot_line1 = boot.into();
         let mut radio = Radio::new(FakeRadio::new(own.encode(&Image::blank()).bytes()));
         let current = radio.read_image(&mut |_, _| {}).unwrap();
-        let want = keep_identity(&file, &current).unwrap();
+        let want = keep_identity(&file, &current, None).image;
         radio.write_image(&current, &want, &mut |_, _| {}).unwrap();
         let now = Image::from_bytes(fake(&mut radio).image());
         let g = decode_general(now.bytes());
@@ -667,7 +667,7 @@ fn one_codeplug_goes_into_two_radios_and_each_keeps_its_own_identity() {
         assert_eq!(Codeplug::decode(&now).channels[0].name, "Shared");
         // a second write of the same finds nothing to change
         let current = radio.read_image(&mut |_, _| {}).unwrap();
-        let want = keep_identity(&file, &current).unwrap();
+        let want = keep_identity(&file, &current, None).image;
         assert_eq!(radio.write_image(&current, &want, &mut |_, _| {}).unwrap().blocks, 0);
     }
 }

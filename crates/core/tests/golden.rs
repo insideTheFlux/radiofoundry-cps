@@ -484,10 +484,19 @@ fn a_kept_identity_gives_the_web_editors_image() {
     let read = |p: &str| Image::from_bytes(&std::fs::read(p).unwrap());
     let image = |n: u8| read(&if n == 0 { img_path.clone() } else { format!("{dir}/modes{n}.bin") });
     for (a, b) in [(1, 4), (4, 1), (2, 1), (1, 2), (1, 0), (0, 1)] {
-        let got = rfcps_core::records::keep_identity(&image(a), &image(b)).unwrap();
+        let got = rfcps_core::records::keep_identity(&image(a), &image(b), None).image;
         let want = read(&format!("{dir}/keep{a}{b}.bin"));
         let first = (0..got.bytes().len()).find(|&i| got.bytes()[i] != want.bytes()[i]);
         assert_eq!(first, None, "image {a} to a radio with image {b}: first difference at {first:#x?}");
+    }
+    // edited since it was opened (a name and unit IDs; the DMR ID and a line of boot text), and one with no room for the
+    // radio's unit IDs, each to the radio that holds image 4 (`keepFor`)
+    for (n, opened, full) in [(1, 1, false), (2, 1, false), (3, 0, true)] {
+        let opened = rfcps_core::records::Identity::of(&image(opened));
+        let kept = rfcps_core::records::keep_identity(&read(&format!("{dir}/edited{n}.bin")), &image(4), Some(&opened));
+        let want = read(&format!("{dir}/keepedited{n}.bin"));
+        let first = (0..want.bytes().len()).find(|&i| kept.image.bytes()[i] != want.bytes()[i]);
+        assert_eq!((first, kept.units_full), (None, full), "edited image {n}: first difference at {first:#x?}");
     }
 }
 
@@ -518,7 +527,7 @@ fn delete_move_and_renumber_like_the_web_editor() {
     };
     let read = |n: &str| Image::from_bytes(&std::fs::read(format!("{dir}/{n}.bin")).unwrap());
     type Edit = fn(&mut Codeplug);
-    let steps: [(&str, &str, Edit); 4] = [
+    let steps: [(&str, &str, Edit); 6] = [
         ("start", "removed", |cp| {
             order::remove(cp, Table::Channels, &[2, 7, 8, 20]);
             order::remove(cp, Table::Contacts, &[1, 5]);
@@ -535,6 +544,18 @@ fn delete_move_and_renumber_like_the_web_editor() {
             order::move_to(cp, Table::Channels, &[30, 12, 13], 4);
             order::move_to(cp, Table::Contacts, &[2], 9);
             order::move_to(cp, Table::Zones, &[0, 2], 4);
+        }),
+        ("removed", "movedfree", |cp| {
+            order::move_to(cp, Table::Channels, &[30, 12, 13], 7);
+            order::move_to(cp, Table::Contacts, &[4, 2], 5);
+            let turned: Vec<u16> = order::ids(cp, Table::Dtmf).into_iter().rev().collect();
+            order::move_to(cp, Table::Dtmf, &turned, 1);
+            order::move_to(cp, Table::Zones, &[2, 0], 2);
+        }),
+        ("movedfree", "movedagain", |cp| {
+            order::move_to(cp, Table::Channels, &[12, 7], 30);
+            order::move_to(cp, Table::Channels, &[1], 12);
+            order::move_to(cp, Table::Zones, &[1], 1);
         }),
         ("removed", "moved", |cp| {
             order::move_by_one(cp, Table::Channels, &[9, 10, 39], true);

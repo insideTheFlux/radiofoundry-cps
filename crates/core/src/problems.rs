@@ -806,6 +806,7 @@ mod tests {
             slot: 0,
             name: "Main".into(),
             channels: vec![1],
+            last: 0,
         });
         assert!(validate(&cp, None).is_empty());
     }
@@ -897,11 +898,13 @@ mod tests {
             slot: 0,
             name: "Z".into(),
             channels: vec![1, 7],
+            last: 0,
         });
         cp.zones.push(Zone {
             slot: 1,
             name: "Empty".into(),
             channels: vec![],
+            last: 0,
         });
         let p = validate(&cp, None);
         let m = msgs(&p);

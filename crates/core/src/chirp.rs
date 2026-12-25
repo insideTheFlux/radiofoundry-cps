@@ -332,6 +332,7 @@ pub(crate) fn import_rows(
             slot: zones.len(),
             name: format!("{base}{suffix}"),
             channels: chunk.iter().map(|c| c.number).collect(),
+            last: 0,
         });
     }
     let report = Report {

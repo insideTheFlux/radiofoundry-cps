@@ -76,6 +76,7 @@ impl Codeplug {
             }
             let a = channel_addr(n);
             if let Some(mut c) = decode_channel(n as u16, &b[a..a + CH_SIZE]) {
+                c.stored = Stored(b[a..a + CH_SIZE].try_into().ok().map(std::sync::Arc::new));
                 crate::freqs::follow_listen(&mut c);
                 channels.push(c);
             }
@@ -92,7 +93,11 @@ impl Codeplug {
             if r[0] == 0x00 || r[0] == 0xFF {
                 continue;
             }
-            zones.push(decode_zone(slot, r, per));
+            let mut z = decode_zone(slot, r, per);
+            if &b[LUCZ..LUCZ + 4] == b"LUCZ" {
+                z.last = b[LUCZ + 4 + slot];
+            }
+            zones.push(z);
         }
         let vfo = [0, 1].map(|i| decode_channel(0, &b[VFO[i]..VFO[i] + CH_SIZE]));
         // The modes: the settings area's tags onto the channels, and the kinds' radio-wide records.
@@ -226,6 +231,10 @@ impl Codeplug {
             } else {
                 c
             };
+            // the record the channel came with, wherever it was: bytes no field covers move with it
+            if let Some(r) = &c.stored.0 {
+                b[a..a + CH_SIZE].copy_from_slice(&r[..]);
+            }
             put_channel(&mut b[a..a + CH_SIZE], c);
         }
         for bank in 0..8 {
@@ -250,6 +259,7 @@ impl Codeplug {
                 slot,
                 name: z.name.clone(),
                 channels: z.channels.iter().copied().filter(|&n| n != 0).collect(),
+                last: z.last,
             };
             let have = if per == 80 {
                 Some(decode_zone(slot, &b[a..a + ZONE_RECORD], 80))
@@ -358,18 +368,17 @@ impl Codeplug {
         img
     }
 
-    /// The last used channel of each zone (7.3.10) must stay inside the zone; All Channels' must be a stored channel.
+    /// The last used channel of each zone (7.3.10), which moved with it and must stay inside it; All Channels' must be a
+    /// stored channel.
     fn fix_lucz(&self, b: &mut [u8]) {
         if &b[LUCZ..LUCZ + 4] != b"LUCZ" {
             return;
         }
         for (slot, z) in self.zones.iter().enumerate().take(MAX_ZONES) {
-            if usize::from(b[LUCZ + 4 + slot]) >= z.channels.len() {
-                b[LUCZ + 4 + slot] = 0;
-            }
+            b[LUCZ + 4 + slot] = if usize::from(z.last) < z.channels.len() { z.last } else { 0 };
         }
         let all = u16::from(b[LUCZ + 72]) | (u16::from(b[LUCZ + 73]) << 8);
-        if !self.channels.iter().any(|c| c.number == all + 1) {
+        if !self.channels.iter().any(|c| c.number.checked_sub(1) == Some(all)) {
             b[LUCZ + 72] = 0;
             b[LUCZ + 73] = 0;
         }
@@ -534,6 +543,7 @@ mod tests {
             slot: 1,
             name: "Other".into(),
             channels: vec![1, 2],
+            last: 0,
         });
         cp.contacts.push(Contact {
             number: 2,
@@ -602,7 +612,7 @@ mod tests {
             c.name = name.into();
             cp.channels.push(c);
         }
-        cp.zones.push(Zone { slot: 0, name: "Z".into(), channels: vec![2, 5] });
+        cp.zones.push(Zone { slot: 0, name: "Z".into(), channels: vec![2, 5], last: 0 });
         let mut s = crate::systems::System::new(crate::systems::SYSTEM_P25_TRUNK, "Sys");
         s.fallback = Fallback::Channel(5);
         cp.systems.push(s);
@@ -619,10 +629,58 @@ mod tests {
         assert_eq!(back.zones[0].channels, [5, 2]);
     }
 
+    /// Bytes no field covers: a record's spare one, a zone's last used channel, and the parameters of a mode this program
+    /// doesn't know.
+    #[test]
+    fn what_no_field_shows_goes_with_a_moved_record() {
+        use crate::bulk::Table;
+        use crate::kv::{self, Entry};
+        use crate::modes::{decode_tag, encode_tag, name_check, Tag, TAG_KEY, TAG_TX};
+        const SPARE: usize = 52;
+        let mut cp = Codeplug::decode(&Image::blank());
+        for (n, name) in [(1, "A"), (2, "B"), (3, "C")] {
+            let mut c = Channel::new(n, 146_520_000, 146_520_000);
+            (c.name, c.mode, c.rx_only) = (name.into(), Mode::Dmr, true);
+            cp.channels.push(c);
+        }
+        cp.zones = ["Z1", "Z2"].map(|n| Zone { slot: 0, name: n.into(), channels: vec![1, 2, 3], last: 0 }).into();
+        let mut img = cp.encode(&Image::blank());
+        let b = img.bytes_mut();
+        (b[channel_addr(1) + SPARE], b[channel_addr(2) + SPARE]) = (0xA1, 0xB2);
+        b[LUCZ..LUCZ + 4].copy_from_slice(b"LUCZ");
+        b[LUCZ + 4..LUCZ + 6].copy_from_slice(&[2, 1]);
+        b[LUCZ + 72..LUCZ + 74].fill(0); // All Channels: channel 1
+        let tag = |name: &str, p| encode_tag(&Tag { kind: 9, system: 0xFF, check: name_check(name), flags: TAG_TX, fb_chan: 0, fb_check: 0, params: vec![p] });
+        let entries = [("A", 0u8), ("B", 1)].map(|(name, i)| Entry { key: TAG_KEY + u16::from(i), value: tag(name, 0x70 + i) });
+        assert!(kv::put_entries(b, &[], &entries));
+
+        let mut cp = Codeplug::decode(&img);
+        assert!(cp.encode(&img).bytes() == img.bytes(), "unedited: the same bytes");
+        let look = |img: &Image| {
+            let (b, area) = (img.bytes(), kv::decode_area(img.bytes()).entries);
+            let param = |n: u16| kv::get_value(&area, TAG_KEY + n - 1).and_then(decode_tag).map(|t| t.params[0]);
+            ([1, 2].map(|n| b[channel_addr(n) + SPARE]), [param(1), param(2)], [b[LUCZ + 4], b[LUCZ + 5]])
+        };
+        let (was, turned) = (look(&img), ([0xB2, 0xA1], [Some(0x71), Some(0x70)], [1, 2]));
+        assert_eq!(was, ([0xA1, 0xB2], [Some(0x70), Some(0x71)], [2, 1]));
+        crate::order::move_to(&mut cp, Table::Channels, &[1], 2);
+        crate::order::move_to(&mut cp, Table::Zones, &[0], 2);
+        let out = cp.encode(&img);
+        assert_eq!(look(&out), turned);
+        // a write makes the moved image the base; moved back, or undone, everything is where it was
+        crate::order::move_to(&mut cp, Table::Channels, &[1], 2);
+        crate::order::move_to(&mut cp, Table::Zones, &[0], 2);
+        assert_eq!(look(&cp.encode(&out)), was);
+        assert_eq!(look(&Codeplug::decode(&img).encode(&out)), was);
+        // a zone that lost its last used channel starts at its first one
+        cp.zones[0].channels.truncate(2);
+        assert_eq!(look(&cp.encode(&img)).2, [0, 1]);
+    }
+
     #[test]
     fn a_channel_joins_and_leaves_a_zone_from_its_form() {
         let mut cp = Codeplug::decode(&Image::blank());
-        cp.zones.push(Zone { slot: 0, name: "Z".into(), channels: vec![1] });
+        cp.zones.push(Zone { slot: 0, name: "Z".into(), channels: vec![1], last: 0 });
         assert!(cp.set_in_zone(0, 3, true));
         assert!(!cp.set_in_zone(0, 3, true), "no member twice");
         assert_eq!(cp.zones[0].channels, [1, 3]);

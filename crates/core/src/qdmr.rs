@@ -893,6 +893,7 @@ pub fn import_qdmr(cp: &mut Codeplug, yaml: &str) -> Result<Report, String> {
                     slot: 0,
                     name: nm,
                     channels: chans,
+                    last: 0,
                 });
             }
         } else {
@@ -901,6 +902,7 @@ pub fn import_qdmr(cp: &mut Codeplug, yaml: &str) -> Result<Report, String> {
                 slot: 0,
                 name: nm,
                 channels: a,
+                last: 0,
             });
         }
     }

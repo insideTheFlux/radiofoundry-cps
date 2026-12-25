@@ -27,20 +27,87 @@ pub const GENERAL: usize = EE + 0x00E0;
 pub const GENERAL_SIZE: usize = 0x28;
 pub const BOOT_TEXT: usize = EE + 0x7540;
 
-/// What makes one radio itself (open-firmware-cps.md 7.2, 7.3.2): its name and DMR ID, and its two lines of boot text.
-pub const IDENTITY: [(usize, usize); 2] = [(GENERAL, 12), (BOOT_TEXT, 32)];
+/// What makes one radio itself (open-firmware-cps.md 7.2, 7.3.2): its name, its DMR ID, and its two lines of boot text.
+pub const IDENTITY: [(usize, usize); 4] = [(GENERAL, 8), (GENERAL + 8, 4), (BOOT_TEXT, 16), (BOOT_TEXT + 16, 16)];
+const IDENTITY_LEN: usize = 8 + 4 + 16 + 16;
+
+/// The identity an image holds: those fields as stored, and the radio-wide P25 and NXDN unit IDs, which are records of the
+/// settings area. Taken when a codeplug is opened or written, it says later which of them were edited since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    fields: [u8; IDENTITY_LEN],
+    pub p25_unit_id: u32,
+    pub nxdn_unit_id: u16,
+}
+
+impl Identity {
+    pub fn of(image: &crate::Image) -> Self {
+        let mut fields = [0; IDENTITY_LEN];
+        let mut to = 0;
+        for (at, len) in IDENTITY {
+            fields[to..to + len].copy_from_slice(image.view(at, len));
+            to += len;
+        }
+        let units = crate::modes::unit_ids(image.bytes());
+        Self { fields, p25_unit_id: units.p25_unit_id, nxdn_unit_id: units.nxdn_unit_id }
+    }
+
+    /// Field `i` of `IDENTITY`.
+    fn field(&self, i: usize) -> &[u8] {
+        let at: usize = IDENTITY[..i].iter().map(|f| f.1).sum();
+        &self.fields[at..at + IDENTITY[i].1]
+    }
+
+    /// What differs from the identity `was`.
+    pub fn edited(&self, was: &Self) -> Edited {
+        Edited {
+            fields: [0, 1, 2, 3].map(|i| self.field(i) != was.field(i)),
+            p25_unit_id: self.p25_unit_id != was.p25_unit_id,
+            nxdn_unit_id: self.nxdn_unit_id != was.nxdn_unit_id,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        [&self.fields[..], &self.p25_unit_id.to_le_bytes(), &self.nxdn_unit_id.to_le_bytes()].concat()
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        let (fields, units) = b.split_first_chunk::<IDENTITY_LEN>()?;
+        let (p25, nxdn) = units.split_first_chunk::<4>()?;
+        Some(Self { fields: *fields, p25_unit_id: u32::from_le_bytes(*p25), nxdn_unit_id: u16::from_le_bytes(nxdn.try_into().ok()?) })
+    }
+}
+
+/// The parts of an identity that were edited.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Edited {
+    /// The fields of `IDENTITY`: the name, the DMR ID, and each line of boot text.
+    pub fields: [bool; 4],
+    pub p25_unit_id: bool,
+    pub nxdn_unit_id: bool,
+}
+
+/// An image that keeps a radio's identity.
+pub struct Kept {
+    pub image: crate::Image,
+    /// Its settings area has no room for the radio's unit IDs, so it has the codeplug's own.
+    pub units_full: bool,
+}
 
 /// `want` with the identity of the radio that holds `have` in place of its own, so one codeplug can go into several
-/// radios. The bytes are copied as they are, as the web editor does; the radio-wide P25 and NXDN unit IDs, which are
-/// records of the settings area, go with them. `Err` when that area has no room for them.
-pub fn keep_identity(want: &crate::Image, have: &crate::Image) -> Result<crate::Image, &'static str> {
-    let mut out = want.clone();
-    for (at, len) in IDENTITY {
-        out.ensure(at + len);
-        out.bytes_mut()[at..at + len].copy_from_slice(have.view(at, len));
+/// radios, as the web editor's `keepFor` does. `opened` is the identity `want` had when it was opened or last written: a
+/// field edited since is the user's and stays. The bytes are copied as they are, and the unit IDs go with them.
+pub fn keep_identity(want: &crate::Image, have: &crate::Image, opened: Option<&Identity>) -> Kept {
+    let mut image = want.clone();
+    let edited = opened.map(|was| Identity::of(want).edited(was)).unwrap_or_default();
+    for ((at, len), edited) in IDENTITY.into_iter().zip(edited.fields) {
+        if !edited {
+            image.ensure(at + len);
+            image.bytes_mut()[at..at + len].copy_from_slice(have.view(at, len));
+        }
     }
-    crate::modes::keep_unit_ids(out.bytes_mut(), have.bytes())?;
-    Ok(out)
+    let units_full = !crate::modes::keep_unit_ids(image.bytes_mut(), have.bytes(), opened);
+    Kept { image, units_full }
 }
 pub const VFO: [usize; 2] = [EE + 0x7590, EE + 0x75C8];
 pub const LUCZ: usize = EE + 0x6000;
@@ -126,6 +193,19 @@ pub struct Channel {
     /// What a live tag in the settings area makes of the channel (P25, NXDN, ...); `None` for a plain channel. A
     /// tagged channel's record is a safe stand-in, DMR and receive only (channel-modes.md 2.3).
     pub tagged: Option<crate::modes::Tagged>,
+    /// The record as read.
+    pub stored: Stored,
+}
+
+/// A channel's 56 bytes as read, none for a new channel. They go with it to another number, so the bytes no field covers
+/// do too. Not part of what makes two channels the same.
+#[derive(Clone, Debug, Default)]
+pub struct Stored(pub Option<std::sync::Arc<[u8; CH_SIZE]>>);
+
+impl PartialEq for Stored {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Channel {
@@ -195,6 +275,7 @@ pub fn decode_channel(number: u16, r: &[u8]) -> Option<Channel> {
         tone_burst: r[0x2A] != 0xFF && r[0x2A] & 0x40 != 0,
         accept_bad_crc: r[0x2A] & 0x30 == 0x20, // 0xFF and 0xBF read as off
         tagged: None,
+        stored: Stored::default(),
     })
 }
 
@@ -203,6 +284,8 @@ pub struct Zone {
     pub slot: usize,
     pub name: String,
     pub channels: Vec<u16>,
+    /// The place of the channel last used in it (7.3.10), from 0: it goes with the zone to another place in the list.
+    pub last: u8,
 }
 
 /// Channels per zone record: 80 normally, 16 in the old layout.
@@ -227,6 +310,7 @@ pub fn decode_zone(slot: usize, r: &[u8], per: usize) -> Zone {
         slot,
         name: get_name(r, 0, 16),
         channels,
+        last: 0,
     }
 }
 
@@ -788,5 +872,77 @@ mod aprs_dtmf_tests {
         encode_aprs(&changed, &mut r);
         assert_eq!(u16::from_le_bytes([r[0x3E], r[0x3F]]), 0x4153);
         assert_eq!(decode_aprs(3, &r).unwrap().ambiguity, 3, "the ambiguity is kept");
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use crate::{kv, Codeplug, Image};
+
+    fn image(name: &str, dmr_id: u32, p25: u32) -> Image {
+        let mut cp = Codeplug::decode(&Image::blank());
+        (cp.general.radio_name, cp.general.dmr_id) = (name.into(), dmr_id);
+        cp.general.boot_line1 = format!("Boot {name}");
+        (cp.mode_settings.p25_unit_id, cp.mode_settings.nxdn_unit_id) = (p25, 77);
+        cp.encode(&Image::blank())
+    }
+
+    fn who(i: &Image) -> (String, u32, u32, String) {
+        let cp = Codeplug::decode(i);
+        (cp.general.radio_name, cp.general.dmr_id, cp.mode_settings.p25_unit_id, cp.general.boot_line1)
+    }
+
+    fn is(name: &str, dmr_id: u32, p25: u32, boot: &str) -> (String, u32, u32, String) {
+        (name.into(), dmr_id, p25, boot.into())
+    }
+
+    // The web editor's own cases (site/tests/codeplug.test.mjs, "keeping a radio's identity").
+    #[test]
+    fn a_kept_identity_is_the_radios_but_for_what_was_edited() {
+        let (file, radio) = (image("BASE", 9_990_001, 1111), image("Q1AAA", 9_991_234, 3333));
+        let opened = Identity::of(&file);
+        let keep = |want: &Image, opened: Option<Identity>| keep_identity(want, &radio, opened.as_ref()).image;
+        assert_eq!(who(&keep(&file, Some(opened))), is("Q1AAA", 9_991_234, 3333, "Boot Q1AAA"));
+        let mut cp = Codeplug::decode(&file);
+        cp.general.radio_name = "Q1BBB".into();
+        cp.mode_settings.p25_unit_id = 1234;
+        let edited = cp.encode(&file);
+        assert_eq!(who(&keep(&edited, Some(opened))), is("Q1BBB", 9_991_234, 1234, "Boot Q1AAA"));
+        assert_eq!(Codeplug::decode(&keep(&edited, Some(opened))).mode_settings.nxdn_unit_id, 77, "the radio's own");
+        let e = Identity::of(&edited).edited(&opened);
+        assert_eq!((e.fields, e.p25_unit_id, e.nxdn_unit_id), ([true, false, false, false], true, false));
+        // counted from the edited one, as after a write, nothing is edited
+        assert_eq!(who(&keep(&edited, Some(Identity::of(&edited)))), is("Q1AAA", 9_991_234, 3333, "Boot Q1AAA"));
+        // with nothing to count from, everything is the radio's
+        assert_eq!(who(&keep(&edited, None)), is("Q1AAA", 9_991_234, 3333, "Boot Q1AAA"));
+    }
+
+    #[test]
+    fn a_codeplug_with_no_room_for_the_radios_unit_ids_keeps_its_name_and_dmr_id() {
+        let radio = image("Q1AAA", 9_991_234, 3333);
+        let mut cp = Codeplug::decode(&Image::blank());
+        (cp.general.radio_name, cp.general.dmr_id) = ("BASE".into(), 9_990_001);
+        cp.general.keys.ars_server = Some(200);
+        let mut file = cp.encode(&Image::blank());
+        // the largest filler the area takes: no room left for a unit ID
+        let entries = kv::decode_area(file.bytes()).entries;
+        let with = |n: usize| [entries.clone(), vec![kv::Entry { key: 0x7003, value: vec![0; n] }]].concat();
+        let n = (0..13).rev().fold(0, |n, k| if kv::put_entries(file.clone().bytes_mut(), &entries, &with(n + (1 << k))) { n + (1 << k) } else { n });
+        assert!(kv::put_entries(file.bytes_mut(), &entries, &with(n)));
+        let kept = keep_identity(&file, &radio, None);
+        assert!(kept.units_full);
+        assert_eq!(who(&kept.image), is("Q1AAA", 9_991_234, 0, "Boot Q1AAA"));
+        assert!(!keep_identity(&radio, &radio, None).units_full);
+    }
+
+    #[test]
+    fn an_identity_goes_through_its_bytes() {
+        let i = Identity::of(&image("Q1AAA", 9_991_234, 3333));
+        let b = i.to_bytes();
+        assert_eq!(Identity::from_bytes(&b), Some(i));
+        for bad in [&b[1..], &[][..], &[&b[..], &[0]].concat()[..]] {
+            assert_eq!(Identity::from_bytes(bad), None);
+        }
     }
 }

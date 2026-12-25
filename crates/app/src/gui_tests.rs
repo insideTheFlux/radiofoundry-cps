@@ -1590,8 +1590,8 @@ fn harness_to_filter() -> H {
             for (number, name) in [(1, "Local"), (2, "Wide")] {
                 cp.contacts.push(Contact { number, name: name.into(), id: 9000 + u32::from(number), call_type: CallType::Group, timeslot: 0 });
             }
-            cp.zones.push(Zone { slot: 0, name: "Home".into(), channels: vec![1] });
-            cp.zones.push(Zone { slot: 1, name: "Away".into(), channels: vec![3] });
+            cp.zones.push(Zone { slot: 0, name: "Home".into(), channels: vec![1], last: 0 });
+            cp.zones.push(Zone { slot: 1, name: "Away".into(), channels: vec![3], last: 0 });
         },
         1400.0,
     )
@@ -1715,6 +1715,37 @@ fn move_to_takes_the_checked_rows_to_a_number() {
     assert_eq!(names, ["Bravo", "Charlie", "Alpha"]);
     assert!(h.query_by_label("New number").is_none());
     assert_eq!(h.state().channel, Some(3), "Alpha is still the one selected");
+    // two rows don't fit from the last number: refused, with the nearest one they fit at
+    click(&mut h, "Move to…");
+    retype(&mut h, "New number", "3");
+    click(&mut h, "Move");
+    h.get_by_label("They don't fit at that number. The nearest lower one they fit at is 2.");
+    let names: Vec<_> = channel_names(&h).into_iter().map(|c| c.1).collect();
+    assert_eq!(names, ["Bravo", "Charlie", "Alpha"], "nothing moved");
+}
+
+#[test]
+fn move_to_takes_the_rows_in_the_order_shown() {
+    let mut h = harness_to_filter();
+    click(&mut h, "Sort by Name");
+    click(&mut h, "Sort by Name, ascending");
+    for n in 1..=3 {
+        check(&mut h, &format!("Pick channel {n}"));
+    }
+    click(&mut h, "Move to…");
+    click(&mut h, "Move");
+    assert_eq!(channel_names(&h), [(1, "Charlie".to_string()), (2, "Bravo".into()), (3, "Alpha".into())]);
+    // a free number is taken as it is, and no other row moves
+    h.state_mut().doc.as_mut().unwrap().cp.channels[2].number = 9;
+    h.state_mut().channel = Some(1);
+    h.run();
+    for n in [1, 2] {
+        check(&mut h, &format!("Pick channel {n}")); // no longer checked: the selected one moves
+    }
+    click(&mut h, "Move to…");
+    retype(&mut h, "New number", "5");
+    click(&mut h, "Move");
+    assert_eq!(channel_names(&h), [(2, "Bravo".to_string()), (5, "Charlie".into()), (9, "Alpha".into())]);
 }
 
 #[test]
@@ -1842,7 +1873,7 @@ fn the_side_lists_sort_by_name_and_by_how_many_are_in_them() {
     {
         let cp = &mut h.state_mut().doc.as_mut().unwrap().cp;
         cp.zones[0].channels = vec![1, 2];
-        cp.zones.push(rfcps_core::records::Zone { slot: 2, name: "beach".into(), channels: vec![1, 2, 3] });
+        cp.zones.push(rfcps_core::records::Zone { slot: 2, name: "beach".into(), channels: vec![1, 2, 3], last: 0 });
         for (number, name, contacts) in [(1, "Wide", vec![1, 2]), (2, "Local", vec![1])] {
             cp.rx_lists.push(rfcps_core::records::RxList { number, name: name.into(), contacts });
         }
@@ -1998,7 +2029,7 @@ fn move_up_and_down_trade_numbers_and_the_selection_follows() {
         let mut c = Channel::new(2, 446_000_000, 446_000_000);
         c.name = "Second".into();
         cp.channels.push(c);
-        cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![2] });
+        cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![2], last: 0 });
     });
     // Channel 1 is first: it can't go up.
     assert!(disabled(&h, "Move up"));
@@ -2016,7 +2047,7 @@ fn move_up_and_down_trade_numbers_and_the_selection_follows() {
 #[test]
 fn the_channel_form_puts_the_channel_in_a_zone_and_takes_it_out() {
     let mut h = harness_with_channel_sized(|cp| {
-        cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![] });
+        cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![], last: 0 });
     }, 2000.0);
     let zones = |h: &H| h.state().doc.as_ref().unwrap().cp.zones[0].channels.clone();
     click(&mut h, "In zone Home, channel 1");

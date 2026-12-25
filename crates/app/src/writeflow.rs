@@ -8,7 +8,9 @@ use crate::theme;
 use crate::worker::{self, WriteMsg};
 use eframe::egui;
 use rfcps_core::diff::{self, Change, Kind};
+use rfcps_core::modes::nxdn_unit_fallback;
 use rfcps_core::problems::Table;
+use rfcps_core::records::{Edited, Identity};
 use rfcps_core::Codeplug;
 use std::sync::mpsc::Receiver;
 
@@ -34,6 +36,8 @@ pub struct Flow {
     iddb: Option<usize>,
     /// The box that keeps the radio's own name, IDs and boot text, as last set: it stays for the next radio.
     keep_identity: bool,
+    /// What of those was edited here since the codeplug was opened or last written: written with the box ticked too.
+    edited: Vec<String>,
 }
 
 fn table_name(t: Table) -> &'static str {
@@ -51,7 +55,7 @@ fn table_name(t: Table) -> &'static str {
 
 impl Flow {
     pub fn new() -> Self {
-        Self { state: State::Idle, iddb: None, keep_identity: false }
+        Self { state: State::Idle, iddb: None, keep_identity: false, edited: Vec::new() }
     }
 
     pub fn busy(&self) -> bool {
@@ -63,6 +67,8 @@ impl Flow {
         let old = Codeplug::decode(&doc.base);
         let empty = doc.cp.channels.is_empty() && doc.cp.zones.is_empty() && doc.cp.contacts.is_empty();
         self.iddb = doc.iddb_pending.then(|| doc.cp.iddb.as_ref().map_or(0, |h| h.count as usize));
+        let (now, g, units) = (Identity::of(&doc.encoded()), &doc.cp.general, &doc.cp.mode_settings);
+        self.edited = identity(&now.edited(&doc.opened), true, &g.radio_name, g.dmr_id, Some((units.p25_unit_id, units.nxdn_unit_id)));
         self.state = State::Confirm(diff::changes(&old, &doc.cp), doc.from_file, empty, false);
     }
 
@@ -77,6 +83,7 @@ impl Flow {
         let mut next: Option<State> = None;
         let iddb = self.iddb;
         let keep = &mut self.keep_identity;
+        let edited = &self.edited;
         match &mut self.state {
             State::Idle => {}
             State::Confirm(changes, from_file, empty, ack) => {
@@ -94,7 +101,10 @@ impl Flow {
                         ui.add_space(6.0);
                         // Only here: a codeplug read from this radio already has its identity, and an edit of it is meant
                         ui.checkbox(keep, "Keep this radio's name, IDs and boot text")
-                            .on_hover_text("To program one codeplug into several radios. The IDs are the DMR ID and the radio's P25 and NXDN unit IDs; a radio without a unit ID stays without one. An ID set on a channel or a system comes from this codeplug.");
+                            .on_hover_text("To program one codeplug into several radios. The IDs are the DMR ID and the radio's P25 and NXDN unit IDs; a radio without a unit ID stays without one. A name or ID you edited since you opened the codeplug or last wrote it to a radio is written as edited. An ID set on a channel or a system comes from this codeplug.");
+                        if *keep && !edited.is_empty() {
+                            ui.label(format!("Written as you edited it, not kept: {}.", list(edited)));
+                        }
                     } else if changes.is_empty() {
                         ui.label(if iddb.is_some() { "No codeplug records changed." } else { "No records changed." });
                     } else {
@@ -157,7 +167,7 @@ impl Flow {
                             if d.from_file { None } else { Some(d.base.clone()) },
                             d.encoded(),
                             iddb.is_some(),
-                            d.from_file && *keep,
+                            (d.from_file && *keep).then_some(d.opened),
                             ctx.clone(),
                         );
                         next = Some(State::Running {
@@ -253,6 +263,35 @@ impl Flow {
     }
 }
 
+/// The parts of a radio's identity that were `edited`, or those that were not, each with its value. A unit ID that isn't set
+/// is shown as what the radio transmits then: its DMR ID where that can be one.
+fn identity(parts: &Edited, edited: bool, name: &str, dmr_id: u32, units: Option<(u32, u16)>) -> Vec<String> {
+    let id = |n: u32| if n == 0 { "none".to_string() } else { n.to_string() };
+    let unit = |own: u32, sent: u32| if own == 0 && sent != 0 && sent == dmr_id { format!("{sent}, the DMR ID") } else { id(sent) };
+    let mut v = Vec::new();
+    let mut add = |is: bool, text: String| if is == edited { v.push(text) };
+    add(parts.fields[0], format!("name ({})", if name.is_empty() { "none" } else { name }));
+    add(parts.fields[1], format!("DMR ID ({})", id(dmr_id)));
+    if let Some((p25, nxdn)) = units {
+        add(parts.p25_unit_id, format!("P25 unit ID ({})", unit(p25, if p25 == 0 { dmr_id } else { p25 })));
+        add(parts.nxdn_unit_id, format!("NXDN unit ID ({})", unit(nxdn.into(), if nxdn == 0 { nxdn_unit_fallback(dmr_id) } else { nxdn.into() })));
+    }
+    match (parts.fields[2], parts.fields[3]) {
+        (a, b) if a == b => add(a, "boot text".into()),
+        (first, _) => v.push(format!("{} line of the boot text", if first == edited { "first" } else { "second" })),
+    }
+    v
+}
+
+/// "a, b and c".
+fn list(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    }
+}
+
 /// What the green bar and the "Written" box say after a write: one line for the result, then the backup's path on its
 /// own line (it is long), then the ID database notes, one per line, so the window needs no extra width.
 fn write_done_text(w: &crate::worker::WriteDone) -> String {
@@ -266,10 +305,19 @@ fn write_done_text(w: &crate::worker::WriteDone) -> String {
         )
     }];
     if let Some(k) = &w.kept {
-        let name = if k.name.is_empty() { "none" } else { &k.name };
-        let id = |n: u32| if n == 0 { "none".to_string() } else { n.to_string() };
-        let units = k.units.map_or_else(String::new, |(p25, nxdn)| format!(", P25 unit ID ({}), NXDN unit ID ({})", id(p25), id(nxdn.into())));
-        lines.push(format!("The radio kept its own name ({name}), DMR ID ({}){units} and boot text.", id(k.dmr_id)));
+        let part = |edited| identity(&k.edited, edited, &k.name, k.dmr_id, k.units.filter(|_| edited || !k.units_full));
+        let (own, edited) = (part(false), part(true));
+        if !own.is_empty() {
+            lines.push(format!("The radio kept its own {}.", list(&own)));
+        }
+        if !edited.is_empty() {
+            lines.push(format!("Written as you edited it: {}.", list(&edited)));
+        }
+        if k.units_full {
+            lines.push("This codeplug has no room for the radio's P25 and NXDN unit IDs, so the codeplug's own were written.".into());
+        } else if k.units.is_some_and(|(_, nxdn)| nxdn == 0) && nxdn_unit_fallback(k.dmr_id) != k.dmr_id {
+            lines.push("This radio has no NXDN unit ID of its own and no DMR ID short enough to use as one, so it transmits as NXDN unit 1, like every other radio set up this way. To tell such radios apart on NXDN, give each one its own NXDN unit ID.".into());
+        }
     }
     if let Some(note) = &w.iddb_note {
         lines.push(note.clone());
@@ -321,7 +369,7 @@ mod tests {
             h.run();
         }
         let keep = h.state().0.keep_identity;
-        (shown, Flow { state: State::Idle, iddb: None, keep_identity: keep })
+        (shown, Flow { state: State::Idle, iddb: None, keep_identity: keep, edited: Vec::new() })
     }
 
     #[test]
@@ -376,16 +424,58 @@ mod tests {
 
     #[test]
     fn a_kept_identity_is_named_on_its_own_line() {
+        let kept = |name: &str, dmr_id, units| crate::worker::Kept { name: name.into(), dmr_id, units, edited: Edited::default(), units_full: false };
+        let text = |k| {
+            let mut w = done(1);
+            w.kept = Some(k);
+            write_done_text(&w).lines().skip(2).collect::<Vec<_>>().join("\n")
+        };
+        assert_eq!(text(kept("N0CALL", 3_100_123, None)), "The radio kept its own name (N0CALL), DMR ID (3100123) and boot text.");
+        assert_eq!(text(kept("", 0, None)), "The radio kept its own name (none), DMR ID (none) and boot text.");
+        // a unit ID that isn't set: what the radio transmits then
+        let t = text(kept("N0CALL", 4321, Some((0, 0))));
+        assert_eq!(t, "The radio kept its own name (N0CALL), DMR ID (4321), P25 unit ID (4321, the DMR ID), NXDN unit ID (4321, the DMR ID) and boot text.");
+        let t = text(kept("N0CALL", 3_100_123, Some((3_100_124, 0))));
+        assert!(t.starts_with("The radio kept its own name (N0CALL), DMR ID (3100123), P25 unit ID (3100124), NXDN unit ID (1) and boot text.\n"), "{t}");
+        assert!(t.contains("transmits as NXDN unit 1"), "{t}");
+        assert!(!text(kept("N0CALL", 3_100_123, Some((0, 44)))).contains("transmits as"));
+    }
+
+    #[test]
+    fn what_was_edited_is_not_called_kept() {
         let mut w = done(1);
-        let kept = |name: &str, dmr_id, units| Some(crate::worker::Kept { name: name.into(), dmr_id, units });
-        w.kept = kept("N0CALL", 3_100_123, None);
+        let mut k = crate::worker::Kept { name: "Q1BBB".into(), dmr_id: 9_991_234, units: Some((1234, 77)), edited: Edited::default(), units_full: false };
+        (k.edited.fields, k.edited.p25_unit_id) = ([true, false, false, true], true);
+        w.kept = Some(k);
         let t = write_done_text(&w);
-        assert_eq!(t.lines().count(), 3);
-        assert!(t.ends_with("The radio kept its own name (N0CALL), DMR ID (3100123) and boot text."));
-        w.kept = kept("", 0, None);
-        assert!(write_done_text(&w).ends_with("own name (none), DMR ID (none) and boot text."));
-        w.kept = kept("N0CALL", 3_100_123, Some((3_100_124, 0)));
-        assert!(write_done_text(&w).ends_with("DMR ID (3100123), P25 unit ID (3100124), NXDN unit ID (none) and boot text."));
+        assert!(t.contains("\nThe radio kept its own DMR ID (9991234), NXDN unit ID (77) and first line of the boot text.\n"), "{t}");
+        assert!(t.ends_with("\nWritten as you edited it: name (Q1BBB), P25 unit ID (1234) and second line of the boot text."), "{t}");
+        // no room for the radio's unit IDs: they are the codeplug's, not kept
+        let k = w.kept.as_mut().unwrap();
+        (k.edited, k.units_full) = (Edited::default(), true);
+        let t = write_done_text(&w);
+        assert!(t.contains("\nThe radio kept its own name (Q1BBB), DMR ID (9991234) and boot text.\n"), "{t}");
+        assert!(t.ends_with("so the codeplug's own were written."), "{t}");
+    }
+
+    /// With the box ticked, the dialog says before the write what it won't keep.
+    #[test]
+    fn the_dialog_names_the_edits_that_are_written_all_the_same() {
+        use egui_kittest::kittest::Queryable;
+        let mut d = Doc::from_image(Image::blank(), "x".into());
+        d.from_file = true;
+        let before = d.cp.clone();
+        (d.cp.general.radio_name, d.cp.general.dmr_id) = ("Q1BBB".into(), 9_991_235);
+        d.note(before, None);
+        let mut f = Flow::new();
+        f.request(&d);
+        let mut h = egui_kittest::Harness::new_ui_state(|ui, (f, doc): &mut (Flow, Doc)| { f.show(&ui.ctx().clone(), "test port", Some(doc)); }, (f, d));
+        h.run();
+        let line = "Written as you edited it, not kept: name (Q1BBB) and DMR ID (9991235).";
+        assert!(h.query_by_label(line).is_none(), "the box is not ticked");
+        h.get_by_label(KEEP).click();
+        h.run();
+        h.get_by_label(line);
     }
 
     #[test]

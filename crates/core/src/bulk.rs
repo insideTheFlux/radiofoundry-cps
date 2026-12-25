@@ -363,7 +363,7 @@ mod tests {
             c.name = format!("Ch {n}");
             cp.channels.push(c);
         }
-        cp.zones.push(Zone { slot: 0, name: "Local".into(), channels: vec![1, 2] });
+        cp.zones.push(Zone { slot: 0, name: "Local".into(), channels: vec![1, 2], last: 0 });
         cp.contacts.push(Contact { number: 1, name: "TG 9".into(), id: 9, call_type: CallType::Group, timeslot: 0 });
         cp
     }

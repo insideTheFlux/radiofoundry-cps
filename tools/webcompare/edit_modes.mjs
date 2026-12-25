@@ -52,8 +52,33 @@ m.modeSettings[2] = { unitId: 3100002 };
 m.modeSettings[4] = { unitId: 0 };
 Object.assign(m.general, { radioName: "OTHER", dmrId: 3100456, bootLine1: "Radio B" });
 save("modes4.bin", m);
-const { keepIdentity } = await import(`${J}/transport.js`);
+const { keepIdentity, keepFor } = await import(`${J}/transport.js`);
 const image = (n) => CodeplugImage.from(new Uint8Array(readFileSync(n ? `${out}/modes${n}.bin` : process.argv[2])));
 for (const [a, b] of [[1, 4], [4, 1], [2, 1], [1, 2], [1, 0], [0, 1]])
 	writeFileSync(`${out}/keep${a}${b}.bin`, Buffer.from(keepIdentity(image(a), image(b)).bytes));
+// keepFor with what was edited since an image was opened (its number first); the third has no room for the radio's unit IDs
+const { decodeArea, putArea } = await import(`${J}/kv.js`);
+const edits = [
+	[1, (x) => { x.general.radioName = "MINE"; x.modeSettings[2] = { unitId: 4242 }; x.modeSettings[4] = { unitId: 4243 }; }],
+	[1, (x) => Object.assign(x.general, { dmrId: 3100999, bootLine2: "Edited" })],
+	[0, (x) => { x.general.bootLine1 = "Full"; }],
+];
+edits.forEach(([opened, f], i) => {
+	m = decode(image(opened));
+	f(m);
+	const want = encode(m);
+	if (i === 2) {
+		const e = decodeArea(want.bytes).entries;
+		let n = 0;
+		for (let k = 4096; k; k >>= 1) {
+			const t = want.clone();
+			try { putArea(t.bytes, [...e, { key: 0x7003, value: new Uint8Array(n + k) }]); n += k; } catch { /* too big */ }
+		}
+		putArea(want.bytes, [...e, { key: 0x7003, value: new Uint8Array(n) }]);
+	}
+	const { kept, unitsFull } = keepFor(want, image(4), image(opened));
+	if (unitsFull !== (i === 2)) throw new Error(`edited image ${i + 1}: room for the unit IDs?`);
+	writeFileSync(`${out}/edited${i + 1}.bin`, Buffer.from(want.bytes));
+	writeFileSync(`${out}/keepedited${i + 1}.bin`, Buffer.from(kept.bytes));
+});
 console.log("done");
