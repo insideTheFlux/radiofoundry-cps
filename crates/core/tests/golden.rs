@@ -208,8 +208,7 @@ fn edits_encode_like_the_web_editor() {
     eprintln!("edits encode identically to the web editor");
 }
 
-/// The stock DM-32UV import gives what the web editor's gives, except that DCS tones are read as BCD digits (the web
-/// editor's importer reads them as a decimal number: a known bug, fixed in RadioFoundry PR #776).
+/// The stock DM-32UV import gives what the web editor's gives.
 /// `RFCPS_STOCK_DATA` is a stock radio's data flash, `RFCPS_STOCK_GOLDEN` the web editor's import of it (JSON).
 #[test]
 fn the_stock_import_matches_the_web_editor() {
@@ -250,7 +249,7 @@ fn the_stock_import_matches_the_web_editor() {
         cp.general.radio_name,
         gold["general"]["radioName"].as_str().unwrap()
     );
-    let mut dcs = 0;
+    let mut tones = 0;
     for (c, j) in cp.channels.iter().zip(gold["channels"].as_array().unwrap()) {
         let at = format!("channel {} {}", c.number, c.name);
         assert_eq!(c.name, j["name"].as_str().unwrap(), "{at}");
@@ -280,16 +279,8 @@ fn the_stock_import_matches_the_web_editor() {
             "{at}"
         );
         for (mine, theirs) in [(&c.rx_tone, &j["rxTone"]), (&c.tx_tone, &j["txTone"])] {
-            let theirs = theirs.as_str().unwrap();
-            if theirs.starts_with('D') {
-                dcs += 1;
-                assert!(
-                    mine.starts_with('D') && mine != theirs,
-                    "{at}: DCS read as BCD ({mine}), not decimal ({theirs})"
-                );
-            } else {
-                assert_eq!(mine, theirs, "{at}");
-            }
+            assert_eq!(mine, theirs.as_str().unwrap(), "{at}");
+            tones += usize::from(!mine.is_empty());
         }
     }
     for (z, j) in cp.zones.iter().zip(gold["zones"].as_array().unwrap()) {
@@ -312,9 +303,9 @@ fn the_stock_import_matches_the_web_editor() {
         );
     }
     eprintln!(
-        "stock import matches the web editor ({} channels, {} DCS tones read as BCD)",
+        "stock import matches the web editor ({} channels, {} tones)",
         cp.channels.len(),
-        dcs
+        tones
     );
 }
 
