@@ -108,6 +108,8 @@ pub fn read_radio(port: String, ctx: egui::Context, stop: Arc<AtomicBool>) -> Re
 pub enum WriteMsg {
     Phase(String),
     Progress(usize, usize),
+    /// What the radio says of its room for an ID database, before one is sent.
+    Facts(RadioFacts),
     Done(Result<WriteDone, String>),
 }
 
@@ -210,6 +212,32 @@ pub fn dated_name(source: &str, stamp: &str, end: &str) -> String {
     format!("{}-{stamp}{end}", if name.is_empty() { "codeplug" } else { name })
 }
 
+/// Refuses an ID database the radio has no room for before anything is written: the codeplug goes first, so it would be
+/// on the radio when the database fails. A compact one for a radio that reads only the older format is cut on the way
+/// (`send_iddb`).
+fn iddb_fits<P: std::io::Read + std::io::Write>(
+    radio: &mut rfcps_link::Radio<P>,
+    image: &Image,
+    end: usize,
+    from_file: bool,
+    say: &dyn Fn(WriteMsg),
+) -> Result<(), String> {
+    use rfcps_core::iddb;
+    let compact = radio.reads_compact_iddb().ok();
+    say(WriteMsg::Facts(RadioFacts { compact, end: Some(end) }));
+    let h = iddb::read_header(image.bytes());
+    let converted = compact == Some(false) && h.as_ref().is_some_and(|h| h.format == b'C');
+    match h {
+        Some(h) if !converted && iddb::overflow(image.bytes(), end).is_some() => Err(format!(
+            "This codeplug's DMR ID database ({} names) is too big for this radio. Nothing was written.\n\n{}{}",
+            h.count,
+            if matches!(h.format, b'N' | b'C') { "On the ID Database tab, Cut to fit now keeps the names that fit." } else { "In its format it can only be removed, on the ID Database tab." },
+            if from_file { " Or untick the ID database in the write window: the radio then keeps its own." } else { "" }
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// The ID database goes in a session of its own after the codeplug (iddb-compact.md 4.3). It is not part of the backup:
 /// it can be megabytes, and the radio keeps its own copy only until it is replaced. `cache` is the folder that keeps the
 /// last database written, so a refresh can go as patches of it (`iddb_cache`); `None` keeps none. Returns the blocks sent,
@@ -280,7 +308,10 @@ pub fn write_radio(
                 format!("{e} (is it a RadioFoundry radio, switched on, on this port?)")
             })?;
             // a radio that can't store a codeplug: told before a backup is made
-            radio.writable_info().map_err(|e| e.to_string())?;
+            let info = radio.writable_info().map_err(|e| e.to_string())?;
+            if iddb {
+                iddb_fits(&mut radio, &image, info.image_end as usize, base.is_none(), &say)?;
+            }
             // What the radio holds now, which is also the backup. The image to send keeps the radio's settings area
             // unless the edit changed a key (codeplug-settings.md 6), so a key changed from the radio's own menu does
             // not count as a difference.
@@ -429,6 +460,32 @@ mod tests {
         let d = std::env::temp_dir().join(format!("rfcps-worker-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    /// The codeplug goes first, so a database that can't follow has to be known before.
+    #[test]
+    fn a_database_without_room_in_the_radio_is_refused_before_anything_is_written() {
+        let facts = std::cell::Cell::new(None);
+        let say = |m: super::WriteMsg| {
+            if let super::WriteMsg::Facts(f) = m {
+                facts.set(Some(f));
+            }
+        };
+        let db = big_db(false);
+        let end = iddb::extent(db.bytes());
+        let mut r = radio("FM,DMR,CPS_FAST,IDDB_COMPACT");
+        assert!(super::iddb_fits(&mut r, &db, end, true, &say).is_ok());
+        let e = super::iddb_fits(&mut r, &db, end - 1, true, &say).unwrap_err();
+        assert!(e.contains("(3000 names) is too big for this radio. Nothing was written.") && e.contains("Cut to fit") && e.contains("untick"), "{e}");
+        assert!(!super::iddb_fits(&mut r, &db, end - 1, false, &say).unwrap_err().contains("untick"), "read from this radio: no box");
+        // the ID Database tab learns the radio's room from it
+        assert_eq!(facts.get(), Some(super::RadioFacts { compact: Some(true), end: Some(end - 1) }));
+        // no database at all: an erase always fits
+        assert!(super::iddb_fits(&mut r, &Image::blank(), 0x5_0000, true, &say).is_ok());
+        // a radio that reads only the older format gets it converted and cut on the way
+        let mut old = radio("FM,DMR,CPS_FAST");
+        assert!(super::iddb_fits(&mut old, &db, end - 1, true, &say).is_ok());
+        assert!(r.port_mut().written_blocks.is_empty() && old.port_mut().written_blocks.is_empty());
     }
 
     #[test]

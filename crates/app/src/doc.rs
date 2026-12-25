@@ -36,9 +36,9 @@ pub struct Doc {
     /// Opened from a file and not yet written to a radio: the radio's own codeplug is unknown, so writing it is
     /// allowed even with no edits, and the write is measured against what the radio holds at that moment.
     pub from_file: bool,
-    /// The ID database was changed here and the radio has not been sent it (an undo or redo of it sets this too: the
-    /// radio may hold either state, and a write sends only the blocks that differ).
-    pub iddb_pending: bool,
+    /// The ID database is not the one the radio is known to have (or the file had): it was changed or removed here. An undo
+    /// takes that back.
+    pub iddb_changed: bool,
     /// The image with the ID database the radio is known to have, as this codeplug counts it: none when the radio's was not
     /// read. An undo back to it leaves nothing to send.
     synced: Image,
@@ -69,7 +69,7 @@ impl Doc {
             saved: base_copy,
             unsaved_at: None,
             from_file: false,
-            iddb_pending: false,
+            iddb_changed: false,
             synced,
             radio_features: None,
         }
@@ -102,6 +102,17 @@ impl Doc {
         !self.redo.is_empty()
     }
 
+    /// A codeplug that came from no radio: a file, a new one, restored work. What the radio holds is unknown.
+    pub fn from_file(image: Image, source: String) -> Self {
+        Self { from_file: true, ..Self::from_image(image, source) }
+    }
+
+    /// Whether a write has the ID database to deal with: it was changed here, or the codeplug has one and the radio may
+    /// hold another. A codeplug without one, from a file, leaves the radio's alone. Only the blocks that differ are sent.
+    pub fn iddb_pending(&self) -> bool {
+        self.iddb_changed || (self.from_file && self.cp.iddb.is_some())
+    }
+
     /// Takes the history step `snap` back, returning what it replaces (for the other stack).
     fn swap(&mut self, snap: Snap) -> Snap {
         let now = Snap {
@@ -111,7 +122,7 @@ impl Doc {
         };
         if let Some(b) = snap.base {
             self.base = b;
-            self.iddb_pending = self.from_file || !same_iddb(&self.base, &self.synced);
+            self.iddb_changed = !same_iddb(&self.base, &self.synced);
         }
         self.last_push = None;
         self.generation += 1;
@@ -144,7 +155,7 @@ impl Doc {
         }
         self.redo.clear();
         self.last_push = None;
-        self.iddb_pending = true;
+        self.iddb_changed = true;
         self.generation += 1;
         r
     }
@@ -152,7 +163,7 @@ impl Doc {
     /// Takes in the ID database read from the radio this codeplug came from (`db`, an image that holds only that). It is what
     /// the radio has: no edit, nothing unsaved and nothing to write. Not after an edit of the database here.
     pub fn take_iddb(&mut self, db: &Image) -> bool {
-        if self.iddb_pending || self.from_file {
+        if self.iddb_changed || self.from_file {
             return false;
         }
         for img in [&mut self.base, &mut self.saved, &mut self.synced] {
@@ -206,16 +217,19 @@ impl Doc {
         self.unsaved_at = None;
     }
 
-    /// After the image was written to the radio: the edited image becomes the base, and counts as saved.
-    pub fn mark_saved(&mut self) {
+    /// After the image was written to the radio: the edited image becomes the base, and counts as saved. `iddb`: the ID
+    /// database went along; else the radio kept its own.
+    pub fn mark_written(&mut self, iddb: bool) {
         self.base = self.encoded();
         self.opened = Identity::of(&self.base);
         self.saved = self.base.clone();
-        self.synced = self.base.clone();
+        if iddb {
+            self.synced = self.base.clone();
+            self.iddb_changed = false;
+        }
         self.dirty_at = None;
         self.unsaved_at = None;
         self.from_file = false;
-        self.iddb_pending = false;
     }
 
     /// After a write to a radio succeeded: the next radio is unknown (it may hold anything), so the write is offered
@@ -223,7 +237,6 @@ impl Doc {
     /// nothing to change and says so. The ID database goes out again too if the codeplug has one.
     pub fn offer_next_radio(&mut self) {
         self.from_file = true;
-        self.iddb_pending = self.cp.iddb.is_some();
     }
 
     /// After the image was saved to a file. The radio still holds the old image, so the base stays as it is.
@@ -304,7 +317,7 @@ mod tests {
         assert!(!edited(&d));
         name(&mut d, "Q1BBB");
         assert!(edited(&d));
-        d.mark_saved();
+        d.mark_written(true);
         assert!(!edited(&d), "written: the next radio keeps its own");
         d.undo();
         assert!(!edited(&d) && d.cp.general.radio_name.is_empty(), "undone after the write: as opened, no edit");
@@ -321,7 +334,7 @@ mod tests {
         let mut d = doc();
         add_contact(&mut d, None);
         assert!(d.dirty());
-        d.mark_saved();
+        d.mark_written(true);
         assert!(!d.dirty());
     }
 
@@ -341,7 +354,7 @@ mod tests {
         };
         let mut d = Doc::from_image(Image::from_bytes(&std::fs::read(path).unwrap()), "real".into());
         assert!(!d.dirty());
-        d.mark_saved();
+        d.mark_written(true);
         let before = d.cp.clone();
         let n = rfcps_core::freqs::set_weather_rx_only(&mut d.cp);
         d.note(before, None);
@@ -357,7 +370,7 @@ mod tests {
         d.mark_file_saved();
         assert!(d.dirty(), "the radio still lacks the edit");
         assert!(!d.unsaved());
-        d.mark_saved();
+        d.mark_written(true);
         assert!(!d.dirty() && !d.unsaved());
     }
 
@@ -368,7 +381,7 @@ mod tests {
         assert!(!d.dirty(), "no edits, yet the main window enables the write by from_file");
         d.mark_file_saved();
         assert!(d.from_file, "saving a file does not count as writing to the radio");
-        d.mark_saved();
+        d.mark_written(true);
         assert!(!d.from_file);
     }
 
@@ -376,13 +389,13 @@ mod tests {
     fn after_a_write_the_next_radio_can_be_written_with_the_same_codeplug() {
         let mut d = doc();
         put_db(&mut d, 2);
-        d.mark_saved();
-        assert!(!d.from_file && !d.iddb_pending, "a read-back radio with nothing changed is not writable");
+        d.mark_written(true);
+        assert!(!d.from_file && !d.iddb_pending(), "a read-back radio with nothing changed is not writable");
         d.offer_next_radio();
         assert!(d.from_file, "the second radio's codeplug is unknown, so the write is measured against it");
-        assert!(d.iddb_pending, "the second radio has not been sent the ID database");
+        assert!(d.iddb_pending(), "the second radio has not been sent the ID database");
         assert!(!d.dirty() && !d.unsaved(), "offering it does not count as an edit");
-        d.mark_saved();
+        d.mark_written(true);
         assert!(!d.from_file);
     }
 
@@ -391,21 +404,48 @@ mod tests {
         // the radio has one that was not read: removing it here is a change to send, and undone it isn't
         let mut d = doc();
         d.change_iddb(rfcps_core::iddb::erase);
-        assert!(d.iddb_pending);
+        assert!(d.iddb_pending());
         d.undo();
-        assert!(!d.iddb_pending, "else a write would erase the radio's");
+        assert!(!d.iddb_pending(), "else a write would erase the radio's");
         put_db(&mut d, 3);
-        d.mark_saved();
+        d.mark_written(true);
         put_db(&mut d, 5);
         d.undo();
-        assert!(!d.iddb_pending);
+        assert!(!d.iddb_pending());
         d.redo();
-        assert!(d.iddb_pending);
+        assert!(d.iddb_pending());
         // another radio may hold anything
-        d.mark_saved();
+        d.mark_written(true);
         d.offer_next_radio();
         d.undo();
-        assert!(d.iddb_pending);
+        assert!(d.iddb_pending());
+    }
+
+    #[test]
+    fn a_files_id_database_goes_along_and_a_file_without_one_leaves_the_radios_alone() {
+        use rfcps_core::iddb::{self, Record};
+        let mut img = Image::blank();
+        iddb::write_n(&mut img, &[Record { id: 9_990_001, text: "N0CALL".into() }], 16, usize::MAX).unwrap();
+        let mut d = Doc::from_file(img, "club.bin".into());
+        assert!(d.iddb_pending() && !d.iddb_changed && !d.unsaved(), "the radio may hold another one");
+        d.change_iddb(iddb::erase);
+        assert!(d.iddb_pending() && d.iddb_changed, "removed here: the radio's goes too");
+        d.undo();
+        assert!(d.iddb_pending() && !d.iddb_changed);
+
+        let mut d = Doc::from_file(Image::blank(), "club.bin".into());
+        assert!(!d.iddb_pending());
+        put_db(&mut d, 2);
+        assert!(d.iddb_pending());
+        d.undo();
+        assert!(!d.iddb_pending(), "else a write would erase the radio's");
+        // written without it, the radio kept its own: it is offered again, and undone there is nothing to take away
+        d.redo();
+        d.mark_written(false);
+        d.offer_next_radio();
+        assert!(d.iddb_pending() && d.iddb_changed);
+        d.undo();
+        assert!(!d.iddb_pending(), "the radio never had it");
     }
 
     #[test]
@@ -419,9 +459,9 @@ mod tests {
         let mut d = Doc::from_image(read, "radio on COM3".into());
         assert!(d.cp.iddb.is_none() && !d.unsaved() && !d.dirty());
         add_contact(&mut d, None);
-        d.mark_saved();
+        d.mark_written(true);
         d.offer_next_radio();
-        assert!(!d.iddb_pending, "a second write would wipe the radio's names");
+        assert!(!d.iddb_pending(), "a second write would wipe the radio's names");
     }
 
     fn put_db(d: &mut Doc, n: u32) {
@@ -433,10 +473,10 @@ mod tests {
     #[test]
     fn an_id_database_lives_in_the_image_and_undo_brings_the_old_one_back() {
         let mut d = doc();
-        assert!(d.cp.iddb.is_none() && !d.iddb_pending);
+        assert!(d.cp.iddb.is_none() && !d.iddb_pending());
         put_db(&mut d, 3);
         assert_eq!(d.cp.iddb.as_ref().map(|h| h.count), Some(3));
-        assert!(d.iddb_pending && d.can_undo());
+        assert!(d.iddb_pending() && d.can_undo());
         assert_eq!(rfcps_core::iddb::read(d.encoded().bytes()).len(), 3);
         // replacing it, then undoing, brings the three back
         put_db(&mut d, 5);
@@ -456,9 +496,9 @@ mod tests {
         let mut d = doc();
         put_db(&mut d, 2);
         assert!(!d.dirty(), "the codeplug records did not change");
-        assert!(d.iddb_pending);
-        d.mark_saved();
-        assert!(!d.iddb_pending);
+        assert!(d.iddb_pending());
+        d.mark_written(true);
+        assert!(!d.iddb_pending());
         assert_eq!(d.cp.iddb.as_ref().map(|h| h.count), Some(2));
     }
 

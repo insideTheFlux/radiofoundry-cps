@@ -32,8 +32,12 @@ pub enum State {
 
 pub struct Flow {
     pub state: State,
-    /// The records of the ID database this write sends, when the document changed it.
+    /// The names in the ID database this write has to deal with (`Doc::iddb_pending`); 0 erases the radio's.
     iddb: Option<usize>,
+    /// The box that sends a file's ID database, as last set. An edit of the database is always sent.
+    send_iddb: bool,
+    /// What the radio of the last write said of its room for an ID database, for the ID Database tab.
+    pub facts: Option<worker::RadioFacts>,
     /// The box that keeps the radio's own name, IDs and boot text, as last set: it stays for the next radio.
     keep_identity: bool,
     /// What of those was edited here since the codeplug was opened or last written: written with the box ticked too.
@@ -55,7 +59,7 @@ fn table_name(t: Table) -> &'static str {
 
 impl Flow {
     pub fn new() -> Self {
-        Self { state: State::Idle, iddb: None, keep_identity: false, edited: Vec::new() }
+        Self { state: State::Idle, iddb: None, send_iddb: true, facts: None, keep_identity: false, edited: Vec::new() }
     }
 
     pub fn busy(&self) -> bool {
@@ -66,7 +70,7 @@ impl Flow {
     pub fn request(&mut self, doc: &Doc) {
         let old = Codeplug::decode(&doc.base);
         let empty = doc.cp.channels.is_empty() && doc.cp.zones.is_empty() && doc.cp.contacts.is_empty();
-        self.iddb = doc.iddb_pending.then(|| doc.cp.iddb.as_ref().map_or(0, |h| h.count as usize));
+        self.iddb = doc.iddb_pending().then(|| doc.cp.iddb.as_ref().map_or(0, |h| h.count as usize));
         let (now, g, units) = (Identity::of(&doc.encoded()), &doc.cp.general, &doc.cp.mode_settings);
         self.edited = identity(&now.edited(&doc.opened), true, &g.radio_name, g.dmr_id, Some((units.p25_unit_id, units.nxdn_unit_id)));
         self.state = State::Confirm(diff::changes(&old, &doc.cp), doc.from_file, empty, false);
@@ -83,6 +87,7 @@ impl Flow {
         let mut next: Option<State> = None;
         let iddb = self.iddb;
         let keep = &mut self.keep_identity;
+        let send = &mut self.send_iddb;
         let edited = &self.edited;
         match &mut self.state {
             State::Idle => {}
@@ -130,7 +135,16 @@ impl Flow {
                     if let Some(n) = iddb {
                         ui.add_space(8.0);
                         ui.strong("ID database");
-                        ui.label(if n == 0 {
+                        // a file's: the radio may hold another one, which no backup has
+                        let ask = *from_file && n > 0;
+                        if ask {
+                            ui.checkbox(send, format!("Send this codeplug's DMR ID database too ({n} name{})", if n == 1 { "" } else { "s" }));
+                        }
+                        ui.label(if ask && *send {
+                            "It replaces the radio's own, which is not part of the backup. Only the parts the radio doesn't already hold are sent, after the codeplug.".to_string()
+                        } else if ask {
+                            "The radio keeps its own.".to_string()
+                        } else if n == 0 {
                             "The radio's DMR ID database will be erased.".to_string()
                         } else {
                             format!("The radio's DMR ID database will be replaced by one of {n} record{}. It is sent after the codeplug and is not part of the backup.", if n == 1 { "" } else { "s" })
@@ -166,7 +180,7 @@ impl Flow {
                             port.to_string(),
                             if d.from_file { None } else { Some(d.base.clone()) },
                             d.encoded(),
-                            iddb.is_some(),
+                            iddb.is_some_and(|n| *send || !d.from_file || n == 0),
                             (d.from_file && *keep).then_some(d.opened),
                             ctx.clone(),
                         );
@@ -193,6 +207,7 @@ impl Flow {
                             *progress = (0, 0);
                         }
                         WriteMsg::Progress(d, t) => *progress = (d, t),
+                        WriteMsg::Facts(f) => self.facts = Some(f),
                         WriteMsg::Done(r) => done = Some(r),
                     }
                 }
@@ -220,7 +235,7 @@ impl Flow {
                     next = Some(match r {
                         Ok(w) => {
                             if let Some(d) = doc {
-                                d.mark_saved();
+                                d.mark_written(w.iddb_blocks.is_some());
                                 // so the same codeplug can go to the next radio without closing the editor
                                 d.offer_next_radio();
                             }
@@ -369,7 +384,7 @@ mod tests {
             h.run();
         }
         let keep = h.state().0.keep_identity;
-        (shown, Flow { state: State::Idle, iddb: None, keep_identity: keep, edited: Vec::new() })
+        (shown, Flow { keep_identity: keep, ..Flow::new() })
     }
 
     #[test]
@@ -476,6 +491,46 @@ mod tests {
         h.get_by_label(KEEP).click();
         h.run();
         h.get_by_label(line);
+    }
+
+    /// A codeplug from a file sends its ID database too, unless its box is cleared; it says so before the write.
+    #[test]
+    fn a_files_id_database_is_offered_with_the_write() {
+        use egui_kittest::kittest::Queryable;
+        use rfcps_core::iddb;
+        let with = |n: u32| {
+            let mut img = Image::blank();
+            let recs: Vec<_> = (1..=n).map(|i| iddb::Record { id: 9_990_000 + i, text: format!("N{i}ABC") }).collect();
+            if n > 0 {
+                iddb::write(&mut img, &recs, iddb::Options { format: b'C', ..Default::default() }).unwrap();
+            }
+            img
+        };
+        let open = |doc: Doc| {
+            let mut f = Flow::new();
+            f.request(&doc);
+            let mut h = egui_kittest::Harness::new_ui_state(|ui, (f, doc): &mut (Flow, Doc)| { f.show(&ui.ctx().clone(), "test port", Some(doc)); }, (f, doc));
+            h.run();
+            h
+        };
+        const BOX: &str = "Send this codeplug's DMR ID database too (3 names)";
+        let mut h = open(Doc::from_file(with(3), "club.bin".into()));
+        h.get_by_label_contains("It replaces the radio's own, which is not part of the backup.");
+        h.get_by_label(BOX).click();
+        h.run();
+        h.get_by_label("The radio keeps its own.");
+        assert!(!h.state().0.send_iddb);
+        // a file without one says nothing, and neither does a codeplug that was read from this radio
+        for doc in [Doc::from_file(with(0), "club.bin".into()), Doc::from_image(with(3), "radio on x".into())] {
+            let h = open(doc);
+            assert!(h.query_by_label("ID database").is_none() && h.query_by_label(BOX).is_none());
+        }
+        // one that was removed here takes the radio's away, and there is no box for that
+        let mut d = Doc::from_file(with(3), "club.bin".into());
+        d.change_iddb(iddb::erase);
+        let h = open(d);
+        h.get_by_label("The radio's DMR ID database will be erased.");
+        assert!(h.query_by_label_contains("Send this codeplug's").is_none());
     }
 
     #[test]

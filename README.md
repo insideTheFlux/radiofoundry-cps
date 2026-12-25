@@ -110,6 +110,9 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
   editor keeps a copy of it in `~/RadioFoundry-CPS/iddb-cache-*.bin` (public RadioID data, a megabyte or two; delete it any
   time), and uses a block of it only where its checksum is the radio's.
 
+- A codeplug opened from a file sends its database along with a write, unless you clear its box in the write window. One the
+  radio has no room for is refused before anything is written **(next)**.
+
 **Import and export**
 
 | Format | Import | Export |

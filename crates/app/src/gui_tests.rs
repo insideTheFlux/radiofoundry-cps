@@ -25,6 +25,13 @@ fn harness_with(app: App) -> H {
     h
 }
 
+impl App {
+    /// Shows a codeplug as a read from a radio does.
+    fn open_image(&mut self, bytes: &[u8], source: String) {
+        self.show_doc(Doc::from_image(Image::from_bytes(bytes), source));
+    }
+}
+
 fn harness() -> H {
     harness_with(App::with_ports(Vec::new()))
 }
@@ -194,7 +201,7 @@ fn the_id_database_is_built_from_a_user_file_and_undone() {
     {
         let d = h.state().doc.as_ref().unwrap();
         assert_eq!(d.cp.iddb.as_ref().map(|x| x.count), Some(3));
-        assert!(d.iddb_pending);
+        assert!(d.iddb_pending());
     }
     h.get_by_label_contains("The ID database now holds 3 records");
     // writing again asks first
@@ -570,6 +577,37 @@ fn a_stock_codeplug_opens_converted_and_an_empty_one_says_so() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+fn an_opened_files_id_database_is_offered_to_the_radio_and_the_room_comes_from_the_write() {
+    let dir = std::env::temp_dir().join(format!("rfcps-gui-fileiddb-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("club.bin");
+    // 1000 names past the part every radio has room for (15 bytes a name)
+    let first = rfcps_core::iddb::capacity(15, rfcps_core::iddb::AREA2) as u32;
+    let recs: Vec<_> = (1..=first + 1000).map(|i| rfcps_core::iddb::Record { id: 9_900_000 + i, text: format!("N{i}ABC") }).collect();
+    let mut img = Image::blank();
+    rfcps_core::iddb::write_n(&mut img, &recs, 16, usize::MAX).unwrap();
+    std::fs::write(&file, img.bytes()).unwrap();
+    let mut h = harness();
+    h.state_mut().open_path(&file);
+    h.run();
+    click(&mut h, "OK"); // it has no channels, which is said
+    h.state_mut().tab = Tab::IdDb;
+    h.run();
+    h.get_by_label("Write to Radio offers to send it too.");
+    // a radio without the room refuses it before the write, and the tab then has the button for it
+    assert!(h.query_by_label("Cut to fit").is_none());
+    let end = rfcps_core::iddb::AREA2 + 100 * 15;
+    h.state_mut().flow.facts = Some(worker::RadioFacts { compact: Some(false), end: Some(end) });
+    h.run();
+    click(&mut h, "Cut to fit");
+    let d = h.state().doc.as_ref().unwrap();
+    let left = d.cp.iddb.as_ref().map_or(0, |i| i.count);
+    assert_eq!((left, d.iddb_changed), (first + 100, true));
+    h.get_by_label("The ID database changed here: Write to Radio sends it.");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// An image that holds only an ID database of `n` names, and what the radio would say of it.
 fn iddb_of(n: u32, secs: u64) -> (Image, rfcps_link::IddbSeen) {
     use rfcps_core::iddb::{self, Record};
@@ -602,9 +640,9 @@ fn a_long_id_database_read_is_asked_about_and_can_be_made_later() {
     // removed from the radio without reading it; undone, it is offered again and nothing is sent
     click(&mut h, "Remove it from the radio");
     click(&mut h, "Remove");
-    assert!(h.state().doc.as_ref().unwrap().iddb_pending && h.query_by_label("Read it from the radio").is_none());
+    assert!(h.state().doc.as_ref().unwrap().iddb_pending() && h.query_by_label("Read it from the radio").is_none());
     click(&mut h, "Undo");
-    assert!(!h.state().doc.as_ref().unwrap().iddb_pending);
+    assert!(!h.state().doc.as_ref().unwrap().iddb_pending());
     h.get_by_label("Read it from the radio");
     // read: it is part of the codeplug, and there is nothing to save or to write
     let serial = h.state().doc_serial;
@@ -617,7 +655,7 @@ fn a_long_id_database_read_is_asked_about_and_can_be_made_later() {
     h.get_by_label("Read the codeplug and the DMR ID database (700 names).");
     h.get_by_label_contains("The codeplug holds a compact DMR ID database of 700 records");
     let d = h.state_mut().doc.as_mut().unwrap();
-    assert!(!d.unsaved() && !d.dirty() && !d.iddb_pending);
+    assert!(!d.unsaved() && !d.dirty() && !d.iddb_pending());
     assert!(h.query_by_label("Read it from the radio").is_none());
 }
 
