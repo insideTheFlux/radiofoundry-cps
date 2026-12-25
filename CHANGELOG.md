@@ -6,9 +6,20 @@ This is an unofficial, independent editor. It is not made or released by the Rad
 
 **Please update if your radio holds a DMR ID database.** Versions 0.5.6 to 0.6.0 can erase its names (see Fixed).
 
-This version is level with the web Codeplug Editor as of RadioFoundry `d7e27d9a0` (2026-12-23), except that it does not
-prepare the storage of a radio that comes straight from its original firmware. The comparison tests (35 tests, 3 x 100
-random-edit cases, 0 mismatches) pass against it.
+This version follows the web Codeplug Editor as of RadioFoundry `d7e27d9a0` (2026-12-23). The comparison tests (35 tests,
+3 x 100 random-edit cases, 0 mismatches) pass against it. The web editor can also:
+
+- check what a file is when it is opened. Here a stock codeplug opens without its channels: use Import for it.
+- open the radio backups (`.zip`) of the web installer.
+- set the fallback channel of a trunked system or channel, and what goes along when a zone or channel on a system is
+  shared over the air. Here both stay as they are stored.
+- read and write a radio whose firmware is from before October 18, 2026, and has no fast codeplug protocol.
+- prepare the storage of a radio that comes straight from its original firmware.
+- switch a radio from USB network mode to its serial port.
+- offer newer firmware, and make a bug report when something fails.
+- show itself in Spanish, Italian or Chinese.
+
+*Corrected on 2026-12-25: this named only the storage before. Earlier versions lack these too.*
 
 The numbers link to the RadioFoundry pull requests that brought the same thing to the web editor. Entries without a
 number are this editor's own.

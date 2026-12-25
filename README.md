@@ -44,7 +44,8 @@ right-click it and choose Open the first time. Version 0.5.9 read and wrote a DM
 (macOS 12.7.6). On Apple Silicon one outside tester ran it on an Apple M4 with a TYT MD-UV390 and reports that it works and reads
 the radio; writes and other radios have not been reported.
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md). It keeps pace with RadioFoundry's web Codeplug Editor;
-each release's notes say which RadioFoundry commit it matches (0.7.0: `d7e27d9a0`, 0.6.0: `dd35ee19e`).
+each release's notes say which RadioFoundry commit it was compared with (0.7.0: `d7e27d9a0`, 0.6.0: `dd35ee19e`). What
+the web editor can do and this one can't is under [Not here yet](#not-here-yet).
 
 ## What it does
 
@@ -123,12 +124,16 @@ that qdmr ignores (keys are never written).
 
 ### Not here yet
 
-The web editor also has these:
+The web editor can also:
 
-- Opening a radio backup (`.zip`) made by the web installer as a codeplug. Import reads only a stock DM-32UV's.
-- Preparing the storage of a radio that comes straight from its original firmware.
-- Reading and writing a radio whose firmware is from before October 18, 2026, and has no fast codeplug protocol.
-- A notice when newer firmware is out for the radio.
+- open the radio backups (`.zip`) of the web installer. Import here reads only a stock DM-32UV's.
+- set the fallback channel of a trunked system or channel, and what goes along when a zone or channel on a system is
+  shared over the air. Here both stay as they are stored.
+- read and write a radio whose firmware is from before October 18, 2026, and has no fast codeplug protocol.
+- prepare the storage of a radio that comes straight from its original firmware.
+- switch a radio from USB network mode to its serial port.
+- offer newer firmware, and make a bug report when something fails.
+- show itself in Spanish, Italian or Chinese.
 
 RadioFoundry's site also has a page that sends satellite data to a radio.
 
