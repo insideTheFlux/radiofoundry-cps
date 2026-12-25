@@ -52,6 +52,12 @@ The single frequency repeater settings of a DMR channel are covered too: each dr
 bytes, clearing the check box hides them and keeps them, and a role this editor has no name for is shown and kept.
 So are a channel's talker alias, beeps, power saving, roaming site and fixed location, each shown only on the channels it applies to.
 
+A radio that can't store a codeplug (straight from its original firmware, or with memory that did not start) is played by the
+software radio: a write and an ID database are refused before they begin, with the message for that case, also when an
+answer gets lost and on a firmware that can't say why. It was also run once, by hand, against RadioFoundry's `cpsSim`, the
+firmware's own storage code, with foreign bytes in the settings area of its flash image: told, nothing changed, and
+written once the area had been claimed.
+
 Unsaved work kept across a restart is covered in `drafts.rs` (a draft of a program that is gone is offered, another window's is
 not, a damaged one is left alone) and through the app: closed with an edit, started again, Not now, Restore and Delete.
 

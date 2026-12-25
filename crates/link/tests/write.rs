@@ -132,6 +132,46 @@ fn a_refusal_a_resend_cannot_fix_stops_the_write() {
     );
 }
 
+/// A radio straight from its original firmware (settings-store.md 5) refuses to begin a write with a bare reason code.
+#[test]
+fn a_radio_that_is_not_prepared_is_told_before_a_write_begins() {
+    let edited = |cp: &mut Codeplug, base: &Image| {
+        cp.channels[1].name = "Renamed".into();
+        cp.encode(base)
+    };
+    // what STORAGE INFO says, whether the firmware knows it, and whether the message is the one that helps
+    for (region, storage_command, unprepared) in [(2, true, true), (2, false, true), (0, true, false)] {
+        let (mut radio, base, mut cp) = setup();
+        fake(&mut radio).region = region;
+        fake(&mut radio).storage_command = storage_command;
+        assert_eq!(radio.read_image(&mut |_, _| {}).unwrap().bytes(), base.bytes(), "it can still be read");
+        let e = radio.write_image(&base, &edited(&mut cp, &base), &mut |_, _| {}).unwrap_err();
+        assert_eq!(matches!(e, LinkError::Unprepared), unprepared, "{e:?}");
+        assert_eq!(matches!(e, LinkError::NoFlash), !unprepared, "{e:?}");
+        assert_eq!(e.to_string().contains("choose Write to Radio and then Prepare Radio"), unprepared);
+        assert!(e.to_string().contains("Nothing was written."));
+        // the same for the ID database, which goes in a write of its own
+        let mut db = base.clone();
+        rfcps_core::iddb::erase(&mut db);
+        assert!(matches!(radio.write_iddb(&db, &mut |_, _| {}), Err(LinkError::Unprepared | LinkError::NoFlash)));
+        assert!(fake(&mut radio).written_blocks.is_empty() && fake(&mut radio).image() == base.bytes());
+    }
+}
+
+#[test]
+fn a_lost_answer_does_not_change_what_is_said_of_an_unprepared_radio() {
+    for lost in 1..=2 {
+        for request in [false, true] {
+            let (mut radio, _, _) = setup();
+            let f = fake(&mut radio);
+            f.region = 2;
+            let n = f.requests + lost;
+            *(if request { &mut f.drop_request } else { &mut f.drop_reply_to }) = Some(n);
+            assert!(matches!(radio.writable_info(), Err(LinkError::Unprepared)), "message {lost} lost, the request: {request}");
+        }
+    }
+}
+
 #[test]
 fn a_staged_write_lands_at_the_commit() {
     let base = image();

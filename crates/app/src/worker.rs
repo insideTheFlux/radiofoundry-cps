@@ -279,6 +279,8 @@ pub fn write_radio(
             radio.ping().map_err(|e| {
                 format!("{e} (is it a RadioFoundry radio, switched on, on this port?)")
             })?;
+            // a radio that can't store a codeplug: told before a backup is made
+            radio.writable_info().map_err(|e| e.to_string())?;
             // What the radio holds now, which is also the backup. The image to send keeps the radio's settings area
             // unless the edit changed a key (codeplug-settings.md 6), so a key changed from the radio's own menu does
             // not count as a difference.

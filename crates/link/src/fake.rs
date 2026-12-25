@@ -71,6 +71,11 @@ pub struct FakeRadio {
     /// never does. A ping doesn't count as one.
     pub session_life: Option<Duration>,
     last_codeplug: Instant,
+    /// What the settings region holds, as STORAGE INFO says it: 1 RadioFoundry's records, 2 another firmware's data, 0 the
+    /// flash did not start. Anything but 1 refuses every write.
+    pub region: u8,
+    /// Know the STORAGE command.
+    pub storage_command: bool,
     /// Hold back the reply to the request with this number until the next reply is sent, then send both: what a
     /// computer's USB driver does with a transfer that never gets its end marker.
     pub hold_reply_to: Option<usize>,
@@ -102,6 +107,8 @@ impl FakeRadio {
             drop_next_end_reply: false,
             session_life: None,
             last_codeplug: Instant::now(),
+            region: 1,
+            storage_command: true,
             hold_reply_to: None,
             held: Vec::new(),
         }
@@ -183,7 +190,7 @@ impl FakeRadio {
                 let (ver, ee, fl, end) =
                     self.info_layout
                         .unwrap_or((1, 0x10000, 0x20000, self.image.len() as u32));
-                let mut r = vec![0, ver, 2 | u8::from(self.stage_max > 0) | (u8::from(self.patch_blocks) << 2)];
+                let mut r = vec![0, ver, (u8::from(self.region == 1) << 1) | u8::from(self.stage_max > 0) | (u8::from(self.patch_blocks) << 2)];
                 r.extend_from_slice(&(BLOCK as u16).to_le_bytes());
                 r.extend_from_slice(&[16, 61]);
                 r.extend_from_slice(&1000u16.to_le_bytes());
@@ -251,9 +258,17 @@ impl FakeRadio {
                 }
                 self.reply(cmd, seq, r);
             }
+            (0x0F, Some(0)) if self.storage_command => {
+                let mut r = vec![0, self.region, 0];
+                r.extend_from_slice(&[0; 25]);
+                self.reply(cmd, seq, r);
+            }
             (0x1C, Some(3)) if p.len() == 2 => {
                 if self.session.is_some() {
                     return self.reply(cmd, seq, vec![7, 6]);
+                }
+                if self.region != 1 {
+                    return self.reply(cmd, seq, vec![7, 2]);
                 }
                 if p[1] == 1 && self.stage_max == 0 {
                     return self.reply(cmd, seq, vec![7, 3]);
