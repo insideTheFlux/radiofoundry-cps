@@ -7,8 +7,10 @@
 //! and, for pairs of cases, the first one's model written onto the second one's bytes. This test makes this port do
 //! the same and compares everything. It runs only when `RFCPS_FUZZ_DIR` is set, and reports every mismatch.
 
+#![recursion_limit = "256"] // the channels' dump is one long json!
+
 use rfcps_core::csv::{export_table, ORDER};
-use rfcps_core::modes::Params;
+use rfcps_core::modes::{Fallback, Params};
 use rfcps_core::problems::{self, Level, Table};
 use rfcps_core::records::{CallType, Mode};
 use rfcps_core::systems::{EntryBody, SystemFields};
@@ -76,11 +78,20 @@ fn system_json(s: &rfcps_core::systems::System) -> Value {
             v
         })
         .collect();
-    json!({"number": s.number, "type": s.type_id, "name": s.name, "sharing": s.sharing, "ownId": s.own_id, "tx": s.tx,
+    json!({"number": s.number, "type": s.type_id, "name": s.name, "sharing": s.sharing, "fallback": fallback(&s.fallback), "ownId": s.own_id, "tx": s.tx,
         "needsKey": s.needs_key, "fields": fields, "entries": entries, "hasSecret": s.secret.is_some(),
         "trafficKeys": s.traffic_keys.iter().map(|k| json!({"id": k.id, "seed": k.seed, "key": Value::Null, "flags": k.flags, "slot": k.slot}))
             .chain(s.aes_keys.iter().map(|k| json!({"id": k.id, "seed": Value::Null, "key": rfcps_core::systems::key_hex_32(&k.key), "flags": k.flags, "slot": k.slot})))
             .collect::<Vec<_>>()})
+}
+
+/// A fallback: null for none, a channel's number, or below 0 a number as stored whose name no longer matches.
+fn fallback(f: &Fallback) -> Value {
+    match f {
+        Fallback::None => Value::Null,
+        Fallback::Channel(n) => json!(n),
+        Fallback::Stale(n) => json!(-i32::from(*n)),
+    }
 }
 
 fn dump(cp: &Codeplug) -> Value {
@@ -118,6 +129,7 @@ fn dump(cp: &Codeplug) -> Value {
                 "lat": c.lat, "lon": c.lon, "sfr": c.sfr, "sfrA": c.sfr_a, "sfrB": c.sfr_b, "toneBurst": c.tone_burst, "acceptBadCrc": c.accept_bad_crc,
                 "kind": c.kind(),
                 "tagTx": t.map(|t| t.tx), "baseOwn": t.map(|t| t.base_own), "noFallback": t.map(|t| t.no_fallback),
+                "fallback": t.map_or(Value::Null, |t| fallback(&t.fallback)),
                 "system": t.and_then(|t| (t.system != 0xFF).then(|| u16::from(t.system) + 1)),
                 "params": params,
             })

@@ -1203,6 +1203,83 @@ fn t3_system_with_channel() -> System {
     s
 }
 
+/// Adds plain channels "Local" (2) and "Backup" (3) to the harness's channel 1.
+fn with_two_more(cp: &mut Codeplug) {
+    for (n, name) in [(2, "Local"), (3, "Backup")] {
+        let mut c = Channel::new(n, 441_000_000, 441_000_000);
+        c.name = name.into();
+        cp.channels.push(c);
+    }
+}
+
+#[test]
+fn a_systems_fallback_channel_and_sharing_are_set() {
+    let mut h = harness_on_systems(|cp| {
+        with_two_more(cp);
+        cp.systems.push(t3_system_with_channel());
+    });
+    click_prefix(&mut h, "1  T3 Net");
+    assert_eq!((&doc_systems(&h)[0].fallback, doc_systems(&h)[0].sharing), (&Fallback::None, sys::SHARE_IDENTITY));
+    pick(&mut h, "Fallback channel", "2  Local");
+    retype(&mut h, "Search time before fallback (s)", "45");
+    pick(&mut h, "What to send", "Whole system with key");
+    let s = &doc_systems(&h)[0];
+    assert_eq!((&s.fallback, s.sharing), (&Fallback::Channel(2), sys::SHARE_WHOLE));
+    assert!(matches!(&s.fields, SystemFields::T3(f) if f.fallback_hold == 45));
+    pick(&mut h, "What to send", "Off");
+    pick(&mut h, "Fallback channel", "none");
+    assert_eq!((&doc_systems(&h)[0].fallback, doc_systems(&h)[0].sharing), (&Fallback::None, sys::SHARE_OFF));
+
+    // A P25 trunked system has both, and says that the radio doesn't use the fallback yet.
+    click(&mut h, "Add P25 trunked system");
+    h.get_by_label("Saved for later: the radio doesn't use a fallback channel on P25 yet.");
+    pick(&mut h, "Fallback channel", "3  Backup");
+    assert_eq!(doc_systems(&h)[1].fallback, Fallback::Channel(3));
+
+    // The systems whose channels stay where they are have no fallback, and no key to send.
+    for (add, keys) in [("Add NXDN conventional system", "The scrambler keys are never sent."), ("Add DMR AES-256 system", "The AES keys are never sent.")] {
+        click(&mut h, add);
+        assert!(h.query_by_role_and_label(Role::ComboBox, "Fallback channel").is_none());
+        h.get_by_label_contains(keys);
+        pick(&mut h, "What to send", "Whole system");
+        assert_eq!(doc_systems(&h).last().unwrap().sharing, sys::SHARE_WHOLE);
+    }
+}
+
+#[test]
+fn a_sharing_level_this_editor_does_not_know_is_shown_and_kept() {
+    let mut h = harness_on_systems(|cp| {
+        let mut s = t3_system_with_channel();
+        s.sharing = 7;
+        s.fallback = Fallback::Stale(9);
+        cp.systems.push(s);
+    });
+    click_prefix(&mut h, "1  T3 Net");
+    let shown = |h: &H, l: &str| h.get_by_role_and_label(Role::ComboBox, l).accesskit_node().value();
+    assert_eq!(shown(&h, "What to send").as_deref(), Some("Unknown (7)"));
+    assert_eq!(shown(&h, "Fallback channel").as_deref(), Some("#9 (gone or renamed)"));
+    assert_eq!((doc_systems(&h)[0].sharing, &doc_systems(&h)[0].fallback), (7, &Fallback::Stale(9)));
+}
+
+#[test]
+fn a_trunked_channel_gets_a_fallback_of_its_own_or_none() {
+    let mut h = harness_with_channel(|cp| {
+        with_two_more(cp);
+        cp.systems.push(t3_system_with_channel());
+    });
+    pick(&mut h, "Mode", "DMR Tier III Trunking");
+    let tag = |h: &H| channel(h).tagged.clone().unwrap();
+    pick(&mut h, "Fallback channel", "3  Backup");
+    assert_eq!(tag(&h).fallback, Fallback::Channel(3));
+    // No fallback on this channel hides the list and keeps the choice.
+    click(&mut h, "No fallback on this channel");
+    assert!(h.query_by_role_and_label(Role::ComboBox, "Fallback channel").is_none());
+    assert!(tag(&h).no_fallback && tag(&h).fallback == Fallback::Channel(3));
+    click(&mut h, "No fallback on this channel");
+    pick(&mut h, "Fallback channel", "The system's");
+    assert_eq!(tag(&h).fallback, Fallback::None);
+}
+
 #[test]
 fn a_tier_iii_system_is_added_edited_and_given_a_key() {
     let mut h = harness_on_systems(|_| {});

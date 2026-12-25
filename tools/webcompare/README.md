@@ -43,7 +43,7 @@ editor's own model: 39 channels, 7 zones, 10 contacts and 2 RX lists.
 | `chirp_img_js.mjs` | `RFCPS_CHIRPIMG_DIR` | made-up CHIRP images of a UV-5R, the codeplug image the web editor makes of each, its notes or error |
 | `stock_tyt_js.mjs` | `RFCPS_STOCKTYT_DIR` | made-up stock TYT-family codeplugs, the codeplug image the web editor makes of each, and its notes |
 | `edit_systems.mjs` | `RFCPS_SYS_DIR` | whole images for P25 trunked system edits |
-| `edit_t3.mjs` | `RFCPS_T3_DIR` | whole images for DMR Tier III system edits |
+| `edit_t3.mjs` | `RFCPS_T3_DIR` | whole images for DMR Tier III system edits, fallback channels and sharing too |
 | `edit_aprs.mjs` | `RFCPS_APRS_DIR` | whole images for DTMF contact and APRS configuration edits |
 | `qdmr_aprs_js.mjs` | `qdmr/` of `RFCPS_APRS_DIR` | qdmr export and import with DTMF and APRS (`fixtures/rich_aprs.yaml` is the file imported) |
 | `iddb_gold.mjs` | `RFCPS_IDDB_DIR` | the DMR ID database in format N |

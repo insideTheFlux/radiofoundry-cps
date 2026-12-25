@@ -7,12 +7,12 @@
 
 use crate::bulkui::{self, TableState};
 use crate::theme;
-use crate::widgets::{checked_text, freq_edit, name_edit, offered_kinds, tx_freq_edit, tx_refusal};
+use crate::widgets::{checked_text, fallback_combo, freq_edit, name_edit, offered_kinds, tx_freq_edit, tx_refusal};
 use eframe::egui::{self, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use rfcps_core::fields::parse_tone;
 use rfcps_core::freqs::{listen_band, set_rx, set_tx, ListenBand};
-use rfcps_core::modes::{self, Params};
+use rfcps_core::modes::{self, Fallback, Params};
 use rfcps_core::systems::System;
 use rfcps_core::records::{Channel, Mode, MAX_CHANNELS};
 use rfcps_core::model::ZONE_MAX_CHANNELS;
@@ -44,6 +44,8 @@ struct Choices {
     contacts: Vec<(u16, String)>,
     lists: Vec<(u8, String)>,
     aprs: Vec<(u8, String)>,
+    /// What the selected channel's fallback may name, when it runs on a trunked system.
+    fallbacks: Vec<(Fallback, String)>,
 }
 
 pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut TableState) {
@@ -91,6 +93,10 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
             .map(|l| (l.number, l.name.clone()))
             .collect(),
         aprs: cp.aprs.iter().map(|a| (a.number, a.name.clone())).collect(),
+        fallbacks: selected
+            .and_then(|n| cp.channel(n)?.tagged.as_ref())
+            .filter(|t| matches!(t.kind, modes::KIND_T3 | modes::KIND_P25_TRUNK))
+            .map_or_else(Vec::new, |t| cp.fallback_channels(&t.fallback)),
     };
     // The table keeps its natural width in a panel on the left and the form fills the rest, so a wide window leaves
     // its spare room at the far right instead of a hole in the middle.
@@ -1159,8 +1165,11 @@ fn squelch_combo(ui: &mut Ui, salt: (&str, u16), value: &mut u8, open: &str) -> 
         .response
 }
 
+/// As wide as the narrowest form has room for beside "No fallback on this channel".
+const TRUNK_LIST_W: f32 = 175.0;
+
 /// The section of a channel that runs on a system (P25 trunked, DMR Tier III): the system, whether it follows every
-/// group (P25 trunked), the talk target, the RX group list and no fallback.
+/// group (P25 trunked), the talk target, the RX group list and the fallback.
 fn trunk_group(
     ui: &mut Ui,
     c: &mut Channel,
@@ -1175,6 +1184,8 @@ fn trunk_group(
     group(ui, title);
     let mut system = c.tagged.as_ref().map_or(0xFF, |t| t.system);
     let mut no_fallback = c.tagged.as_ref().is_some_and(|t| t.no_fallback);
+    let mut fallback = c.tagged.as_ref().map_or(Fallback::None, |t| t.fallback.clone());
+    let p25 = follow_all.is_some();
     egui::Grid::new(("trunk", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
         let l = ui.label("System");
         let shown = systems
@@ -1186,7 +1197,7 @@ fn trunk_group(
             );
         egui::ComboBox::from_id_salt(("trunksys", number))
             .selected_text(shown)
-            .width(220.0)
+            .width(TRUNK_LIST_W)
             .truncate()
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut system, 0xFF, "none");
@@ -1227,18 +1238,31 @@ fn trunk_group(
         let l = ui.label("No fallback on this channel");
         ui.checkbox(&mut no_fallback, "").labelled_by(l.id);
         ui.end_row();
+        if !no_fallback {
+            let l = ui.label("Fallback channel");
+            fallback_combo(ui, ("trunkfallback", number), TRUNK_LIST_W, &mut fallback, "The system's", &choices.fallbacks).labelled_by(l.id);
+            ui.end_row();
+        }
         let l = ui.label("Accept Invalid CRC");
         ui.checkbox(&mut c.accept_bad_crc, "").labelled_by(l.id);
         ui.end_row();
     });
     ui.label(
-        RichText::new("The channel's frequencies are the system's first control channel's. It transmits only when its RX Only is off and the system allows it.")
-            .size(13.0)
-            .color(muted),
+        RichText::new(format!(
+            "The channel's frequencies are the system's first control channel's. It transmits only when its RX Only is off and the system allows it. {}",
+            if p25 {
+                "The radio doesn't use a fallback channel on P25 yet."
+            } else {
+                "The radio goes to the fallback channel when it can't find the system."
+            }
+        ))
+        .size(13.0)
+        .color(muted),
     );
     if let Some(t) = &mut c.tagged {
         t.system = system;
         t.no_fallback = no_fallback;
+        t.fallback = fallback;
     }
 }
 

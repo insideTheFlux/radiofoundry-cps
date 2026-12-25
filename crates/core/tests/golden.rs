@@ -889,6 +889,62 @@ fn tier_iii_systems_encode_like_the_web_editor() {
     same(&gone, &want("t3_3.bin"), "the system deleted");
     let area = kv::decode_area(gone.bytes());
     assert!(area.entries.iter().all(|e| !(0x0100..0x0400).contains(&e.key) && e.key != 0x0800 && e.key != 0x0900 || (0x0400..0x0800).contains(&e.key)));
+
+    // 4: a fallback channel for the system, another for the channel, and the whole system shared
+    use rfcps_core::bulk::Table;
+    use rfcps_core::modes::Fallback;
+    let own = |cp: &mut Codeplug, f: Fallback| {
+        let i = pos(cp, 6);
+        cp.channels[i].tagged.as_mut().unwrap().fallback = f;
+    };
+    let mut cp = Codeplug::decode(&owned);
+    cp.systems[0].fallback = Fallback::Channel(1);
+    cp.systems[0].sharing = systems::SHARE_WHOLE;
+    own(&mut cp, Fallback::Channel(2));
+    let four = cp.encode(&owned);
+    same(&four, &want("t3_4.bin"), "fallback channels and sharing");
+
+    // 5: the system's fallback renamed, the channel's deleted
+    let mut cp = Codeplug::decode(&four);
+    let i = pos(&cp, 1);
+    cp.channels[i].name = "Renamed".into();
+    rfcps_core::order::remove(&mut cp, Table::Channels, &[2]);
+    same(&cp.encode(&four), &want("t3_5.bin"), "a fallback renamed, another deleted");
+
+    // 6: the system's fallback moved to a free number, the channel's own taken away, nothing shared
+    let mut cp = Codeplug::decode(&four);
+    rfcps_core::order::move_to(&mut cp, Table::Channels, &[1], 60);
+    own(&mut cp, Fallback::None);
+    cp.systems[0].sharing = systems::SHARE_OFF;
+    same(&cp.encode(&four), &want("t3_6.bin"), "a fallback moved");
+
+    // 7: both renamed by another tool: the numbers are kept as they are stored
+    let other = want("t3_7in.bin");
+    let mut cp = Codeplug::decode(&other);
+    assert_eq!(cp.systems[0].fallback, Fallback::Stale(1));
+    cp.systems[0].name = "Edited".into();
+    same(&cp.encode(&other), &want("t3_7.bin"), "fallbacks whose names no longer match");
+
+    // What the lists offer, after "none"
+    let lists: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/t3_lists.json")).unwrap()).unwrap();
+    let offered = |cp: &Codeplug, current: &Fallback| -> Vec<serde_json::Value> {
+        let mut v = vec![serde_json::Value::Null];
+        v.extend(cp.fallback_channels(current).into_iter().map(|(f, _)| match f {
+            Fallback::Channel(n) => i64::from(n).into(),
+            Fallback::Stale(n) => (-i64::from(n)).into(),
+            Fallback::None => serde_json::Value::Null,
+        }));
+        v
+    };
+    let mut cp = Codeplug::decode(&four);
+    let tag = cp.channel(6).unwrap().tagged.clone().unwrap();
+    assert_eq!(offered(&cp, &cp.systems[0].fallback), *lists["system"].as_array().unwrap());
+    assert_eq!(offered(&cp, &tag.fallback), *lists["channel"].as_array().unwrap());
+    let stale = Codeplug::decode(&other);
+    assert_eq!(offered(&stale, &stale.systems[0].fallback), *lists["stale"].as_array().unwrap());
+    let (i1, sys) = (pos(&cp, 1), cp.systems.clone());
+    modes::set_kind(&mut cp.channels[i1], modes::KIND_T3, Mode::Dmr, &sys);
+    assert_eq!(offered(&cp, &cp.systems[0].fallback), *lists["kind"].as_array().unwrap());
 }
 
 /// DTMF contacts and APRS configurations (open-firmware-cps.md 7.3.7, 7.3.8): created, edited and deleted, and an APRS

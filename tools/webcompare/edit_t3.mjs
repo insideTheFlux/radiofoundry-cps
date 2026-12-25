@@ -4,9 +4,11 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 const J = `${process.env.RFOUNDRY_DIR || process.env.HOME + "/rfoundry"}/site/static/js/codeplug`;
 const { CodeplugImage } = await import(`${J}/image.js`);
-const { decode, encode, remove } = await import(`${J}/model.js`);
+const { decode, encode, remove, moveTo } = await import(`${J}/model.js`);
 const { setKind, newSystem } = await import(`${J}/channelmodes.js`);
 const { decodeArea, dedupe, setValue, putArea } = await import(`${J}/kv.js`);
+const { channelAddr } = await import(`${J}/records.js`);
+const { fallbackOptions } = await import(`${J}/../editor/views.js`);
 const out = process.argv[3];
 mkdirSync(out, { recursive: true });
 const load = (b) => decode(CodeplugImage.from(b));
@@ -56,4 +58,44 @@ save("t3_2.bin", m);
 m = load(Uint8Array.from(withOwned));
 remove(m, "systems", [m.systems[0]]);
 save("t3_3.bin", m);
+
+// 4: from t3_1b: a fallback channel for the system, another for the channel, and the whole system shared
+m = load(Uint8Array.from(withOwned));
+m.systems[0].fallback = ch(m, 1);
+m.systems[0].sharing = 2;
+ch(m, 6).fallback = ch(m, 2);
+const b4 = Uint8Array.from(save("t3_4.bin", m));
+
+// 5: from that: the system's fallback renamed, the channel's deleted
+m = load(Uint8Array.from(b4));
+ch(m, 1).name = "Renamed";
+remove(m, "channels", [ch(m, 2)]);
+save("t3_5.bin", m);
+
+// 6: from t3_4: the system's fallback moved to a free number, the channel's own taken away, nothing shared
+m = load(Uint8Array.from(b4));
+moveTo(m, "channels", [ch(m, 1)], 60);
+ch(m, 6).fallback = null;
+m.systems[0].sharing = 0;
+save("t3_6.bin", m);
+
+// 7: from t3_4 with both channels renamed by another tool, so their names no longer match: kept as they are stored
+const other = Uint8Array.from(b4);
+for (const n of [1, 2]) other[channelAddr(n)] = 0x58;
+writeFileSync(`${out}/t3_7in.bin`, Buffer.from(other));
+m = load(Uint8Array.from(other));
+m.systems[0].name = "Edited";
+save("t3_7.bin", m);
+
+// What the lists offer: the channels' numbers, null for none, a number below 0 for one as stored
+const offer = (list) => list.map(([v]) => (v == null ? null : typeof v === "number" ? -v : v.number));
+const t0 = (k) => k;
+const m4 = load(Uint8Array.from(b4)), m7 = load(Uint8Array.from(other)), mk = load(Uint8Array.from(b4));
+setKind(mk, ch(mk, 1), 1);
+writeFileSync(`${out}/t3_lists.json`, JSON.stringify({
+	system: offer(fallbackOptions(m4, t0, m4.systems[0].fallback, null, "none")),
+	channel: offer(fallbackOptions(m4, t0, ch(m4, 6).fallback, ch(m4, 6))),
+	stale: offer(fallbackOptions(m7, t0, m7.systems[0].fallback, null, "none")),
+	kind: offer(fallbackOptions(mk, t0, mk.systems[0].fallback, null, "none")),
+}));
 console.log("done");

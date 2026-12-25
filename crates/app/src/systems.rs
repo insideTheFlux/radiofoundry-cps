@@ -6,8 +6,9 @@
 //! new system is listen only until the user turns the transmit side on.
 
 use crate::theme;
-use crate::widgets::{checked_text, name_edit, parse_mhz};
+use crate::widgets::{checked_text, fallback_combo, name_edit, parse_mhz};
 use eframe::egui::{self, RichText, Ui};
+use rfcps_core::modes::Fallback;
 use rfcps_core::systems::{
     self as sys, AesKey, EntryBody, SysEntry, System, SystemFields, T3Key, T3System, TrafficKey, MAX_ENTRIES,
     MAX_SYSTEMS, SYSTEM_AES, SYSTEM_NXDN, SYSTEM_P25_TRUNK, SYSTEM_T3,
@@ -395,6 +396,11 @@ fn form(ui: &mut Ui, cp: &mut Codeplug, number: u16, selected: &mut Option<u16>)
         .iter()
         .filter(|c| c.tagged.as_ref().is_some_and(|t| t.system != 0xFF && u16::from(t.system) + 1 == number))
         .count();
+    let fallbacks = cp
+        .systems
+        .iter()
+        .find(|s| s.number == number && trunked(s))
+        .map_or_else(Vec::new, |s| cp.fallback_channels(&s.fallback));
     let Some(s) = cp.systems.iter_mut().find(|s| s.number == number) else { return };
     ui.label(RichText::new(format!("System {number}")).heading());
 
@@ -513,10 +519,18 @@ fn form(ui: &mut Ui, cp: &mut Codeplug, number: u16, selected: &mut Option<u16>)
             ui.end_row();
         });
         ui.label(RichText::new("0 seconds goes back to the control channel at once. 0 dBm uses the radio's own threshold.").size(13.0).color(muted));
+
+        group(ui, "Fallback");
+        egui::Grid::new(("sys_fb", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
+            let l = ui.label("Fallback channel");
+            fallback_combo(ui, ("sys_fallback", number), 220.0, &mut s.fallback, "none", &fallbacks).labelled_by(l.id);
+            ui.end_row();
+        });
+        ui.label(RichText::new("Saved for later: the radio doesn't use a fallback channel on P25 yet.").size(13.0).color(muted));
     }
 
     if let SystemFields::T3(f) = &mut s.fields {
-        t3_form(ui, f, number);
+        t3_form(ui, f, &mut s.fallback, &fallbacks, number);
     }
     if s.type_id == SYSTEM_P25_TRUNK {
         entries(ui, s, number);
@@ -566,6 +580,10 @@ fn form(ui: &mut Ui, cp: &mut Codeplug, number: u16, selected: &mut Option<u16>)
         );
     }
 
+    if trunked(s) || matches!(s.type_id, SYSTEM_NXDN | SYSTEM_AES) {
+        sharing_group(ui, s, number);
+    }
+
     group(ui, "Delete");
     let confirm = egui::Id::unique(("sys_delete", number));
     let asking = ui.data(|d| d.get_temp::<bool>(confirm)).unwrap_or(false);
@@ -587,6 +605,36 @@ fn form(ui: &mut Ui, cp: &mut Codeplug, number: u16, selected: &mut Option<u16>)
     } else if ui.button("Delete system…").clicked() {
         ui.data_mut(|d| d.insert_temp(confirm, true));
     }
+}
+
+/// Whether the radio goes from channel to channel on the system: it then has a fallback and a key of its own.
+fn trunked(s: &System) -> bool {
+    matches!(s.type_id, SYSTEM_P25_TRUNK | SYSTEM_T3)
+}
+
+/// What goes along when a zone or channel on the system is shared over the air (channel-modes.md 7.1). A level this
+/// editor doesn't know is shown and kept.
+fn sharing_group(ui: &mut Ui, s: &mut System, number: u16) {
+    let levels = [
+        (sys::SHARE_OFF, "Off".to_string()),
+        (sys::SHARE_IDENTITY, "Identity only".to_string()),
+        (sys::SHARE_WHOLE, if trunked(s) { "Whole system with key" } else { "Whole system" }.to_string()),
+    ];
+    group(ui, "Wireless zone/channel sharing");
+    egui::Grid::new(("sys_sharing", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
+        let shown = levels.iter().find(|(v, _)| *v == s.sharing).map_or_else(|| format!("Unknown ({})", s.sharing), |(_, n)| n.clone());
+        combo(ui, ("sys_share", number), "What to send", &shown, &mut s.sharing, &levels);
+    });
+    let keys = match s.type_id {
+        SYSTEM_NXDN => "The scrambler keys are never sent.",
+        SYSTEM_AES => "The AES keys are never sent.",
+        _ => "The key is sent only with \"Whole system with key\", and only if keys are turned on for that share.",
+    };
+    ui.label(
+        RichText::new(format!("What goes along when you share a zone or channel that uses this system. With the identity only, the other radio must have the system already. {keys}"))
+            .size(13.0)
+            .color(theme::palette(ui).muted),
+    );
 }
 
 /// Sites, control channels and the channel plan of a P25 trunked system.
@@ -751,7 +799,7 @@ fn check(ui: &mut Ui, label: &str, value: &mut bool) {
 }
 
 /// A DMR Tier III system's fields (dmr-trunking-codeplug.md 1).
-fn t3_form(ui: &mut Ui, f: &mut T3System, number: u16) {
+fn t3_form(ui: &mut Ui, f: &mut T3System, fallback: &mut Fallback, fallbacks: &[(Fallback, String)], number: u16) {
     let muted = theme::palette(ui).muted;
     group(ui, "Network");
     egui::Grid::new(("t3_net", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
@@ -820,11 +868,18 @@ fn t3_form(ui: &mut Ui, f: &mut T3System, number: u16) {
 
     group(ui, "Fallback");
     egui::Grid::new(("t3_fb", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
-        let l = ui.label("Hold on the fallback channel (s)");
+        let l = ui.label("Fallback channel");
+        fallback_combo(ui, ("t3_fallback", number), 220.0, fallback, "none", fallbacks).labelled_by(l.id);
+        ui.end_row();
+        let l = ui.label("Search time before fallback (s)");
         num_field(ui, egui::Id::unique(("t3_hold", number)), &mut f.fallback_hold, 255, 70.0).labelled_by(l.id);
         ui.end_row();
     });
-    ui.label(RichText::new("0 seconds uses 30.").size(13.0).color(muted));
+    ui.label(
+        RichText::new("When the radio can't find the system for this long (0: 30 seconds), it goes to the fallback channel and works there as usual. It keeps looking for the system and returns when it finds it.")
+            .size(13.0)
+            .color(muted),
+    );
 
     group(ui, "Commands from the network");
     egui::Grid::new(("t3_cmd", number)).num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
