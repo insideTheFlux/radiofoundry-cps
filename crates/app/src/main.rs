@@ -1140,13 +1140,12 @@ impl App {
                     .corner_radius(4.0)
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(text.as_str());
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("x").on_hover_text("Close").clicked() {
-                                    close = true;
-                                }
-                            });
+                        // the button first, so a long text wraps in the width that is left
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            if ui.small_button("x").on_hover_text("Close").clicked() {
+                                close = true;
+                            }
+                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.label(text.as_str()));
                         });
                     });
             });

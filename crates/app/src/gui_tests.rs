@@ -750,6 +750,19 @@ fn a_failed_write_banner_can_be_closed() {
     assert!(h.state().banner.is_none());
 }
 
+#[test]
+fn a_long_result_stays_inside_the_window_with_its_close_button() {
+    let mut h = harness_with_doc();
+    let text = format!("Write failed: {}", rfcps_link::LinkError::Unprepared);
+    h.state_mut().banner = Some((false, text.clone()));
+    h.run();
+    for r in [h.get_by_label(&text).rect(), h.get_by_label("x").rect()] {
+        assert!(r.left() >= 0.0 && r.right() <= 1240.0, "{r:?}");
+    }
+    click(&mut h, "x");
+    assert!(h.state().banner.is_none());
+}
+
 /// Every tab of a real image, with its first row selected. Reads the file only.
 #[test]
 fn a_real_image_draws_on_every_tab() {
