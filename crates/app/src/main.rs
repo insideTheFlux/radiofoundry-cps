@@ -197,8 +197,9 @@ impl App {
         }
     }
 
-    fn open_image(&mut self, bytes: &[u8], source: String) {
-        self.doc = Some(Doc::from_image(Image::from_bytes(bytes), source));
+    /// Shows another codeplug.
+    fn show_doc(&mut self, doc: Doc) {
+        self.doc = Some(doc);
         self.doc_serial += 1;
         self.zone = 0;
     }
@@ -287,7 +288,7 @@ impl App {
                 let h = doc.cp.iddb.as_ref();
                 // firmware from before the compact format shows no names from one: a write sends it again as it reads it
                 if h.is_some_and(|h| h.format == b'C') && self.radio_facts.compact == Some(false) {
-                    doc.iddb_pending = true;
+                    doc.iddb_changed = true;
                     "This radio's firmware can't read the compact ID database it holds. Write to radio sends it again in the format it reads.".into()
                 } else {
                     format!("Read the codeplug and the DMR ID database ({} names).", h.map_or(0, |h| h.count))
@@ -367,11 +368,7 @@ impl App {
 
     /// An empty codeplug to fill in. It did not come from the radio, so writing it replaces what the radio holds.
     fn new_codeplug(&mut self) {
-        let mut d = Doc::from_image(Image::blank(), "new codeplug".to_string());
-        d.from_file = true;
-        self.doc = Some(d);
-        self.doc_serial += 1;
-        self.zone = 0;
+        self.show_doc(Doc::from_file(Image::blank(), "new codeplug".to_string()));
         self.channel = None;
         self.contact = None;
         self.list = 0;
@@ -541,10 +538,7 @@ impl App {
     fn open_path(&mut self, path: &std::path::Path) {
         match exchange::open_file(path) {
             Ok(f) => {
-                self.open_image(f.image.bytes(), path.display().to_string());
-                if let Some(d) = &mut self.doc {
-                    d.from_file = true;
-                }
+                self.show_doc(Doc::from_file(f.image, path.display().to_string()));
                 self.status = f.status;
                 self.notice = f.notice;
             }
@@ -619,10 +613,8 @@ impl App {
         f: impl FnOnce(&mut rfcps_core::Codeplug) -> Result<Vec<String>, String>,
     ) {
         if self.doc.is_none() {
-            let mut d = Doc::from_image(Image::blank(), source.to_string());
             // it did not come from a radio, so a write replaces what the radio holds (as for a new codeplug)
-            d.from_file = true;
-            self.doc = Some(d);
+            self.doc = Some(Doc::from_file(Image::blank(), source.to_string()));
             self.doc_serial += 1;
         }
         let Some(doc) = &mut self.doc else { return };
@@ -796,7 +788,7 @@ impl App {
                 self.ask_replace(Replace::Read, &ui.ctx().clone());
             }
             let errors = problems::error_count(&self.problems);
-            let dirty = self.doc.as_mut().is_some_and(|d| d.dirty() || d.from_file || d.iddb_pending);
+            let dirty = self.doc.as_mut().is_some_and(|d| d.dirty() || d.from_file || d.iddb_pending());
             let can_write = self.doc.is_some()
                 && errors == 0
                 && dirty
@@ -1106,6 +1098,9 @@ impl App {
             self.banner = Some((!msg.starts_with("Write failed"), msg));
             self.status.clear();
         }
+        if let Some(f) = self.flow.facts.take() {
+            self.radio_facts = f;
+        }
         // Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) outside a text field
         let (z, y, shift) = ui.input(|i| {
             (
@@ -1383,7 +1378,7 @@ impl App {
                 }
                 Tab::IdDb => {
                     // the database left on the radio, and a button that reads it
-                    if let Some((seen, _, false)) = self.iddb_on_radio.as_ref().filter(|_| self.reading_iddb.is_none() && !doc.iddb_pending) {
+                    if let Some((seen, _, false)) = self.iddb_on_radio.as_ref().filter(|_| self.reading_iddb.is_none() && !doc.iddb_changed) {
                         ui.label(iddbtab::on_radio_text(seen));
                         ui.horizontal(|ui| {
                             read_iddb = ui.add_enabled(self.reading.is_none() && !self.flow.busy(), egui::Button::new("Read it from the radio")).clicked();

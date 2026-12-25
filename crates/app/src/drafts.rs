@@ -199,11 +199,10 @@ impl Found {
         let gone = || format!("The unsaved work in {} can't be read.", self.path.display());
         let data = read(&self.path).ok_or_else(gone)?;
         let (head, image) = parse(&data).ok_or_else(gone)?;
-        let mut d = Doc::from_image(Image::from_bytes(image), self.source.clone());
+        let mut d = Doc::from_file(Image::from_bytes(image), self.source.clone());
         // a draft of an older version doesn't have it
         let opened: Option<Vec<u8>> = head["opened"].as_array().and_then(|a| a.iter().map(|x| x.as_u64()?.try_into().ok()).collect());
         d.opened = opened.and_then(|b| rfcps_core::records::Identity::from_bytes(&b)).unwrap_or(d.opened);
-        d.from_file = true;
         d.mark_unsaved();
         Ok(d)
     }
@@ -259,6 +258,23 @@ mod tests {
         let mut v: Vec<_> = std::fs::read_dir(d).unwrap().flatten().map(|f| f.path().extension().unwrap().to_string_lossy().into_owned()).collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn restored_work_offers_its_id_database_with_a_write() {
+        use rfcps_core::iddb;
+        let dir = dir("iddb");
+        let mut img = Image::blank();
+        iddb::write_n(&mut img, &[iddb::Record { id: 9_990_001, text: "N0CALL".into() }], 16, usize::MAX).unwrap();
+        let mut doc = Doc::from_image(img, "radio on x".into());
+        edit(&mut doc, "Alpha");
+        assert!(!doc.iddb_pending(), "the radio it was read from has it");
+        let mut a = Drafts::open(dir.clone()).unwrap();
+        a.keep(&mut doc, 1).unwrap();
+        drop(a);
+        let back = Drafts::open(dir.clone()).unwrap().found()[0].restore().unwrap();
+        assert!(back.from_file && back.iddb_pending() && !back.iddb_changed);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

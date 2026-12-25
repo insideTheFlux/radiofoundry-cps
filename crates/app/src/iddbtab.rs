@@ -521,8 +521,10 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut IdDbUi, facts: RadioFacts) {
                 }
             }
         }
-        if doc.iddb_pending {
+        if doc.iddb_changed {
             ui.colored_label(pal.warn, "The ID database changed here: Write to Radio sends it.");
+        } else if doc.iddb_pending() {
+            ui.label("Write to Radio offers to send it too.");
         }
         ui.add_space(8.0);
         ui.heading("Build from RadioID.net");
