@@ -84,6 +84,8 @@ control channel's frequencies), problems tests (a full or newer settings area, a
 secret needed but missing) and a link test that writes a system and a channel on it to the software radio. DMR Tier III systems are covered the same way (a new one transmits, as in the web editor; every field, the channel
 table, and the key: set from 32 hex digits, shown only when asked, removed; a Tier III channel on a system), with problems
 tests for the network model's limits and a link test where deleting a system also takes its secret and its own records.
+A system's fallback channel and what it shares, and a trunked channel's own fallback, are picked in the GUI tests, with a
+stale fallback and a sharing level this editor doesn't know shown and kept; the list of changes names both.
 DTMF contacts and APRS configurations have their own tabs and an APRS choice on a channel; the GUI tests add, edit
 and delete them, and a channel picks a configuration, which a delete clears. CSV (`dtmf-contacts.csv`, `aprs.csv`, and
 the channel table's APRS column naming the configuration) and qdmr (`positioning` APRS systems, `gnss` fixed position,

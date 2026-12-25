@@ -94,6 +94,9 @@ Items marked **(new)** came with 0.7.0. Items marked **(next)** are in the code 
 | NXDN conventional systems | Scrambler keys, shown only when asked |
 | DMR AES-256 | A PI key ID per channel; the keys, shown only when asked, each started random or filled by Generate |
 
+A trunked system or channel has a fallback channel, which the radio goes to when it can't find the system, and each system
+says what goes along when a zone or channel on it is shared over the air **(next)**.
+
 The recommended ham P25 and Tier III systems can be added from a site's control channel.
 
 **DMR ID database**
@@ -127,8 +130,6 @@ that qdmr ignores (keys are never written).
 The web editor can also:
 
 - open the radio backups (`.zip`) of the web installer. Import here reads only a stock DM-32UV's.
-- set the fallback channel of a trunked system or channel, and what goes along when a zone or channel on a system is
-  shared over the air. Here both stay as they are stored.
 - read and write a radio whose firmware is from before October 18, 2026, and has no fast codeplug protocol.
 - prepare the storage of a radio that comes straight from its original firmware.
 - switch a radio from USB network mode to its serial port.

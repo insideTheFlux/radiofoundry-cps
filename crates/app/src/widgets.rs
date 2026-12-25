@@ -4,6 +4,7 @@
 //! Small editing widgets shared by the tables.
 
 use eframe::egui::{self, Color32, Response, Stroke, Ui};
+use rfcps_core::modes::Fallback;
 
 /// The channel kinds and system types the connected radio runs, plus those the codeplug already has (the web editor's
 /// rule): published once a frame by the app, read by the pickers that offer a mode.
@@ -87,6 +88,23 @@ pub fn spawn_dialog(
         ctx.request_repaint();
     });
     rx
+}
+
+/// The list of a trunked system's or channel's fallback: `none` first, then the channels it may name
+/// (`Codeplug::fallback_channels`).
+pub fn fallback_combo(ui: &mut Ui, salt: (&str, u16), width: f32, value: &mut Fallback, none: &str, channels: &[(Fallback, String)]) -> Response {
+    let shown = channels.iter().find(|(f, _)| f == value).map_or(none, |(_, name)| name);
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(shown)
+        .width(width)
+        .truncate()
+        .show_ui(ui, |ui| {
+            ui.selectable_value(value, Fallback::None, none);
+            for (f, name) in channels {
+                ui.selectable_value(value, f.clone(), name);
+            }
+        })
+        .response
 }
 
 /// A text field that applies its text only when `accept` gives a value for it; while it is being typed the text
