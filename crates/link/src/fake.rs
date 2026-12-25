@@ -6,8 +6,10 @@
 
 use crate::fast::BLANK_CRC;
 use crate::frame::{self, Parsed};
+use crate::satellites::{ABORT, COMMIT, DATA, FREQS, FREQS_GET, FREQS_PART, INFO, LIST, REPLACE_BEGIN};
 use rfcps_core::iddb::AREA1;
 use rfcps_core::image::{read_blocks, BLOCK};
+use rfcps_core::satellites::{Tle, FREQ_BYTES};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::time::{Duration, Instant};
@@ -80,6 +82,10 @@ pub struct FakeRadio {
     /// computer's USB driver does with a transfer that never gets its end marker.
     pub hold_reply_to: Option<usize>,
     held: Vec<u8>,
+    /// Hear nothing from the request with this number on: the cable is out.
+    pub gone_from: Option<usize>,
+    /// Its satellite tracking.
+    pub satellites: FakeSatellites,
 }
 
 impl FakeRadio {
@@ -111,6 +117,8 @@ impl FakeRadio {
             storage_command: true,
             hold_reply_to: None,
             held: Vec::new(),
+            gone_from: None,
+            satellites: FakeSatellites::default(),
         }
     }
 
@@ -152,6 +160,9 @@ impl FakeRadio {
 
     fn handle(&mut self, cmd: u8, seq: u8, p: &[u8]) {
         self.requests += 1;
+        if self.gone_from.is_some_and(|n| self.requests >= n) {
+            return;
+        }
         if self.drop_request == Some(self.requests) {
             self.drop_request = None;
             return;
@@ -413,6 +424,14 @@ impl FakeRadio {
                 self.reply(cmd, seq, vec![0]);
             }
             (0x1C, _) => self.reply(cmd, seq, vec![2]),
+            (0x09, Some(&section)) => {
+                let r = self.satellites.view(section);
+                self.reply(cmd, seq, r);
+            }
+            (0x26, _) => {
+                let r = self.satellites.answer(p);
+                self.reply(cmd, seq, r);
+            }
             _ => self.reply(cmd, seq, vec![1]),
         }
     }
@@ -451,5 +470,152 @@ impl Read for FakeRadio {
             *b = self.tx.pop_front().unwrap();
         }
         Ok(n)
+    }
+}
+
+/// The radio's side of the SATELLITE command (RadioFoundry `docs/spec/satellite.md` 6).
+#[derive(Clone, Debug)]
+pub struct FakeSatellites {
+    /// The protocol version INFO gives; 0 for firmware without the command.
+    pub version: u8,
+    /// The `(section, line)` that gives the bands.
+    pub bands: (u8, String),
+    /// Its satellites' numbers and the moments of their orbit data, as LIST gives them.
+    pub orbits: Vec<(u32, u32)>,
+    /// Its satellites' frequencies, as FREQS_GET gives them.
+    pub freqs: Vec<u8>,
+    /// How many sets were put in place.
+    pub commits: usize,
+    /// Every request, in order.
+    pub requests: Vec<Vec<u8>>,
+    /// The view sections asked for, in order.
+    pub views: Vec<u8>,
+    /// Answer this request of the command (its first byte) with this status.
+    pub refuse: Option<(u8, u8)>,
+    /// Say a set is in place, but keep the old one.
+    pub keep_old: bool,
+    next: u16,
+    open: Option<Transfer>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Transfer {
+    id: u16,
+    count: usize,
+    len: usize,
+    crc: u32,
+    data: Vec<u8>,
+    freqs: Vec<u8>,
+}
+
+impl Default for FakeSatellites {
+    fn default() -> Self {
+        Self {
+            version: 7,
+            bands: (28, "board.bands=136000000-174000000,400000000-480000000".into()),
+            orbits: Vec::new(),
+            freqs: Vec::new(),
+            commits: 0,
+            requests: Vec::new(),
+            views: Vec::new(),
+            refuse: None,
+            keep_old: false,
+            next: 41,
+            open: None,
+        }
+    }
+}
+
+impl FakeSatellites {
+    pub fn view(&mut self, section: u8) -> Vec<u8> {
+        self.views.push(section);
+        let mut r = vec![0; 6];
+        let line = if self.bands.0 == section { self.bands.1.as_str() } else { "" };
+        r.extend_from_slice(format!("section={section}\nx=1\n{line}\n").as_bytes());
+        r
+    }
+
+    /// The satellites in a transfer's orbit data, when it is whole and in order.
+    fn orbits_of(t: &Transfer) -> Option<Vec<(u32, u32)>> {
+        let (mut out, mut d) = (Vec::new(), &t.data[..]);
+        while let [a, b, c, e, n, rest @ ..] = d {
+            let (name, rest) = rest.split_at_checked(usize::from(*n))?;
+            let (lines, rest) = rest.split_at_checked(138)?;
+            let text = |b: &[u8]| String::from_utf8(b.to_vec()).ok();
+            let id = u32::from_le_bytes([*a, *b, *c, *e]);
+            let tle = Tle { id, name: text(name)?, line1: text(&lines[..69])?, line2: text(&lines[69..])? };
+            out.push((id, u32::try_from(tle.epoch().ok()?).ok()?));
+            d = rest;
+        }
+        let ordered = out.windows(2).all(|w| w[0].0 < w[1].0);
+        (d.is_empty() && ordered && out.len() == t.count && crc32fast::hash(&t.data) == t.crc).then_some(out)
+    }
+
+    pub fn answer(&mut self, p: &[u8]) -> Vec<u8> {
+        self.requests.push(p.to_vec());
+        let Some(&op) = p.first().filter(|_| self.version > 0) else { return vec![1] };
+        if let Some((_, status)) = self.refuse.filter(|(o, _)| *o == op) {
+            return vec![status];
+        }
+        let word = |at: usize| u16::from_le_bytes([p[at], p[at + 1]]);
+        let mine = |t: &Option<Transfer>| t.as_ref().is_some_and(|t| p.len() >= 3 && t.id == word(1));
+        let mut r = vec![0];
+        match op {
+            INFO if p.len() == 1 => r.extend_from_slice(&[self.version, 10, 0, self.orbits.len() as u8, 0]),
+            LIST if p == [LIST, 0, 0] => {
+                r.push(self.orbits.len() as u8);
+                for (id, epoch) in &self.orbits {
+                    r.extend_from_slice(&id.to_le_bytes());
+                    r.extend_from_slice(&epoch.to_le_bytes());
+                }
+            }
+            REPLACE_BEGIN if p.len() == 9 => {
+                self.next += 1;
+                let crc = u32::from_le_bytes([p[5], p[6], p[7], p[8]]);
+                self.open = Some(Transfer { id: self.next, count: word(1).into(), len: word(3).into(), crc, ..Default::default() });
+                r.extend_from_slice(&self.next.to_le_bytes());
+            }
+            DATA if p.len() > 5 && p.len() <= 64 && mine(&self.open) => {
+                let t = self.open.as_mut().unwrap();
+                if usize::from(word(3)) != t.data.len() || t.data.len() + p.len() - 5 > t.len {
+                    return vec![2];
+                }
+                t.data.extend_from_slice(&p[5..]);
+                r.extend_from_slice(&(t.data.len() as u16).to_le_bytes());
+            }
+            FREQS | FREQS_PART if mine(&self.open) && p.len() > 4 => {
+                let t = self.open.as_mut().unwrap();
+                let (total, start, n, bytes) = if op == FREQS { (p[3], 0, p[3], &p[4..]) } else { (p[3], p[4], p[5], &p[6..]) };
+                let fits = usize::from(total) == t.count
+                    && t.freqs.len() == usize::from(start) * FREQ_BYTES
+                    && (1..=4).contains(&n)
+                    && bytes.len() == usize::from(n) * FREQ_BYTES
+                    && (op == FREQS || self.version >= 6);
+                if !fits || t.data.len() != t.len {
+                    return vec![2];
+                }
+                t.freqs.extend_from_slice(bytes);
+            }
+            COMMIT if p.len() == 7 && mine(&self.open) => {
+                let t = self.open.take().unwrap();
+                let ids: Vec<u32> = t.freqs.as_chunks::<FREQ_BYTES>().0.iter().map(|f| u32::from_le_bytes([f[0], f[1], f[2], f[3]])).collect();
+                match Self::orbits_of(&t) {
+                    Some(o) if p[3..] == t.crc.to_le_bytes() && o.iter().map(|x| x.0).eq(ids) => {
+                        if !self.keep_old {
+                            (self.orbits, self.freqs) = (o, t.freqs);
+                        }
+                        self.commits += 1;
+                    }
+                    _ => return vec![7],
+                }
+            }
+            ABORT if mine(&self.open) => self.open = None,
+            FREQS_GET if p.len() == 1 => {
+                r.push((self.freqs.len() / FREQ_BYTES) as u8);
+                r.extend_from_slice(&self.freqs);
+            }
+            _ => return vec![7],
+        }
+        r
     }
 }

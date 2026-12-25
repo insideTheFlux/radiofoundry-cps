@@ -547,7 +547,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut IdDbUi, facts: RadioFacts) {
             if st.download.is_none() {
                 if ui.button("Download from RadioID.net").clicked() {
                     st.message = None;
-                    st.download = Some(download::start(st.url.clone(), ui.ctx().clone()));
+                    st.download = Some(download::start(st.url.clone(), download::MAX_USERS, ui.ctx().clone()));
                 }
             } else if ui.button("Stop").clicked() {
                 if let Some(d) = &st.download {

@@ -109,6 +109,22 @@ fn every_tab_opens_and_draws() {
 }
 
 #[test]
+fn the_satellites_window_opens_without_a_codeplug() {
+    let mut h = harness();
+    click(&mut h, "Satellites…");
+    h.get_by_label("Download from AMSAT");
+    assert!(disabled(&h, "Send to radio"));
+    assert!(h.state().doc.is_none());
+    click(&mut h, "Close");
+    assert!(h.query_by_label("Download from AMSAT").is_none());
+    // and beside one
+    let mut h = harness_with_doc();
+    click(&mut h, "Satellites…");
+    click(&mut h, "Close");
+    assert!(!h.state_mut().doc.as_mut().unwrap().unsaved(), "no part of the codeplug");
+}
+
+#[test]
 fn the_import_and_export_menus_list_their_formats() {
     let mut h = harness_with_doc();
     click(&mut h, "Import");

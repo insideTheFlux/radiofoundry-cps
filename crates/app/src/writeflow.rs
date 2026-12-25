@@ -299,7 +299,7 @@ fn identity(parts: &Edited, edited: bool, name: &str, dmr_id: u32, units: Option
 }
 
 /// "a, b and c".
-fn list(parts: &[String]) -> String {
+pub fn list(parts: &[String]) -> String {
     match parts {
         [] => String::new(),
         [one] => one.clone(),

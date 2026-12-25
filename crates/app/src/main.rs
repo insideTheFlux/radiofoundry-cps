@@ -15,6 +15,7 @@ mod exchange;
 mod general;
 mod iddbtab;
 mod lists;
+mod satellites;
 mod aprs;
 mod dtmf;
 mod sound;
@@ -77,6 +78,7 @@ struct App {
     tables: bulkui::Tables,
     contact: Option<u16>,
     iddb: iddbtab::IdDbUi,
+    satellites: satellites::Satellites,
     /// What the last read learned about the radio (for the ID database).
     radio_facts: worker::RadioFacts,
     /// What the radio of the running read is, until its codeplug becomes the document.
@@ -172,6 +174,7 @@ impl App {
             channel: None,
             contact: None,
             iddb: iddbtab::IdDbUi::default(),
+            satellites: satellites::Satellites::default(),
             radio_facts: worker::RadioFacts::default(),
             pending_version: None,
             last_radio: None,
@@ -900,6 +903,14 @@ impl App {
                     d.redo();
                 }
             }
+            ui.separator();
+            if ui
+                .add_enabled(!busy, egui::Button::new("Satellites…"))
+                .on_hover_text("Send orbit data to a radio that tracks satellites. The codeplug is not touched.")
+                .clicked()
+            {
+                self.satellites.open = true;
+            }
         });
         if busy {
             let (d, t) = self.progress;
@@ -1101,6 +1112,7 @@ impl App {
         if let Some(f) = self.flow.facts.take() {
             self.radio_facts = f;
         }
+        self.satellites.show(&ctx, &port, &self.port_label());
         // Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) outside a text field
         let (z, y, shift) = ui.input(|i| {
             (
@@ -1460,6 +1472,7 @@ fn main() -> eframe::Result<()> {
             theme::load_cjk_fallback(&cc.egui_ctx);
             let mut app = App::new();
             app.iddb.keep_choices_in(worker::data_dir().join("id-database-settings.json"));
+            app.satellites.keep_choice_in(worker::data_dir().join("satellites.json"));
             app.use_drafts(worker::data_dir().join("drafts"));
             // `rfcps file.bin` opens that image at start.
             if let Some(path) = std::env::args_os().nth(1) {

@@ -10,3 +10,6 @@ rfcps-core = { path = "../core" }
 serialport = { version = "4", default-features = false }
 lz4_flex = { version = "0.11", default-features = false, features = ["safe-decode", "safe-encode"] }
 crc32fast = "1"
+
+[dev-dependencies]
+serde_json = "1"
