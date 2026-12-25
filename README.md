@@ -125,7 +125,12 @@ that qdmr ignores (keys are never written).
 
 The web editor also has these:
 
+- Opening a radio backup (`.zip`) made by the web installer as a codeplug. Import reads only a stock DM-32UV's.
 - Preparing the storage of a radio that comes straight from its original firmware.
+- Reading and writing a radio whose firmware is from before October 18, 2026, and has no fast codeplug protocol.
+- A notice when newer firmware is out for the radio.
+
+RadioFoundry's site also has a page that sends satellite data to a radio.
 
 ## Screenshots
 
