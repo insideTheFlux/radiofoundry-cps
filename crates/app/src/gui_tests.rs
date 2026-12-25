@@ -512,6 +512,64 @@ fn open_and_read_ask_before_they_throw_away_edits() {
     }
 }
 
+#[test]
+fn a_file_that_is_no_codeplug_leaves_the_open_one_alone() {
+    let dir = std::env::temp_dir().join(format!("rfcps-gui-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = harness_with_doc();
+    h.state_mut().tab = Tab::Channels;
+    h.run();
+    click(&mut h, "Add channel");
+    // a firmware image as RadioFoundry builds it: no magic, only bytes that make no records
+    let mut seed = 1u32;
+    let firmware: Vec<u8> = std::iter::repeat_with(|| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) as u8
+    })
+    .take(800_000)
+    .collect();
+    for (name, bytes) in [("firmware.bin", firmware), ("notes.bin", b"146.520".to_vec())] {
+        std::fs::write(dir.join(name), bytes).unwrap();
+        h.state_mut().open_path(&dir.join(name));
+        h.run();
+        h.get_by_label("Nothing was opened");
+        h.get_by_label_contains(&format!("{name} is not a codeplug this editor can read."));
+        click(&mut h, "OK");
+        assert!(h.query_by_label("Nothing was opened").is_none());
+        let d = h.state_mut().doc.as_mut().unwrap();
+        assert!(d.cp.channels.len() == 1 && d.unsaved() && d.source == "new codeplug");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_stock_codeplug_opens_converted_and_an_empty_one_says_so() {
+    let dir = std::env::temp_dir().join(format!("rfcps-gui-stock-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = harness();
+    let open = |h: &mut H, name: &str, bytes: &[u8]| {
+        std::fs::write(dir.join(name), bytes).unwrap();
+        h.state_mut().open_path(&dir.join(name));
+        h.run();
+    };
+    open(&mut h, "radio.bin", &crate::exchange::tests::stock_md380());
+    h.get_by_label("Stock codeplug converted");
+    h.get_by_label_contains("It was converted: 1 channel(s), 0 contact(s)");
+    click(&mut h, "OK");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert_eq!((d.cp.channels.len(), d.cp.channels[0].name.as_str()), (1, "Simplex"));
+    // like any opened file: nothing to undo or to save, and a write would replace what the radio holds
+    assert!(d.from_file && !d.unsaved() && !d.can_undo());
+    let mine = d.encoded();
+    open(&mut h, "blank.bin", Image::blank().bytes());
+    h.get_by_label("This codeplug is empty");
+    click(&mut h, "OK");
+    assert!(h.state().doc.as_ref().unwrap().cp.channels.is_empty());
+    open(&mut h, "mine.bin", mine.bytes());
+    assert!(h.state().notice.is_none() && h.state().doc.as_ref().unwrap().cp.channels.len() == 1);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// An image that holds only an ID database of `n` names, and what the radio would say of it.
 fn iddb_of(n: u32, secs: u64) -> (Image, rfcps_link::IddbSeen) {
     use rfcps_core::iddb::{self, Record};

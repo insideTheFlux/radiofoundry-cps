@@ -1,13 +1,60 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 insideTheFlux
 
-//! Bringing codeplug data in from files and writing it out: CHIRP and CSV, and a stock DM-32UV backup. Each import
-//! returns the lines to show the person (what came in, and what could not).
+//! Bringing codeplug data in from files and writing it out: a codeplug file, CHIRP and CSV, and a stock DM-32UV backup.
+//! Each import returns the lines to show the person (what came in, and what could not).
 
 use rfcps_core::csv::{self, TableKind};
-use rfcps_core::{chirp, chirp_img, qdmr, stock_dm32, stock_tyt, Codeplug};
+use rfcps_core::detect::{self, Layout, Refused};
+use rfcps_core::{chirp, chirp_img, qdmr, stock_dm32, stock_tyt, Codeplug, Image};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
+
+/// A file opened as the codeplug: its image, the line for the status bar, and a window's title and lines when there is
+/// something the person should know.
+pub struct Opened {
+    pub image: Image,
+    pub status: String,
+    pub notice: Option<(String, Vec<String>)>,
+}
+
+/// Opens a codeplug file: one in RadioFoundry's layout as it is, a stock one converted. Any other file is an error with
+/// what it is.
+pub fn open_file(path: &Path) -> Result<Opened, String> {
+    let data = read_limited(path, "codeplug")?;
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    match detect::open(&data) {
+        Ok(detect::Opened::Codeplug(image)) => {
+            let cp = Codeplug::decode(&image);
+            let empty = cp.channels.is_empty() && cp.zones.is_empty() && cp.contacts.is_empty();
+            let said = format!("{name} holds no channels, zones or contacts. If you expected some, it may not be a codeplug file. Writing it to a radio would empty the radio's codeplug.");
+            Ok(Opened {
+                image,
+                status: format!("Opened {}.", path.display()),
+                notice: empty.then(|| ("This codeplug is empty".to_string(), vec![said])),
+            })
+        }
+        Ok(detect::Opened::Converted(image, layout, r)) => {
+            let radio = match layout {
+                Layout::Tyt(family) => format!("TYT {}", family.name()),
+                _ => "DM-32UV".to_string(),
+            };
+            let mut lines = vec![format!(
+                "{name} holds the codeplug of a radio's original firmware (stock {radio}). It was converted: {} channel(s), {} contact(s), {} RX group list(s) and {} zone(s). The file itself was not changed. Check the channels before you write them to a radio.",
+                r.channels, r.contacts, r.rx_lists, r.zones
+            )];
+            lines.extend(r.notes.iter().map(|(n, c)| n.text(*c)));
+            Ok(Opened {
+                image,
+                status: format!("Opened and converted {}.", path.display()),
+                notice: Some(("Stock codeplug converted".to_string(), lines)),
+            })
+        }
+        Err(Refused::Firmware) => Err(format!("{name} is a firmware file, not a codeplug.")),
+        Err(Refused::TytRdt) => Err(format!("{name} is a file of TYT's own CPS (.rdt) for the MD-UV380 family, which this editor can't read. Convert it with qdmr (dmrconf decode --manufacturer --radio dm1701 FILE.rdt FILE.yaml), then import the YAML file.")),
+        Err(Refused::Unknown) => Err(format!("{name} is not a codeplug this editor can read. It opens RadioFoundry codeplugs and the stock codeplugs of the DM-32UV and of the TYT MD-380 and MD-UV380 families. CSV, CHIRP, qdmr and .zip files go through Import.")),
+    }
+}
 
 pub fn import_chirp_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, String> {
     // a CHIRP image (.img) is the radio's memory and a footer; the CSV is text
@@ -163,18 +210,22 @@ pub fn import_stock_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, 
     Ok(lines)
 }
 
-/// The biggest stock TYT-family file read: a whole 16 MB SPI flash dump fits with room to spare.
-const MAX_STOCK_FILE: u64 = 64 * 1024 * 1024;
+/// The biggest codeplug file read: a dump of a radio's whole 16 MB flash fits with room to spare.
+const MAX_FILE: u64 = 64 * 1024 * 1024;
 
-/// Imports a stock TYT-family codeplug: the radio's SPI flash (or the codeplug part of it), or an MD-380 `.rdt` file.
-pub fn import_stock_tyt_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, String> {
+fn read_limited(path: &Path, what: &str) -> Result<Vec<u8>, String> {
     let len = std::fs::metadata(path)
         .map_err(|e| format!("Could not open {}: {e}", path.display()))?
         .len();
-    if len > MAX_STOCK_FILE {
-        return Err(format!("{} is too big to be a stock codeplug.", path.display()));
+    if len > MAX_FILE {
+        return Err(format!("{} is too big to be a {what}.", path.display()));
     }
-    let data = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))
+}
+
+/// Imports a stock TYT-family codeplug: the radio's SPI flash (or the codeplug part of it), or an MD-380 `.rdt` file.
+pub fn import_stock_tyt_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, String> {
+    let data = read_limited(path, "stock codeplug")?;
     let Some(family) = stock_tyt::detect(&data) else {
         return Err("That is not a stock TYT-family codeplug: no stock channels were found in it.".into());
     };
@@ -266,9 +317,69 @@ pub fn export_chirp_file(cp: &Codeplug, path: &Path) -> Result<Vec<String>, Stri
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use rfcps_core::Image;
+
+    /// An MD-380's stock codeplug with one FM channel, built by hand from the spec: unused records as stock software
+    /// leaves them.
+    pub(crate) fn stock_md380() -> Vec<u8> {
+        let mut b = vec![0xFFu8; 0x40000];
+        for i in 0..1000 {
+            let a = 0x1EE00 + i * 64;
+            b[a..a + 0x0F].fill(0);
+            b[a] = 0x43;
+            b[a + 0x20..a + 64].fill(0);
+        }
+        let a = 0x1EE00;
+        b[a..a + 64].fill(0);
+        b[a] = 1 | 0x60;
+        b[a + 0x0F] = 0xFF;
+        b[a + 0x10..a + 0x14].copy_from_slice(&[0x00, 0x00, 0x52, 0x14]); // 145.200 MHz
+        b[a + 0x14..a + 0x18].copy_from_slice(&[0x00, 0x00, 0x52, 0x14]);
+        for (i, c) in "Simplex".encode_utf16().enumerate() {
+            b[a + 0x20 + 2 * i] = c as u8;
+            b[a + 0x21 + 2 * i] = (c >> 8) as u8;
+        }
+        b
+    }
+
+    #[test]
+    fn a_file_is_opened_for_what_it_is() {
+        let dir = std::env::temp_dir().join(format!("rfcps-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = |name: &str, bytes: &[u8]| {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            open_file(&dir.join(name))
+        };
+        let mut cp = Codeplug::decode(&Image::blank());
+        cp.channels.push(rfcps_core::records::Channel::new(1, 146_520_000, 146_520_000));
+        let img = cp.encode(&Image::blank());
+        let f = open("mine.bin", img.bytes()).unwrap();
+        assert!(f.notice.is_none() && f.status.starts_with("Opened ") && f.image.bytes() == img.bytes());
+
+        let (title, lines) = open("blank.bin", Image::blank().bytes()).unwrap().notice.unwrap();
+        assert_eq!(title, "This codeplug is empty");
+        assert!(lines[0].starts_with("blank.bin holds no channels, zones or contacts."), "{lines:?}");
+
+        let f = open("radio.bin", &stock_md380()).unwrap();
+        assert_eq!(Codeplug::decode(&f.image).channels[0].name, "Simplex");
+        let (title, lines) = f.notice.unwrap();
+        assert_eq!(title, "Stock codeplug converted");
+        assert!(lines[0].contains("(stock TYT MD-380 family)") && lines[0].contains("1 channel(s)"), "{lines:?}");
+
+        let refused = |name: &str, bytes: &[u8]| open(name, bytes).err().unwrap();
+        let mut firmware = vec![0x5A; 900_000];
+        firmware[..14].copy_from_slice(b"OutSecurityBin");
+        assert_eq!(refused("update.bin", &firmware), "update.bin is a firmware file, not a codeplug.");
+        assert!(refused("cps.rdt", &vec![0; 852_533]).contains("qdmr"));
+        assert!(refused("notes.bin", b"146.520 is the calling frequency").starts_with("notes.bin is not a codeplug"));
+        assert!(refused("cut.bin", &img.bytes()[..700_000]).starts_with("cut.bin is not a codeplug"));
+        let big = dir.join("big.bin");
+        std::fs::File::create(&big).unwrap().set_len(MAX_FILE + 1).unwrap();
+        assert!(open_file(&big).err().unwrap().contains("too big"));
+        assert!(open_file(Path::new("/nonexistent/x.bin")).err().unwrap().contains("Could not open"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn a_codeplug_bin_leaves_the_keys_out_unless_asked() {
@@ -457,26 +568,8 @@ mod tests {
     fn a_stock_tyt_file_is_imported_and_another_file_is_refused() {
         let dir = std::env::temp_dir().join(format!("rfcps-tyt-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // an MD-380 image with one FM channel, built by hand from the spec: unused records as stock software leaves them
-        let mut b = vec![0xFFu8; 0x40000];
-        for i in 0..1000 {
-            let a = 0x1EE00 + i * 64;
-            b[a..a + 0x0F].fill(0);
-            b[a] = 0x43;
-            b[a + 0x20..a + 64].fill(0);
-        }
-        let a = 0x1EE00;
-        b[a..a + 64].fill(0);
-        b[a] = 1 | 0x60;
-        b[a + 0x0F] = 0xFF;
-        b[a + 0x10..a + 0x14].copy_from_slice(&[0x00, 0x00, 0x52, 0x14]); // 145.200 MHz
-        b[a + 0x14..a + 0x18].copy_from_slice(&[0x00, 0x00, 0x52, 0x14]);
-        for (i, c) in "Simplex".encode_utf16().enumerate() {
-            b[a + 0x20 + 2 * i] = c as u8;
-            b[a + 0x21 + 2 * i] = (c >> 8) as u8;
-        }
         let good = dir.join("md380.bin");
-        std::fs::write(&good, &b).unwrap();
+        std::fs::write(&good, stock_md380()).unwrap();
         let mut cp = Codeplug::decode(&Image::blank());
         let lines = import_stock_tyt_file(&mut cp, &good).unwrap();
         assert!(lines[0].contains("1 channel(s)") && lines[0].contains("MD-380 family"), "{lines:?}");

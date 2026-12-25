@@ -62,6 +62,12 @@ compares whole images with the web editor's, with what no field shows moving alo
 a mode this editor doesn't know, a zone's last used channel). So is sorting by a heading: the order, a row that stays in
 place while it is edited, the order Move to takes the rows in, and the codeplug's own order, which sorting leaves alone.
 
+What a file is when it is opened is covered in `detect.rs`: the firmware's rule for names, every layout, a radio put back on
+its original firmware, a file cut anywhere, a dump cut to its codeplug, and a codeplug saved with unnamed channels, which
+the web editor refuses and this one opens. `detect_js.mjs` compares the answers and the opened images with the web editor's
+on 20,000 names and 800 files. Through the app: a file that is no codeplug leaves the open one alone, a stock codeplug opens
+converted, and an empty one says so.
+
 A write that keeps the radio's own name, IDs and boot text is covered in `records.rs`, `doc.rs` and `writeflow.rs`: what was
 edited since the codeplug was opened or last written goes out as edited, also after a restart, an edit undone does not
 count, and a codeplug with no room for the radio's unit IDs keeps the rest. `edit_modes.mjs` compares the images.
