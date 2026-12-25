@@ -827,8 +827,9 @@ pub fn mode_entries(
         let Some(tg) = &c.tagged else { continue };
         let here = kv::get_value(&out, key).and_then(decode_tag);
         let read = decode_tag(&tg.raw);
-        // The tag the channel came with: the one at its number, else the one it had where it was read.
-        let src = here.filter(|h| h.kind == tg.kind).or_else(|| read.filter(|r| r.kind == tg.kind));
+        // The tag the channel came with, else the one at its number: a moved channel's parameters no field covers (those
+        // of a kind this program doesn't know) go with it.
+        let src = read.filter(|r| r.kind == tg.kind).or_else(|| here.filter(|h| h.kind == tg.kind));
         let mut params = src.as_ref().map_or_else(Vec::new, |s| s.params.clone());
         let unchanged = src.as_ref().is_some_and(|s| decode_params(tg.kind, &s.params) == tg.params);
         if !unchanged {

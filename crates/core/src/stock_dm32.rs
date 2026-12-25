@@ -582,6 +582,7 @@ pub fn import_stock(cp: &mut Codeplug, bytes: &[u8]) -> Result<Report, String> {
             slot: zones.len(),
             name: shorten(&mut notes, &z.name, 16),
             channels: members,
+            last: 0,
         });
     }
     if zones.len() > MAX_ZONES {

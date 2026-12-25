@@ -295,7 +295,7 @@ mod tests {
         let mut c = rfcps_core::records::Channel::new(1, 146_520_000, 146_520_000);
         c.name = "\u{4e2d}\u{7ee7}".into();
         cp.channels.push(c);
-        cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![1] });
+        cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![1], last: 0 });
         let all = dir.join("all.zip");
         let lines = export_csv_zip(&cp, &all).unwrap();
         assert!(lines[0].starts_with("Wrote 6 CSV files") && lines[1].contains("channels.csv"));

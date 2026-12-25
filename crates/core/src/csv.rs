@@ -1357,6 +1357,7 @@ pub fn import_table(
                         slot: 0,
                         name: String::new(),
                         channels: Vec::new(),
+                        last: 0,
                     },
                 };
                 let mut skip = false;
@@ -1778,6 +1779,7 @@ mod tests {
             slot: 0,
             name: "Main".into(),
             channels: vec![1, 2],
+            last: 0,
         });
         cp
     }

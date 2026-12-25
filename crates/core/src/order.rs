@@ -245,7 +245,7 @@ mod tests {
         }
         cp.rx_lists = [2u8, 4].map(|number| RxList { number, name: "L".into(), contacts: vec![7, 3] }).into();
         cp.aprs = [1u8, 3].map(|n| Aprs::new(n, "A")).into();
-        cp.zones = ["A", "B"].map(|name| Zone { slot: 0, name: name.into(), channels: vec![9, 2] }).into();
+        cp.zones = ["A", "B"].map(|name| Zone { slot: 0, name: name.into(), channels: vec![9, 2], last: 0 }).into();
         let mut s = System::new(SYSTEM_P25_TRUNK, "Sys");
         s.fallback = Fallback::Channel(9);
         cp.systems.push(s);
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn zones_go_by_their_place() {
         let mut cp = channels(&[]);
-        cp.zones = ["A", "B", "C", "D"].map(|n| Zone { slot: 0, name: n.into(), channels: vec![] }).into();
+        cp.zones = ["A", "B", "C", "D"].map(|n| Zone { slot: 0, name: n.into(), channels: vec![], last: 0 }).into();
         let order = |cp: &Codeplug| cp.zones.iter().map(|z| z.name.as_str()).collect::<String>();
         assert_eq!(move_to(&mut cp, Table::Zones, &[3], 1)[&3], 0);
         assert_eq!(order(&cp), "DABC");

@@ -126,6 +126,19 @@ pub struct Channel {
     /// What a live tag in the settings area makes of the channel (P25, NXDN, ...); `None` for a plain channel. A
     /// tagged channel's record is a safe stand-in, DMR and receive only (channel-modes.md 2.3).
     pub tagged: Option<crate::modes::Tagged>,
+    /// The record as read.
+    pub stored: Stored,
+}
+
+/// A channel's 56 bytes as read, none for a new channel. They go with it to another number, so the bytes no field covers
+/// do too. Not part of what makes two channels the same.
+#[derive(Clone, Debug, Default)]
+pub struct Stored(pub Option<std::sync::Arc<[u8; CH_SIZE]>>);
+
+impl PartialEq for Stored {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Channel {
@@ -195,6 +208,7 @@ pub fn decode_channel(number: u16, r: &[u8]) -> Option<Channel> {
         tone_burst: r[0x2A] != 0xFF && r[0x2A] & 0x40 != 0,
         accept_bad_crc: r[0x2A] & 0x30 == 0x20, // 0xFF and 0xBF read as off
         tagged: None,
+        stored: Stored::default(),
     })
 }
 
@@ -203,6 +217,8 @@ pub struct Zone {
     pub slot: usize,
     pub name: String,
     pub channels: Vec<u16>,
+    /// The place of the channel last used in it (7.3.10), from 0: it goes with the zone to another place in the list.
+    pub last: u8,
 }
 
 /// Channels per zone record: 80 normally, 16 in the old layout.
@@ -227,6 +243,7 @@ pub fn decode_zone(slot: usize, r: &[u8], per: usize) -> Zone {
         slot,
         name: get_name(r, 0, 16),
         channels,
+        last: 0,
     }
 }
 

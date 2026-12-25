@@ -108,7 +108,7 @@ fn main() {
         if cp.zones.iter().any(|z| z.name == NAME) {
             die(&"the test zone is already there");
         }
-        cp.zones.push(rfcps_core::records::Zone { slot: cp.zones.len(), name: NAME.to_string(), channels: vec![n] });
+        cp.zones.push(rfcps_core::records::Zone { slot: cp.zones.len(), name: NAME.to_string(), channels: vec![n], last: 0 });
         println!("adding a zone \"{NAME}\" holding channel {n}");
         cp.encode(&base)
     } else {
