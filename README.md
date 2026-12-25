@@ -61,6 +61,9 @@ Items marked **(new)** came with 0.7.0. Items marked **(next)** are in the code 
   and boot text **(new)**; a name or ID you edited is written as edited **(next)**.
 - Checks what a file holds before it opens it. A stock codeplug is converted, a file that is no codeplug (firmware, say) is
   refused, and an empty codeplug says that it is one **(next)**.
+- Leaves encryption keys out of a saved file unless you include them, and never leaves an old one behind unnoticed: not one
+  that was deleted earlier, not one in a damaged settings area, and none of the radio's own from a dump of its memory
+  **(next)**.
 - Proposes file names with the date and time, and exports CSV tables into a new folder each time, so nothing is overwritten
   **(new)**.
 - Keeps unsaved edits when the window is closed or the program or computer stops, and offers them at the next start

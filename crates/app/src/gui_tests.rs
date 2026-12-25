@@ -1254,6 +1254,73 @@ fn save_image_asks_before_it_carries_a_secret_key() {
     assert!(h.state().confirm_keys.is_none());
 }
 
+/// No file holds a key without the person having said so: not one behind the area's entries, not one in an area that can't
+/// be read, and not one of the radio's own in a dump of its memory.
+#[test]
+fn no_key_gets_into_a_saved_file_unasked() {
+    use rfcps_core::kv::{self, Entry, KV_ADDR, KV_SIZE};
+    const KEY: [u8; 19] = *b"MADE-UP-KEY-1234567";
+    let dir = std::env::temp_dir().join(format!("rfcps-keys-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let plain = Entry { key: 1, value: vec![6, 0, 0, 0] };
+    let secret = Entry { key: 0x0300, value: KEY.to_vec() };
+    let mut cp = Codeplug::decode(&Image::blank());
+    let mut c = Channel::new(1, 146_520_000, 146_520_000);
+    c.name = "Simplex".into();
+    cp.channels.push(c);
+    let base = cp.encode(&Image::blank());
+    let with = |entries: &[Entry]| {
+        let mut b = base.bytes().to_vec();
+        b[KV_ADDR..KV_ADDR + KV_SIZE].copy_from_slice(&kv::encode_area(entries, None).unwrap());
+        b
+    };
+    // opens `bytes` as a file, edits it, saves it with `keys` and gives the file, the status and whether it counts as saved
+    let save = |bytes: &[u8], keys: bool| {
+        let (from, to) = (dir.join("from.bin"), dir.join("to.bin"));
+        std::fs::write(&from, bytes).unwrap();
+        let mut app = App::with_ports(Vec::new());
+        app.open_path(&from);
+        let d = app.doc.as_mut().unwrap();
+        let before = d.cp.clone();
+        d.cp.channels[0].name = "Edited".into();
+        d.note(before, None);
+        app.save_to(&to, keys);
+        let file = std::fs::read(&to).unwrap();
+        assert_eq!(Codeplug::decode(&Image::from_bytes(&file)).channels[0].name, "Edited");
+        (file.windows(KEY.len()).any(|w| w == KEY), app.status.clone(), !app.doc.as_mut().unwrap().unsaved())
+    };
+    // an earlier key behind the entries: nothing is asked, and it is gone
+    let mut old = with(&[plain.clone()]);
+    old[KV_ADDR + 900..KV_ADDR + 919].copy_from_slice(&KEY);
+    let (held, status, saved) = save(&old, true);
+    assert!(!held && saved && status.ends_with("to.bin."), "{status}");
+    // a dump of the radio's memory with its own keys
+    let mut dump = with(&[plain.clone()]);
+    dump.resize(0x100_0000, 0xFF);
+    dump[0x12345..0x12358].copy_from_slice(&KEY);
+    assert!(!save(&dump, true).0);
+    // a key in use: only when asked for, and a file without it is not the whole codeplug
+    let used = with(&[plain.clone(), secret.clone()]);
+    let (held, status, saved) = save(&used, false);
+    assert!(!held && !saved && status.contains("without its 1 secret key(s)"), "{status}");
+    assert!(matches!(save(&used, true), (true, _, true)));
+    // an area that can't be read is asked about, and left out whole by default
+    let mut damaged = with(&[plain, secret]);
+    damaged[KV_ADDR + 9] ^= 1;
+    let (held, status, saved) = save(&damaged, false);
+    assert!(!held && saved && status.contains("without its settings area, which this editor can't read"), "{status}");
+    assert!(save(&damaged, true).0);
+    let mut app = App::with_ports(Vec::new());
+    app.open_image(&damaged, "damaged.bin".into());
+    let mut h = harness_with(app);
+    click(&mut h, "Save image…");
+    h.get_by_label("Save the settings area too?");
+    h.get_by_label("Save without it");
+    h.get_by_label("Include it");
+    click(&mut h, "Cancel");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // --- DMR Tier III ---
 
 fn t3_system_with_channel() -> System {

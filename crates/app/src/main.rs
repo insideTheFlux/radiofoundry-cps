@@ -33,6 +33,7 @@ mod gui_tests;
 use doc::Doc;
 use eframe::egui;
 use rfcps_core::freqs;
+use rfcps_core::kv::{self, Secrets};
 use rfcps_core::modes;
 use rfcps_core::problems::{self, Level, Problem, Table};
 use rfcps_core::Image;
@@ -104,9 +105,9 @@ struct App {
     /// Unsaved work of an earlier run, offered at start, and the one whose Delete was pressed once.
     found: Vec<drafts::Found>,
     delete_found: Option<usize>,
-    /// Asking whether a saved image may carry the codeplug's secret keys: how many it holds.
-    /// The number of secret keys, and whether the file is a `codeplug.bin` for USB network mode.
-    confirm_keys: Option<(usize, bool)>,
+    /// Asking whether a saved image may carry the codeplug's secret keys: what it holds, and whether the file is a
+    /// `codeplug.bin` for USB network mode.
+    confirm_keys: Option<(Secrets, bool)>,
     /// The green or red bar under the toolbar after a write; the x closes it.
     banner: Option<(bool, String)>,
     /// A file chooser that is open (on its own thread, so the window stays alive) and what to do with its answer.
@@ -552,14 +553,12 @@ impl App {
         }
     }
 
-    /// Save image: asks first when the codeplug holds secret keys (channel-modes.md 8), which a file leaves out unless
-    /// the user says so.
+    /// Save image: asks first when the codeplug holds secret keys (channel-modes.md 8), or a settings area that can't be
+    /// read and may hold some. A file leaves them out unless the user says so.
     fn save_clicked(&mut self, tftp: bool) {
-        let n = self.doc.as_ref().map_or(0, |d| rfcps_core::kv::count_secrets(d.encoded().bytes()));
-        if n > 0 {
-            self.confirm_keys = Some((n, tftp));
-        } else {
-            self.save_or_tftp(true, tftp);
+        match self.doc.as_ref().map_or(Secrets::None, |d| kv::secrets(d.encoded().bytes())) {
+            Secrets::None => self.save_or_tftp(true, tftp),
+            secrets => self.confirm_keys = Some((secrets, tftp)),
         }
     }
 
@@ -589,18 +588,20 @@ impl App {
     fn save_to(&mut self, path: &std::path::Path, include_keys: bool) {
         if let Some(d) = &mut self.doc {
             let mut img = d.encoded();
-            let secrets = rfcps_core::kv::count_secrets(img.bytes());
-            if !include_keys {
-                rfcps_core::kv::without_secrets(img.bytes_mut());
-            }
+            let secrets = kv::secrets(img.bytes());
+            kv::for_file(img.bytes_mut(), include_keys);
             match std::fs::write(path, img.bytes()) {
-                Ok(()) if secrets > 0 && !include_keys => {
-                    // The file differs from the codeplug: it is not marked saved.
-                    self.status = format!("Saved {} without its {secrets} secret key(s).", path.display());
-                }
                 Ok(()) => {
-                    d.mark_file_saved();
-                    self.status = format!("Saved {}.", path.display());
+                    let without = match secrets {
+                        Secrets::Keys(n) if !include_keys => format!(" without its {n} secret key(s)"),
+                        Secrets::Unread if !include_keys => " without its settings area, which this editor can't read".into(),
+                        _ => String::new(),
+                    };
+                    // a file without the keys is not the whole codeplug: it is not marked saved
+                    if include_keys || !matches!(secrets, Secrets::Keys(_)) {
+                        d.mark_file_saved();
+                    }
+                    self.status = format!("Saved {}{without}.", path.display());
                 }
                 Err(e) => self.status = format!("Could not save {}: {e}", path.display()),
             }
@@ -1041,21 +1042,33 @@ impl App {
                 self.notice = None;
             }
         }
-        if let Some((n, tftp)) = self.confirm_keys {
+        if let Some((secrets, tftp)) = self.confirm_keys {
             let (mut without, mut with, mut cancel) = (false, false, false);
+            let (title, text, no, yes) = match secrets {
+                Secrets::Unread => (
+                    "Save the settings area too?",
+                    "This codeplug has a settings area this editor can't read: it is damaged, from a later version or another firmware's. It can hold secret keys, and a saved file can be copied or shared, so by default it leaves the area out.".to_string(),
+                    "Save without it",
+                    "Include it",
+                ),
+                s => (
+                    "Save the secret keys too?",
+                    format!("This codeplug holds {} secret key(s). A saved file can be copied or shared, so by default it leaves them out.", if let Secrets::Keys(n) = s { n } else { 0 }),
+                    "Save without keys",
+                    "Include the keys",
+                ),
+            };
             let m = egui::Modal::new(egui::Id::unique("confirm_keys")).show(ui.ctx(), |ui| {
                 ui.set_width(480.0);
-                ui.heading("Save the secret keys too?");
+                ui.heading(title);
                 ui.add_space(6.0);
-                ui.label(format!(
-                    "This codeplug holds {n} secret key(s). A saved file can be copied or shared, so by default it leaves them out."
-                ));
+                ui.label(text);
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.add(theme::primary(ui, "Save without keys", 15.0)).clicked() {
+                    if ui.add(theme::primary(ui, no, 15.0)).clicked() {
                         without = true;
                     }
-                    if ui.button("Include the keys").clicked() {
+                    if ui.button(yes).clicked() {
                         with = true;
                     }
                     if ui.button("Cancel").clicked() {

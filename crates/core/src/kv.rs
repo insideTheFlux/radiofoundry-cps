@@ -399,17 +399,35 @@ pub fn count_secrets(bytes: &[u8]) -> usize {
     dedupe(&area.entries).iter().filter(|e| is_secret(e.key)).count()
 }
 
-/// An image's bytes with every secret taken out of its settings area (a file saved without keys). An area that is
-/// not valid has none, and one of a newer version is left alone.
-pub fn without_secrets(bytes: &mut [u8]) {
-    let area = decode_area(bytes);
-    if area.state != AreaState::Valid {
-        return;
+/// What a file of an image could give away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Secrets {
+    None,
+    /// This many secret keys.
+    Keys(usize),
+    /// A settings area that can't be read (damaged, a later version's, other firmware's data): it may hold some.
+    Unread,
+}
+
+pub fn secrets(bytes: &[u8]) -> Secrets {
+    match (decode_area(bytes).state, count_secrets(bytes)) {
+        (AreaState::Bad | AreaState::Newer, _) => Secrets::Unread,
+        (_, 0) => Secrets::None,
+        (_, n) => Secrets::Keys(n),
     }
-    let entries = dedupe(&area.entries);
-    let kept: Vec<Entry> = entries.iter().filter(|e| !is_secret(e.key)).cloned().collect();
-    if kept.len() != entries.len() {
-        put_area(bytes, &kept);
+}
+
+/// Makes an image's bytes fit for a file: with `keys`, all the codeplug holds; without, no secret key, and no settings
+/// area that can't be read. In both, the bytes behind the area's entries go: an earlier key can be left there.
+pub fn for_file(bytes: &mut [u8], keys: bool) {
+    let area = decode_area(bytes);
+    match area.state {
+        AreaState::Valid => {
+            let kept: Vec<Entry> = area.entries.into_iter().filter(|e| keys || !is_secret(e.key)).collect();
+            put_area(bytes, &kept);
+        }
+        AreaState::Bad | AreaState::Newer if !keys => bytes[KV_ADDR..KV_ADDR + KV_SIZE].fill(0xFF),
+        _ => {}
     }
 }
 
@@ -831,16 +849,53 @@ mod tests {
         let mut b = with(&[e(0x0100, &[1]), e(0x0300, &[9; 19]), e(0x0001, &[5, 0, 0, 0]), e(0x1900, &[7; 6]), e(0x0400, &[2])]);
         assert_eq!(count_secrets(&b), 2);
         assert!(is_secret(0x03FF) && is_secret(0x1CFF) && !is_secret(0x0100) && !is_secret(0x1D00));
-        without_secrets(&mut b);
-        assert_eq!(count_secrets(&b), 0);
+        assert_eq!(secrets(&b), Secrets::Keys(2));
+        for_file(&mut b, false);
+        assert_eq!(secrets(&b), Secrets::None);
         let keys: Vec<u16> = decode_area(&b).entries.iter().map(|x| x.key).collect();
         assert_eq!(keys, vec![0x0100, 0x0001, 0x0400]);
         // No secrets: nothing changes. Not a valid area: nothing changes.
         let again = b.clone();
-        without_secrets(&mut b);
-        assert_eq!(b, again);
-        let mut erased = blank();
-        without_secrets(&mut erased);
-        assert_eq!(erased, blank());
+        for keys in [false, true] {
+            for_file(&mut b, keys);
+            assert_eq!(b, again);
+            let mut erased = blank();
+            for_file(&mut erased, keys);
+            assert_eq!(erased, blank());
+        }
+    }
+
+    /// An earlier key that no entry holds any more, and an area that can't be read, stay out of a file (web #2285).
+    #[test]
+    fn no_key_is_left_in_a_file_without_being_counted() {
+        const KEY: [u8; 19] = *b"MADE-UP-KEY-1234567";
+        let holds = |b: &[u8]| b.windows(KEY.len()).any(|w| w == KEY);
+        // behind the entries, with and without a key in use
+        for (entries, keys) in [(vec![e(1, &[6, 0, 0, 0])], 0), (vec![e(1, &[6, 0, 0, 0]), e(0x0301, &[4; 9])], 1)] {
+            let mut b = with(&entries);
+            b[KV_ADDR + 2000..KV_ADDR + 2019].copy_from_slice(&KEY);
+            assert!(holds(&b) && count_secrets(&b) == keys);
+            for include in [true, false] {
+                let mut file = b.clone();
+                for_file(&mut file, include);
+                assert!(!holds(&file), "{keys} {include}");
+                assert_eq!(count_secrets(&file), if include { keys } else { 0 });
+                assert_eq!(decode_area(&file).entries[0], entries[0]);
+            }
+        }
+        // a damaged area, a later version's, and other data in its place
+        for (at, v) in [(9, 0x55), (4, KV_VERSION + 1), (0, b'X')] {
+            let mut b = with(&[e(1, &[6, 0, 0, 0]), e(0x0300, &KEY)]);
+            b[KV_ADDR + at] = v;
+            assert_eq!((secrets(&b), count_secrets(&b)), (Secrets::Unread, 0));
+            let mut file = b.clone();
+            for_file(&mut file, true);
+            assert_eq!(file, b, "included: as it is");
+            for_file(&mut file, false);
+            assert!(!holds(&file));
+            assert_eq!(decode_area(&file).state, AreaState::Empty);
+            // and nothing else of the image changed
+            assert_eq!((&file[..KV_ADDR], &file[KV_ADDR + KV_SIZE..]), (&b[..KV_ADDR], &b[KV_ADDR + KV_SIZE..]));
+        }
     }
 }

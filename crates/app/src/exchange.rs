@@ -6,6 +6,7 @@
 
 use rfcps_core::csv::{self, TableKind};
 use rfcps_core::detect::{self, Layout, Refused};
+use rfcps_core::kv::Secrets;
 use rfcps_core::{chirp, chirp_img, qdmr, stock_dm32, stock_tyt, Codeplug, Image};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
@@ -261,15 +262,15 @@ pub fn export_csv_folder(cp: &Codeplug, parent: &Path, name: &str) -> Result<Vec
 /// Writes `codeplug.bin` for a radio in USB network mode, and says how to send it.
 pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &Path) -> Result<Vec<String>, String> {
     let mut img = img.clone();
-    let secrets = rfcps_core::kv::count_secrets(img.bytes());
-    if !keys {
-        rfcps_core::kv::without_secrets(img.bytes_mut());
-    }
+    let secrets = rfcps_core::kv::secrets(img.bytes());
+    rfcps_core::kv::for_file(img.bytes_mut(), keys);
     let (file, dropped) = rfcps_core::iddb::tftp_file(&img, end);
     std::fs::write(path, file).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     let mut out = vec![format!("Wrote {}.", path.display())];
-    if secrets > 0 && !keys {
-        out.push(format!("Its {secrets} secret key(s) are left out."));
+    match secrets {
+        Secrets::Keys(n) if !keys => out.push(format!("Its {n} secret key(s) are left out.")),
+        Secrets::Unread if !keys => out.push("Its settings area, which this editor can't read, is left out.".into()),
+        _ => {}
     }
     if rfcps_core::iddb::read_header(img.bytes()).is_some() {
         out.push("The DMR ID database is in it.".into());
@@ -394,6 +395,11 @@ pub(crate) mod tests {
             assert_eq!((file.len(), kv::count_secrets(&file)), (716_384, left));
             assert_eq!(lines.iter().any(|l| l.contains("left out")), !keys);
         }
+        // a damaged area is not counted, and left out whole
+        img.bytes_mut()[kv::KV_ADDR + 20] ^= 1;
+        let lines = export_tftp_file(&img, false, usize::MAX, &p).unwrap();
+        assert!(lines.contains(&"Its settings area, which this editor can't read, is left out.".to_string()));
+        assert!(std::fs::read(&p).unwrap()[kv::KV_ADDR..kv::KV_ADDR + kv::KV_SIZE].iter().all(|b| *b == 0xFF));
         std::fs::remove_file(p).unwrap();
     }
 
