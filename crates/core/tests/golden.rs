@@ -484,10 +484,19 @@ fn a_kept_identity_gives_the_web_editors_image() {
     let read = |p: &str| Image::from_bytes(&std::fs::read(p).unwrap());
     let image = |n: u8| read(&if n == 0 { img_path.clone() } else { format!("{dir}/modes{n}.bin") });
     for (a, b) in [(1, 4), (4, 1), (2, 1), (1, 2), (1, 0), (0, 1)] {
-        let got = rfcps_core::records::keep_identity(&image(a), &image(b)).unwrap();
+        let got = rfcps_core::records::keep_identity(&image(a), &image(b), None).image;
         let want = read(&format!("{dir}/keep{a}{b}.bin"));
         let first = (0..got.bytes().len()).find(|&i| got.bytes()[i] != want.bytes()[i]);
         assert_eq!(first, None, "image {a} to a radio with image {b}: first difference at {first:#x?}");
+    }
+    // edited since it was opened (a name and unit IDs; the DMR ID and a line of boot text), and one with no room for the
+    // radio's unit IDs, each to the radio that holds image 4 (`keepFor`)
+    for (n, opened, full) in [(1, 1, false), (2, 1, false), (3, 0, true)] {
+        let opened = rfcps_core::records::Identity::of(&image(opened));
+        let kept = rfcps_core::records::keep_identity(&read(&format!("{dir}/edited{n}.bin")), &image(4), Some(&opened));
+        let want = read(&format!("{dir}/keepedited{n}.bin"));
+        let first = (0..want.bytes().len()).find(|&i| kept.image.bytes()[i] != want.bytes()[i]);
+        assert_eq!((first, kept.units_full), (None, full), "edited image {n}: first difference at {first:#x?}");
     }
 }
 

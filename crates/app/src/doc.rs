@@ -4,6 +4,7 @@
 //! The open codeplug: the image it came from, the decoded model being edited, and the undo history.
 
 use eframe::egui;
+use rfcps_core::records::Identity;
 use rfcps_core::{Codeplug, Image};
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,7 @@ const COALESCE: Duration = Duration::from_millis(900);
 struct Snap {
     cp: Codeplug,
     base: Option<Image>,
+    opened: Identity,
 }
 
 pub struct Doc {
@@ -40,6 +42,9 @@ pub struct Doc {
     /// The image with the ID database the radio is known to have, as this codeplug counts it: none when the radio's was not
     /// read. An undo back to it leaves nothing to send.
     synced: Image,
+    /// The radio's name, IDs and boot text as this codeplug was opened, or as it was last written: what was edited since goes
+    /// into the next radio even when that one keeps its own. It goes back with an undo: an edit undone is no edit.
+    pub opened: Identity,
     /// The firmware features of the radio this codeplug was read from (VERSION's `features=`), which say the channel
     /// modes it runs. `None` for a file, a new codeplug, or a radio that did not say: every mode is then offered.
     pub radio_features: Option<Vec<String>>,
@@ -52,6 +57,7 @@ impl Doc {
         let cp = Codeplug::decode(&image);
         let (base_copy, synced) = (image.clone(), image.clone());
         Self {
+            opened: Identity::of(&image),
             source,
             base: image,
             cp,
@@ -78,7 +84,7 @@ impl Doc {
         let now = Instant::now();
         let same = matches!(self.last_push, Some((t, f)) if now.duration_since(t) < COALESCE && f == focus && focus.is_some());
         if !same {
-            self.undo.push(Snap { cp: before, base: None });
+            self.undo.push(Snap { cp: before, base: None, opened: self.opened });
             if self.undo.len() > UNDO_LIMIT {
                 self.undo.remove(0);
             }
@@ -101,6 +107,7 @@ impl Doc {
         let now = Snap {
             cp: std::mem::replace(&mut self.cp, snap.cp),
             base: snap.base.as_ref().map(|_| self.base.clone()),
+            opened: std::mem::replace(&mut self.opened, snap.opened),
         };
         if let Some(b) = snap.base {
             self.base = b;
@@ -131,7 +138,7 @@ impl Doc {
         let (cp, base) = (self.cp.clone(), self.base.clone());
         let r = f(&mut self.base);
         self.cp.iddb = rfcps_core::iddb::read_header(self.base.bytes());
-        self.undo.push(Snap { cp, base: Some(base) });
+        self.undo.push(Snap { cp, base: Some(base), opened: self.opened });
         if self.undo.len() > UNDO_LIMIT {
             self.undo.remove(0);
         }
@@ -202,6 +209,7 @@ impl Doc {
     /// After the image was written to the radio: the edited image becomes the base, and counts as saved.
     pub fn mark_saved(&mut self) {
         self.base = self.encoded();
+        self.opened = Identity::of(&self.base);
         self.saved = self.base.clone();
         self.synced = self.base.clone();
         self.dirty_at = None;
@@ -281,6 +289,31 @@ mod tests {
         assert_eq!(d.cp.contacts[0].name, "A");
         d.undo();
         assert!(d.cp.contacts.is_empty());
+    }
+
+    /// What is written into the next radio that keeps its own: a name edited since the codeplug was opened or last written.
+    #[test]
+    fn an_edit_of_the_name_counts_until_it_is_written_or_undone() {
+        let mut d = doc();
+        let edited = |d: &Doc| Identity::of(&d.encoded()).edited(&d.opened).fields[0];
+        let name = |d: &mut Doc, n: &str| {
+            let before = d.cp.clone();
+            d.cp.general.radio_name = n.into();
+            d.note(before, None);
+        };
+        assert!(!edited(&d));
+        name(&mut d, "Q1BBB");
+        assert!(edited(&d));
+        d.mark_saved();
+        assert!(!edited(&d), "written: the next radio keeps its own");
+        d.undo();
+        assert!(!edited(&d) && d.cp.general.radio_name.is_empty(), "undone after the write: as opened, no edit");
+        d.redo();
+        assert!(!edited(&d), "as after the write");
+        name(&mut d, "Q1DDD");
+        assert!(edited(&d));
+        d.mark_file_saved();
+        assert!(edited(&d), "a file is no radio");
     }
 
     #[test]

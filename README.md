@@ -57,7 +57,7 @@ Items marked **(new)** came with 0.7.0.
 - Writes safely: a list of what will change, a backup of the radio's codeplug first, only the changed blocks, a refusal if the
   radio changed since it was read, and a read-back check. A backup never replaces another one **(new)**.
 - Puts one codeplug into several radios. A box in the write window keeps each radio's own name, DMR ID, P25 and NXDN unit IDs
-  and boot text **(new)**.
+  and boot text; what you edited is written as edited **(new)**.
 - Proposes file names with the date and time, and exports CSV tables into a new folder each time, so nothing is overwritten
   **(new)**.
 - Keeps unsaved edits when the window is closed or the program or computer stops, and offers them at the next start

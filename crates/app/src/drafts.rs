@@ -160,7 +160,8 @@ impl Drafts {
         }
         let cp = &doc.cp;
         let what = format!("{} channels, {} zones, {} contacts", cp.channels.len(), cp.zones.len(), cp.contacts.len());
-        let head = serde_json::json!({ "source": doc.source, "what": what, "at": now() }).to_string();
+        // with what the edits of the radio's name and IDs are counted from: they count after a restart too
+        let head = serde_json::json!({ "source": doc.source, "what": what, "at": now(), "opened": doc.opened.to_bytes() }).to_string();
         let mut data = MAGIC.to_vec();
         data.extend_from_slice(&(head.len() as u32).to_le_bytes());
         data.extend_from_slice(head.as_bytes());
@@ -197,8 +198,11 @@ impl Found {
     pub fn restore(&self) -> Result<Doc, String> {
         let gone = || format!("The unsaved work in {} can't be read.", self.path.display());
         let data = read(&self.path).ok_or_else(gone)?;
-        let (_, image) = parse(&data).ok_or_else(gone)?;
+        let (head, image) = parse(&data).ok_or_else(gone)?;
         let mut d = Doc::from_image(Image::from_bytes(image), self.source.clone());
+        // a draft of an older version doesn't have it
+        let opened: Option<Vec<u8>> = head["opened"].as_array().and_then(|a| a.iter().map(|x| x.as_u64()?.try_into().ok()).collect());
+        d.opened = opened.and_then(|b| rfcps_core::records::Identity::from_bytes(&b)).unwrap_or(d.opened);
         d.from_file = true;
         d.mark_unsaved();
         Ok(d)
@@ -282,6 +286,35 @@ mod tests {
         assert!(b.found().is_empty());
         drop(b);
         assert!(files(&dir).is_empty(), "nothing is left behind");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_restored_draft_knows_which_name_and_ids_were_edited() {
+        let dir = dir("identity");
+        let mut a = Drafts::open(dir.clone()).unwrap();
+        let mut doc = edited("Alpha");
+        let before = doc.cp.clone();
+        doc.cp.general.radio_name = "Q1BBB".into();
+        doc.note(before, None);
+        a.keep(&mut doc, 1).unwrap();
+        let path = a.path();
+        drop(a);
+        let b = Drafts::open(dir.clone()).unwrap();
+        let back = b.found()[0].restore().unwrap();
+        assert_eq!(back.opened, doc.opened);
+        assert!(rfcps_core::records::Identity::of(&back.encoded()).edited(&back.opened).fields[0]);
+        // one of an older version doesn't say: counted from what it holds
+        let data = std::fs::read(&path).unwrap();
+        let (mut head, image) = parse(&data).unwrap();
+        head.as_object_mut().unwrap().remove("opened");
+        let head = head.to_string();
+        let mut old = [&MAGIC[..], &(head.len() as u32).to_le_bytes(), head.as_bytes(), image].concat();
+        old.extend_from_slice(&rfcps_core::kv::crc32(&old).to_le_bytes());
+        std::fs::write(&path, old).unwrap();
+        let back = b.found()[0].restore().unwrap();
+        assert_eq!((back.cp.general.radio_name.as_str(), back.opened), ("Q1BBB", rfcps_core::records::Identity::of(&back.encoded())));
+        drop(b);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
