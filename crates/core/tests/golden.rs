@@ -1438,3 +1438,65 @@ fn stock_tyt_import_matches_the_web_editor() {
     }
     assert!(checked >= 4, "only {checked} fixtures were checked");
 }
+
+/// FM satellites are read, refused and sent as by RadioFoundry's page Satellite TLE Update (`RFCPS_SAT_DIR`,
+/// `satellite_js.mjs`): the table of satellites, thousands of made-up bulletins with random damage, and for each what goes to
+/// the radio, byte for byte, or why nothing does.
+#[test]
+fn satellites_are_read_and_refused_as_on_the_web_page() {
+    use rfcps_core::satellites::{self as sat, Bad, Refused, Unreadable};
+    let Ok(dir) = std::env::var("RFCPS_SAT_DIR") else {
+        eprintln!("RFCPS_SAT_DIR not set: skipped");
+        return;
+    };
+    let read = |name: &str| std::fs::read_to_string(format!("{dir}/{name}")).unwrap();
+    let t: serde_json::Value = serde_json::from_str(&read("table.json")).unwrap();
+    let table: Vec<_> = sat::SATELLITES
+        .iter()
+        .map(|s| serde_json::json!({"id": s.id, "name": s.name, "rxHz": s.rx_hz, "txHz": s.tx_hz, "toneHz": s.tone}))
+        .collect();
+    assert_eq!(t, serde_json::json!({"satellites": table, "first": sat::DEFAULT_CHOSEN, "most": sat::MAX_CHOSEN, "bulletin": sat::BULLETIN}));
+    // the page has one word for orbit data that is too old and for data from ahead of the clock
+    let bad = |b: Bad| match b {
+        Bad::Old | Bad::Future => "Age".to_string(),
+        b => format!("{b:?}"),
+    };
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let (mut bulletins, mut checked, mut sent) = (0, 0, 0);
+    for line in read("cases.jsonl").lines() {
+        let c: serde_json::Value = serde_json::from_str(line).unwrap();
+        let (text, now) = (c["text"].as_str().unwrap(), c["now"].as_i64().unwrap());
+        bulletins += 1;
+        let data = match sat::parse(text) {
+            Ok(d) => d,
+            Err(e) => {
+                let got = match e {
+                    Unreadable::Twice(id) => format!("Twice {id}"),
+                    Unreadable::NoName(id) => format!("NoName {id}"),
+                    e => format!("{e:?}"),
+                };
+                assert_eq!(got, c["parse"].as_str().unwrap(), "{text}");
+                continue;
+            }
+        };
+        assert_eq!("ok", c["parse"].as_str().unwrap(), "{text}");
+        let of_table: Vec<_> = data.iter().filter(|d| sat::SATELLITES.iter().any(|s| s.id == d.id)).collect();
+        let got: Vec<_> = of_table.iter().map(|d| serde_json::json!([d.id, d.name, d.check(now).map_or_else(bad, |()| "ok".into())])).collect();
+        assert_eq!(serde_json::Value::from(got), c["records"], "{text}");
+        checked += of_table.len();
+        let ids = c["ids"].as_array().unwrap().iter().map(|i| i.as_u64().unwrap() as u32);
+        let got = match sat::choose(&data, ids, now) {
+            Ok(set) => {
+                sent += 1;
+                let freqs: Vec<u8> = set.iter().flat_map(|e| sat::freq_bytes(&e.satellite)).collect();
+                serde_json::json!({"orbits": hex(&sat::orbit_bytes(&set)), "freqs": hex(&freqs)})
+            }
+            Err(Refused::Bad(_, b)) => bad(b).into(),
+            Err(Refused::Missing(ids)) => format!("Missing {}", ids.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")).into(),
+            Err(e) => format!("{e:?}").into(),
+        };
+        assert_eq!(got, c["send"], "{text}");
+    }
+    assert!(bulletins > 1000 && checked > 10_000 && sent > 500, "{bulletins} {checked} {sent}");
+    eprintln!("{bulletins} bulletins with {checked} satellites and {sent} sets for a radio as on the web page");
+}

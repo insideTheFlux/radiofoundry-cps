@@ -2614,6 +2614,7 @@ dependencies = [
  "crc32fast",
  "lz4_flex",
  "rfcps-core",
+ "serde_json",
  "serialport",
 ]
 

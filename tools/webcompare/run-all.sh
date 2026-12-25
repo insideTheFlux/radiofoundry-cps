@@ -58,6 +58,9 @@ node decode_js.mjs "$out/decode.txt" >/dev/null
 echo "-- what a file holds"
 node detect_js.mjs "$out/detect" >/dev/null
 
+echo "-- satellites"
+node satellite_js.mjs "$out/sat" >/dev/null
+
 echo "-- codeplug.bin for USB network mode"
 node tftp_js.mjs "$out/base.bin" "$out/tftp" >/dev/null
 
@@ -98,6 +101,7 @@ RFCPS_ORDER_DIR="$out/order" \
 RFCPS_TFTP_DIR="$out/tftp" \
 RFCPS_DECODE="$out/decode.txt" \
 RFCPS_DETECT_DIR="$out/detect" \
+RFCPS_SAT_DIR="$out/sat" \
 RFCPS_IDDB_DIR="$out/iddb" \
 RFCPS_IDDBC_DIR="$out/iddbc" \
 RFCPS_RID_DIR="$out/rid" \
@@ -114,6 +118,8 @@ RFCPS_IMAGE="$out/base.bin" \
   cargo test -p rfcps a_real_image_draws_on_every_tab 2>&1 | tee -a "$out/app.log" | grep -E "^test |test result|panicked" || true
 RFCPS_PATCH_DIR="$out/patch" \
   cargo test -p rfcps-link --test lz4_spec 2>&1 | tee "$out/lz4.log" | grep -E "^test |test result" || true
+RFCPS_SAT_DIR="$out/sat" \
+  cargo test -p rfcps-link --test satellites the_requests -- --nocapture 2>&1 | tee -a "$out/lz4.log" | grep -E "^test |test result|panicked|skipped" || true
 # the zip of CSV tables, each editor's opened by the other
 RFCPS_IMAGE="$out/base.bin" RFCPS_CSVZIP_DIR="$out/csvzip" \
   cargo test -p rfcps the_zip_of_tables_works_in_both_editors -- --nocapture 2>&1 | tee -a "$out/app.log" | grep -E "^test |test result|panicked" || true

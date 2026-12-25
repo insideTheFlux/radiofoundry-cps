@@ -8,8 +8,10 @@ pub mod fake;
 pub mod fast;
 pub mod frame;
 pub mod radio;
+pub mod satellites;
 pub mod write;
 
 pub use fast::{Block, Info, Status, Sums};
 pub use radio::{open, port_names, ports, IddbAnswer, LinkError, PortInfo, Radio, Version};
+pub use satellites::{SatError, SatStep};
 pub use write::{IddbSeen, WriteReport};

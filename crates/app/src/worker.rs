@@ -138,6 +138,30 @@ pub struct WriteDone {
     pub backup: std::path::PathBuf,
 }
 
+pub enum SatMsg {
+    Step(rfcps_link::SatStep),
+    /// The error is a sentence for the window.
+    Done(Result<(), String>),
+}
+
+/// Sends satellites (`rfcps_core::satellites::choose`) to the radio on `port`, on a new thread.
+pub fn send_satellites(port: String, set: Vec<rfcps_core::satellites::Entry>, ctx: egui::Context) -> Receiver<SatMsg> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let say = |m| {
+            let _ = tx.send(m);
+            ctx.request_repaint();
+        };
+        let result = (|| {
+            let mut radio = rfcps_link::open(&port).map_err(|e| format!("Not sent: {e}."))?;
+            radio.ping().map_err(|e| format!("Not sent: {e}. Is it a RadioFoundry radio, switched on, on this port?"))?;
+            radio.write_satellites(&set, &mut |s| say(SatMsg::Step(s))).map_err(|e| e.to_string())
+        })();
+        say(SatMsg::Done(result));
+    });
+    rx
+}
+
 /// The program's own folder in the home folder: `RadioFoundry-CPS`.
 pub fn data_dir() -> std::path::PathBuf {
     let home = std::env::var_os("HOME")

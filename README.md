@@ -101,17 +101,29 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
 
 **DMR ID database**
 
-- Builds the DMR ID database from a RadioID `user.csv` (downloaded here on a button, fetched for a few regions through RadioID's API, or opened from a file; the choices are kept in `~/RadioFoundry-CPS/id-database-settings.json`, never the API key; regions, call
-  sign prefixes, name templates), or adds those users as contacts; the database is sent in its own step after the
-  codeplug. The download is the only network use: one request to radioid.net, and only when you press the button. A
-  database whose header the editor cannot read is shown and can be removed; one that is too big for the radio's image
-  is flagged before a write, and **Cut to fit** keeps the records that fit.
+- Builds the DMR ID database from a RadioID `user.csv` (downloaded here on a button, fetched for a few regions through
+  RadioID's API, or opened from a file; the choices are kept in `~/RadioFoundry-CPS/id-database-settings.json`, never the
+  API key; regions, call sign prefixes, name templates), or adds those users as contacts; the database is sent in its own
+  step after the codeplug. The program goes online only for this and for the orbit data of satellites, and only when you
+  press the button: a download is one request to radioid.net. A database whose header the editor cannot read is shown and
+  can be removed; one that is too big for the radio's image is flagged before a write, and **Cut to fit** keeps the
+  records that fit.
   On a radio whose firmware takes patch blocks, a refresh sends only what changed since the last database written: the
   editor keeps a copy of it in `~/RadioFoundry-CPS/iddb-cache-*.bin` (public RadioID data, a megabyte or two; delete it any
   time), and uses a block of it only where its checksum is the radio's.
 
 - A codeplug opened from a file sends its database along with a write, unless you clear its box in the write window. One the
   radio has no room for is refused before anything is written **(next)**.
+
+**Satellites** **(next)**
+
+- Sends FM satellites to a radio that tracks them, up to 10 at a time: their orbit data, from AMSAT's daily bulletin (one
+  request to amsat.org when you press the button) or from a TLE file, and their frequencies, the same as on RadioFoundry's
+  website. The radio then shows when they pass and corrects the frequencies as they move.
+- Shows how old each satellite's orbit data is and doesn't send data older than 30 days. The radio is read back afterwards.
+  Its codeplug is not touched, and none has to be open. Your choice is kept in `~/RadioFoundry-CPS/satellites.json`.
+- Needs a radio with both 2 m and 70 cm and a display, and firmware that tracks satellites: RadioFoundry's builds do, but for
+  the AT-D578UV's. A radio that can't is told apart before anything is sent.
 
 **Import and export**
 
@@ -140,7 +152,7 @@ The web editor can also:
 - offer newer firmware, and make a bug report when something fails.
 - show itself in Spanish, Italian or Chinese.
 
-RadioFoundry's site also has a page that sends satellite data to a radio.
+RadioFoundry's satellite page can also save its data as a bundle for the command line tool; this editor only sends it.
 
 ## Screenshots
 
