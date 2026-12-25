@@ -96,8 +96,10 @@ const MAGICS: [&[u8; 4]; 3] = [b"OSET", b"OJNL", b"OJN2"];
 
 /// A TYT MD-380 CPS file (`.rdt`): its size and the header it puts before the codeplug.
 pub const RDT_MD380: usize = 262_709;
+/// The size of the MD-UV380 family's `.rdt`, whose layout isn't read.
+pub const RDT_UV380: usize = 852_533;
 const RDT_HEADER: usize = 549;
-const MD380_SIZE: usize = 0x40000;
+pub const MD380_SIZE: usize = 0x40000;
 #[cfg(test)]
 const UV380_SIZE: usize = 0x1A0000;
 
@@ -111,6 +113,12 @@ pub fn stock_bytes(bytes: &[u8]) -> &[u8] {
     } else {
         bytes
     }
+}
+
+/// Whether the stock settings hold a DMR ID a radio can have.
+pub fn has_dmr_id(b: &[u8]) -> bool {
+    b.get(DMR_ID..DMR_ID + 3)
+        .is_some_and(|id| (1..=16_776_415).contains(&u32::from_le_bytes([id[0], id[1], id[2], 0])))
 }
 
 /// Whether RadioFoundry has claimed its settings area in these bytes.
@@ -539,7 +547,7 @@ pub fn import_stock(cp: &mut Codeplug, bytes: &[u8], family: Family) -> Report {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fields::{put16, put_freq, put_tone};
     use crate::Image;
@@ -553,7 +561,7 @@ mod tests {
     }
 
     /// A made-up MD-380 image: the records stock software leaves unused, two channels, a contact, a list and a zone.
-    fn md380() -> Vec<u8> {
+    pub(crate) fn md380() -> Vec<u8> {
         let l = &MD380;
         let mut b = vec![0xFF; MD380_SIZE];
         for i in 0..l.n_channels {

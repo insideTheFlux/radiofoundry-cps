@@ -32,7 +32,7 @@ const LIST: usize = 0x6D;
 const ZONE: usize = 0x91;
 const RADIO_ID: usize = 0x10;
 const N_LISTS: usize = 32;
-const LIST_MEMBERS: usize = 32;
+pub(crate) const LIST_MEMBERS: usize = 32;
 const ZONE_CHANNELS: usize = 64;
 const N_IDS: usize = 255;
 const BLOCK_DATA: usize = PAGE - 1;
@@ -185,13 +185,11 @@ pub struct Stock {
     pub zones: Vec<StockZone>,
 }
 
-/// Is this data flash a stock DM-32UV's, with a codeplug in it?
-pub fn detect(bytes: &[u8]) -> bool {
-    let Some(m) = page_map(bytes) else {
-        return false;
-    };
-    let Some(ch) = m.get(&BLK_CHANNELS) else {
-        return false;
+/// Good and bad in-use channels of the stock table.
+pub fn evidence(bytes: &[u8]) -> (usize, usize) {
+    let m = page_map(bytes);
+    let Some(ch) = m.as_ref().and_then(|m| m.get(&BLK_CHANNELS)) else {
+        return (0, 0);
     };
     let n = usize::from(u16le(ch, 0)).min(CH_PER_BLOCK);
     let (mut good, mut bad) = (0, 0);
@@ -201,6 +199,12 @@ pub fn detect(bytes: &[u8]) -> bool {
             _ => bad += 1,
         }
     }
+    (good, bad)
+}
+
+/// Is this data flash a stock DM-32UV's, with a codeplug in it?
+pub fn detect(bytes: &[u8]) -> bool {
+    let (good, bad) = evidence(bytes);
     good > 0 && bad * 4 <= good
 }
 
@@ -614,7 +618,7 @@ pub fn import_stock(cp: &mut Codeplug, bytes: &[u8]) -> Result<Report, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Image;
 
@@ -638,7 +642,7 @@ mod tests {
     }
 
     /// A stock data flash: 3 channels (an FM one with DCS, a DMR one, one with no frequency), contacts, a list, a zone.
-    fn flash() -> Vec<u8> {
+    pub(crate) fn flash() -> Vec<u8> {
         let mut f = Vec::new();
         let a = page(&mut f, 0, BLK_CHANNELS);
         f[a..a + 2].copy_from_slice(&3u16.to_le_bytes());

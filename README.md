@@ -48,7 +48,7 @@ each release's notes say which RadioFoundry commit it matches (0.7.0: `d7e27d9a0
 
 ## What it does
 
-Items marked **(new)** came with 0.7.0.
+Items marked **(new)** came with 0.7.0. Items marked **(next)** are in the code here and come with the next version.
 
 **Reading and writing**
 
@@ -57,7 +57,9 @@ Items marked **(new)** came with 0.7.0.
 - Writes safely: a list of what will change, a backup of the radio's codeplug first, only the changed blocks, a refusal if the
   radio changed since it was read, and a read-back check. A backup never replaces another one **(new)**.
 - Puts one codeplug into several radios. A box in the write window keeps each radio's own name, DMR ID, P25 and NXDN unit IDs
-  and boot text; what you edited is written as edited **(new)**.
+  and boot text **(new)**; a name or ID you edited is written as edited **(next)**.
+- Checks what a file holds before it opens it. A stock codeplug is converted, a file that is no codeplug (firmware, say) is
+  refused, and an empty codeplug says that it is one **(next)**.
 - Proposes file names with the date and time, and exports CSV tables into a new folder each time, so nothing is overwritten
   **(new)**.
 - Keeps unsaved edits when the window is closed or the program or computer stops, and offers them at the next start
@@ -113,8 +115,8 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
 | CHIRP CSV | yes, channels only; an air band channel is receive only | yes |
 | qdmr YAML | yes | yes |
 | Baofeng UV-5R CHIRP image (`.img`) | yes, channels only | no |
-| Stock DM-32UV backup (the web installer's `.zip`) | yes | no |
-| Stock TYT-family codeplug (MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt`) | yes; checked on made-up files, not on a real radio's | no |
+| Stock DM-32UV backup (the web installer's `.zip`) | yes; its `data-memory.bin` can also be opened directly **(next)** | no |
+| Stock TYT-family codeplug (MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt`) | yes, or opened directly **(next)**; checked on made-up files, not on a real radio's | no |
 
 CSV, CHIRP and qdmr files work in both editors. A qdmr file carries the systems and channel modes in a `radioFoundry` block
 that qdmr ignores (keys are never written).
@@ -123,7 +125,12 @@ that qdmr ignores (keys are never written).
 
 The web editor also has these:
 
+- Opening a radio backup (`.zip`) made by the web installer as a codeplug. Import reads only a stock DM-32UV's.
 - Preparing the storage of a radio that comes straight from its original firmware.
+- Reading and writing a radio whose firmware is from before October 18, 2026, and has no fast codeplug protocol.
+- A notice when newer firmware is out for the radio.
+
+RadioFoundry's site also has a page that sends satellite data to a radio.
 
 ## Screenshots
 

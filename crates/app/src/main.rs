@@ -537,16 +537,21 @@ impl App {
         self.pick(Choose::Open, |d| d.add_filter("Codeplug image", &["bin"]).pick_file().into_iter().collect());
     }
 
+    /// Opens a codeplug file. One that isn't a codeplug leaves everything as it was.
     fn open_path(&mut self, path: &std::path::Path) {
-        match std::fs::read(path) {
-            Ok(b) => {
-                self.open_image(&b, path.display().to_string());
+        match exchange::open_file(path) {
+            Ok(f) => {
+                self.open_image(f.image.bytes(), path.display().to_string());
                 if let Some(d) = &mut self.doc {
                     d.from_file = true;
                 }
-                self.status = format!("Opened {}.", path.display());
+                self.status = f.status;
+                self.notice = f.notice;
             }
-            Err(e) => self.status = format!("Could not read {}: {e}", path.display()),
+            Err(e) => {
+                self.status = format!("{} was not opened.", path.display());
+                self.notice = Some(("Nothing was opened".into(), vec![e]));
+            }
         }
     }
 
@@ -1464,15 +1469,7 @@ fn main() -> eframe::Result<()> {
             app.use_drafts(worker::data_dir().join("drafts"));
             // `rfcps file.bin` opens that image at start.
             if let Some(path) = std::env::args_os().nth(1) {
-                match std::fs::read(&path) {
-                    Ok(b) => {
-                        app.open_image(&b, path.to_string_lossy().into_owned());
-                        if let Some(d) = &mut app.doc {
-                            d.from_file = true;
-                        }
-                    }
-                    Err(e) => app.status = format!("Could not read {}: {e}", path.to_string_lossy()),
-                }
+                app.open_path(std::path::Path::new(&path));
             }
             Ok(Box::new(app))
         }),
