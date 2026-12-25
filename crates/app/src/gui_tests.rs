@@ -1715,6 +1715,37 @@ fn move_to_takes_the_checked_rows_to_a_number() {
     assert_eq!(names, ["Bravo", "Charlie", "Alpha"]);
     assert!(h.query_by_label("New number").is_none());
     assert_eq!(h.state().channel, Some(3), "Alpha is still the one selected");
+    // two rows don't fit from the last number: refused, with the nearest one they fit at
+    click(&mut h, "Move to…");
+    retype(&mut h, "New number", "3");
+    click(&mut h, "Move");
+    h.get_by_label("They don't fit at that number. The nearest lower one they fit at is 2.");
+    let names: Vec<_> = channel_names(&h).into_iter().map(|c| c.1).collect();
+    assert_eq!(names, ["Bravo", "Charlie", "Alpha"], "nothing moved");
+}
+
+#[test]
+fn move_to_takes_the_rows_in_the_order_shown() {
+    let mut h = harness_to_filter();
+    click(&mut h, "Sort by Name");
+    click(&mut h, "Sort by Name, ascending");
+    for n in 1..=3 {
+        check(&mut h, &format!("Pick channel {n}"));
+    }
+    click(&mut h, "Move to…");
+    click(&mut h, "Move");
+    assert_eq!(channel_names(&h), [(1, "Charlie".to_string()), (2, "Bravo".into()), (3, "Alpha".into())]);
+    // a free number is taken as it is, and no other row moves
+    h.state_mut().doc.as_mut().unwrap().cp.channels[2].number = 9;
+    h.state_mut().channel = Some(1);
+    h.run();
+    for n in [1, 2] {
+        check(&mut h, &format!("Pick channel {n}")); // no longer checked: the selected one moves
+    }
+    click(&mut h, "Move to…");
+    retype(&mut h, "New number", "5");
+    click(&mut h, "Move");
+    assert_eq!(channel_names(&h), [(2, "Bravo".to_string()), (5, "Charlie".into()), (9, "Alpha".into())]);
 }
 
 #[test]

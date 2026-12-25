@@ -518,7 +518,7 @@ fn delete_move_and_renumber_like_the_web_editor() {
     };
     let read = |n: &str| Image::from_bytes(&std::fs::read(format!("{dir}/{n}.bin")).unwrap());
     type Edit = fn(&mut Codeplug);
-    let steps: [(&str, &str, Edit); 4] = [
+    let steps: [(&str, &str, Edit); 6] = [
         ("start", "removed", |cp| {
             order::remove(cp, Table::Channels, &[2, 7, 8, 20]);
             order::remove(cp, Table::Contacts, &[1, 5]);
@@ -535,6 +535,18 @@ fn delete_move_and_renumber_like_the_web_editor() {
             order::move_to(cp, Table::Channels, &[30, 12, 13], 4);
             order::move_to(cp, Table::Contacts, &[2], 9);
             order::move_to(cp, Table::Zones, &[0, 2], 4);
+        }),
+        ("removed", "movedfree", |cp| {
+            order::move_to(cp, Table::Channels, &[30, 12, 13], 7);
+            order::move_to(cp, Table::Contacts, &[4, 2], 5);
+            let turned: Vec<u16> = order::ids(cp, Table::Dtmf).into_iter().rev().collect();
+            order::move_to(cp, Table::Dtmf, &turned, 1);
+            order::move_to(cp, Table::Zones, &[2, 0], 2);
+        }),
+        ("movedfree", "movedagain", |cp| {
+            order::move_to(cp, Table::Channels, &[12, 7], 30);
+            order::move_to(cp, Table::Channels, &[1], 12);
+            order::move_to(cp, Table::Zones, &[1], 1);
         }),
         ("removed", "moved", |cp| {
             order::move_by_one(cp, Table::Channels, &[9, 10, 39], true);

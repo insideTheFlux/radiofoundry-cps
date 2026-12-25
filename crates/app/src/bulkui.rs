@@ -75,6 +75,18 @@ enum Ask {
     MoveTo(String, Option<String>),
 }
 
+/// The number of the record in row `i` of a table (a zone: its position).
+fn id(cp: &Codeplug, table: Table, i: usize) -> u16 {
+    match table {
+        Table::Channels => cp.channels[i].number,
+        Table::Contacts => cp.contacts[i].number,
+        Table::RxLists => cp.rx_lists[i].number.into(),
+        Table::Dtmf => cp.dtmf_contacts[i].number.into(),
+        Table::Aprs => cp.aprs[i].number.into(),
+        Table::Zones => i as u16,
+    }
+}
+
 #[derive(Default)]
 pub struct Tables {
     tables: HashMap<Table, TableState>,
@@ -164,15 +176,7 @@ impl TableState {
         if self.filter.trim().is_empty() {
             return BTreeSet::new();
         }
-        let id = |i: usize| match table {
-            Table::Channels => cp.channels[i].number,
-            Table::Contacts => cp.contacts[i].number,
-            Table::RxLists => cp.rx_lists[i].number.into(),
-            Table::Dtmf => cp.dtmf_contacts[i].number.into(),
-            Table::Aprs => cp.aprs[i].number.into(),
-            Table::Zones => i as u16,
-        };
-        (0..table.len(cp)).filter(|i| !self.seen.1.contains(i)).map(id).collect()
+        (0..table.len(cp)).filter(|i| !self.seen.1.contains(i)).map(|i| id(cp, table, i)).collect()
     }
 
     fn targets(&self, selected: Option<u16>) -> Vec<u16> {
@@ -181,6 +185,16 @@ impl TableState {
         } else {
             self.checked.iter().copied().collect()
         }
+    }
+
+    /// The records in the order the rows are shown in, those the filter hides after them.
+    fn as_shown(&self, cp: &Codeplug, table: Table, mut records: Vec<u16>) -> Vec<u16> {
+        if !self.filter.trim().is_empty() || self.sort.is_some() {
+            let place: HashMap<u16, usize> =
+                self.seen.1.iter().enumerate().filter(|(_, i)| **i < table.len(cp)).map(|(at, i)| (id(cp, table, *i), at)).collect();
+            records.sort_by_key(|n| place.get(n).copied().unwrap_or(usize::MAX));
+        }
+        records
     }
 }
 
@@ -331,7 +345,7 @@ pub fn toolbar(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState
     }
     if ui.add_enabled(!targets.is_empty() && there.len() > 1, egui::Button::new("Move to…")).clicked() {
         let at = targets.iter().min().map_or(1, |n| if table == Table::Zones { n + 1 } else { *n });
-        st.ask = Some((Ask::MoveTo(at.to_string(), None), targets.clone()));
+        st.ask = Some((Ask::MoveTo(at.to_string(), None), st.as_shown(cp, table, targets.clone())));
     }
     if table != Table::Zones {
         let gaps = there.iter().zip(1..).any(|(n, want)| *n != want);
@@ -397,7 +411,11 @@ fn ask(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState) -> Opt
                     let r = ui.add(egui::TextEdit::singleline(text).desired_width(80.0)).labelled_by(l.id);
                     go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 });
-                ui.label("The first one moves here and the others follow in their order. The rest shift to make room.");
+                ui.label(if table == Table::Zones {
+                    "The first one moves here and the others follow in the order shown. The rest shift to make room."
+                } else {
+                    "The first one moves here and the others follow in the order shown. If another row has that number, the rest shift to make room; a free number is taken as it is, and no other row moves."
+                });
                 if let Some(e) = error {
                     ui.colored_label(ui.visuals().error_fg_color, e.as_str());
                 }
@@ -415,7 +433,17 @@ fn ask(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState) -> Opt
             Ask::MoveTo(text, error) => {
                 let last = order::ids(cp, table).last().map_or(1, |n| if table == Table::Zones { n + 1 } else { *n });
                 match text.trim().parse::<u16>().ok().filter(|n| (1..=last).contains(n)) {
-                    Some(at) => done = Some(order::move_to(cp, table, targets, at)),
+                    // a block that doesn't fit there is not put somewhere else without a word
+                    Some(at) => match order::move_plan(cp, table, targets, at) {
+                        p if p.lands != at => {
+                            let what = if table == Table::Zones { "position" } else { "number" };
+                            *error = Some(match p.last {
+                                Some(n) => format!("They don't fit at that {what}. The nearest lower one they fit at is {n}."),
+                                None => format!("They don't fit at that {what}."),
+                            });
+                        }
+                        _ => done = Some(order::move_to(cp, table, targets, at)),
+                    },
                     None => *error = Some(format!("Enter a whole number from 1 to {last}.")),
                 }
             }

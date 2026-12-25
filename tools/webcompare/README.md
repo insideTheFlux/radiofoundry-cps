@@ -36,7 +36,7 @@ editor's own model: 39 channels, 7 zones, 10 contacts and 2 RX lists.
 | `tftp_js.mjs` | `RFCPS_TFTP_DIR` | `codeplug.bin` for USB network mode, without and with an ID database |
 | `decode_js.mjs` | `RFCPS_DECODE` | how it reads the bytes of a CSV file in UTF-8, GBK, Windows-1252 or cut in the middle of a character, with and without a byte order mark |
 | `csvzip_js.mjs` | `RFCPS_CSVZIP_DIR` | the `.zip` of all CSV tables: the web editor's for us to open, and ours opened by the web editor |
-| `order_js.mjs` | `RFCPS_ORDER_DIR` | whole images after Delete, Move up and down, Move to and Renumber |
+| `order_js.mjs` | `RFCPS_ORDER_DIR` | whole images after Delete, Move up and down, Move to (a number in use and a free one, rows in the order shown) and Renumber, with bytes in the records that no field shows |
 | `demo-codeplug.mjs` | none | the invented codeplug of the README's screenshots |
 | `edit_modes.mjs` | `RFCPS_MODES_DIR` | whole images for P25 and NXDN channel edits, and for one codeplug into a radio that keeps its identity |
 | `chirp_img_js.mjs` | `RFCPS_CHIRPIMG_DIR` | made-up CHIRP images of a UV-5R, the codeplug image the web editor makes of each, its notes or error |

@@ -57,9 +57,14 @@ not, a damaged one is left alone) and through the app: closed with an edit, star
 
 The filter box is covered as well: which rows it shows, a row that stays until the filter changes, edits and Pick all with rows
 hidden, and that Delete does not act on a contact the filter hides. Delete, Move up and down, Move to and Renumber are covered on
-the checked rows, with the question before several are deleted, and `order_js.mjs` compares whole images with the web
-editor's. So is sorting by a heading: the order, a row that stays in place while
-it is edited, and the codeplug's own order, which sorting leaves alone.
+the checked rows, with the question before several are deleted and the number a block doesn't fit at, and `order_js.mjs`
+compares whole images with the web editor's, with what no field shows moving along (a record's spare byte, the parameters of
+a mode this editor doesn't know, a zone's last used channel). So is sorting by a heading: the order, a row that stays in
+place while it is edited, the order Move to takes the rows in, and the codeplug's own order, which sorting leaves alone.
+
+A write that keeps the radio's own name, IDs and boot text is covered in `records.rs`, `doc.rs` and `writeflow.rs`: what was
+edited since the codeplug was opened or last written goes out as edited, also after a restart, an edit undone does not
+count, and a codeplug with no room for the radio's unit IDs keeps the rest. `edit_modes.mjs` compares the images.
 
 Channel modes (P25, NXDN and YSF conventional) are covered the same way: the GUI tests switch a channel's mode, edit its NAC,
 RAN, rate and squelch, flip RX Only (the tag's transmit flag), go back to FM, set the unit IDs and the YSF callsign (and a YSF channel's DG-IDs and voice) and show a channel of a

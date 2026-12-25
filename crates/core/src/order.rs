@@ -61,16 +61,66 @@ pub fn move_by_one(cp: &mut Codeplug, table: Table, picked: &[u16], up: bool) ->
     place(cp, table, &order, &numbers)
 }
 
-/// Moves the records as one block, in their own order, so the first of them is number `at` (a zone: at its place `at`,
-/// from 1). The table keeps the numbers it uses, gaps included, and the records between shift; past the end is the end.
-pub fn move_to(cp: &mut Codeplug, table: Table, picked: &[u16], at: u16) -> Moved {
-    let numbers = ids(cp, table);
-    let moving: HashSet<u16> = picked.iter().copied().collect();
-    let (block, mut order): (Vec<u16>, Vec<u16>) = numbers.iter().partition(|n| moving.contains(n));
+/// Where a move to `at` puts the records of a table that uses `numbers`: them in their new order, and the numbers they
+/// take. `block` are the records that move, in the order they go in.
+fn moved_to(numbers: &[u16], table: Table, block: &[u16], at: u16) -> (Vec<u16>, Vec<u16>) {
+    let moving: HashSet<u16> = block.iter().copied().collect();
+    let mut order: Vec<u16> = numbers.iter().copied().filter(|n| !moving.contains(n)).collect();
+    if table != Table::Zones && !numbers.contains(&at) {
+        let held: HashSet<u16> = order.iter().copied().collect();
+        let free: Vec<u16> = (at..=table.max() as u16).filter(|n| !held.contains(n)).take(block.len()).collect();
+        if free.len() == block.len() {
+            let to = free.into_iter().chain(order.iter().copied()).collect();
+            order.splice(0..0, block.iter().copied());
+            return (order, to);
+        }
+    }
     let at = if table == Table::Zones { at.saturating_sub(1) } else { at };
     let i = numbers.iter().position(|n| *n >= at).unwrap_or(order.len()).min(order.len());
-    order.splice(i..i, block);
-    place(cp, table, &order, &numbers)
+    order.splice(i..i, block.iter().copied());
+    (order, numbers.to_vec())
+}
+
+/// The records of `picked` that are there, each once, in the order given.
+fn block(numbers: &[u16], picked: &[u16]) -> Vec<u16> {
+    let mut seen = HashSet::new();
+    picked.iter().copied().filter(|n| numbers.contains(n) && seen.insert(*n)).collect()
+}
+
+/// Moves the records as one block, in the order given (the order shown), so the first of them is number `at` (a zone: at
+/// its place `at`, from 1). A number no record holds: the block takes it and the free numbers after it, and no other
+/// record moves. Otherwise the table keeps the numbers it uses, gaps included, and the records between shift; past the end
+/// is the end.
+pub fn move_to(cp: &mut Codeplug, table: Table, picked: &[u16], at: u16) -> Moved {
+    let numbers = ids(cp, table);
+    let (order, to) = moved_to(&numbers, table, &block(&numbers, picked), at);
+    place(cp, table, &order, &to)
+}
+
+/// What `move_to` would do, with nothing moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// The number of the block's first record after it (a zone: its place, from 1).
+    pub lands: u16,
+    /// Whether any record changes.
+    pub moves: bool,
+    /// When the block can't start at the number asked for: the nearest one below it that it can start at.
+    pub last: Option<u16>,
+}
+
+/// Where the records would go: asked before a move, so a block that doesn't fit at `at` is not put somewhere else.
+pub fn move_plan(cp: &Codeplug, table: Table, picked: &[u16], at: u16) -> Plan {
+    let numbers = ids(cp, table);
+    let block = block(&numbers, picked);
+    let trial = |at: u16| {
+        let (order, to) = moved_to(&numbers, table, &block, at);
+        let lands = order.iter().position(|n| Some(n) == block.first()).map_or(0, |i| to[i]);
+        (if table == Table::Zones { lands + 1 } else { lands }, order != to)
+    };
+    let (lands, moves) = trial(at);
+    // downward one place at a time: with gaps in the numbers, a block that fits at a place may not fit at one below it
+    let last = if lands == at { None } else { (1..at).rev().find(|n| trial(*n).0 == *n) };
+    Plan { lands, moves, last }
 }
 
 /// Numbers the records 1, 2, 3... in their own order. Zones have no numbers.
@@ -204,7 +254,7 @@ mod tests {
         let six = [1, 2, 3, 4, 5, 6];
         let mut cp = channels(&six);
         move_to(&mut cp, t, &[5, 3], 2);
-        assert_eq!(names(&cp), "1:ch1 2:ch3 3:ch5 4:ch2 5:ch4 6:ch6");
+        assert_eq!(names(&cp), "1:ch1 2:ch5 3:ch3 4:ch2 5:ch4 6:ch6", "in the order given");
         let mut cp = channels(&six);
         move_to(&mut cp, t, &[1, 2], 4);
         assert_eq!(names(&cp), "1:ch3 2:ch4 3:ch5 4:ch1 5:ch2 6:ch6");
@@ -215,8 +265,45 @@ mod tests {
         move_to(&mut cp, t, &[1, 2, 3], 2);
         assert_eq!(names(&cp), "1:ch1 2:ch2 3:ch3", "every row: nowhere to go");
         let mut cp = channels(&[1, 2, 10, 20]);
-        move_to(&mut cp, t, &[1], 5);
-        assert_eq!(names(&cp), "1:ch2 2:ch10 10:ch1 20:ch20", "the gaps stay; a number in one is the next in use");
+        move_to(&mut cp, t, &[1], 10);
+        assert_eq!(names(&cp), "1:ch2 2:ch10 10:ch1 20:ch20", "a number in use: the gaps stay");
+        // a table sorted by name moves its rows in that order
+        let mut cp = channels(&[1, 2, 3]);
+        move_to(&mut cp, t, &[3, 2, 1, 3], 1);
+        assert_eq!(names(&cp), "1:ch3 2:ch2 3:ch1");
+    }
+
+    #[test]
+    fn a_free_number_is_taken_as_it_is() {
+        let t = Table::Channels;
+        let mut cp = channels(&[1, 2, 10, 20]);
+        move_to(&mut cp, t, &[1], 15);
+        assert_eq!(names(&cp), "2:ch2 10:ch10 15:ch1 20:ch20");
+        let mut cp = channels(&[1, 2, 3, 4, 5, 6, 101, 102, 103]);
+        move_to(&mut cp, t, &[5], 50);
+        assert_eq!(names(&cp), "1:ch1 2:ch2 3:ch3 4:ch4 6:ch6 50:ch5 101:ch101 102:ch102 103:ch103", "nothing else moves");
+        move_to(&mut cp, t, &[1, 2, 3], 100);
+        assert_eq!(names(&cp), "4:ch4 6:ch6 50:ch5 100:ch1 101:ch101 102:ch102 103:ch103 104:ch2 105:ch3", "the next free ones after it");
+        // no room for all of them up to the end of the table: as for a number in use
+        let mut cp = channels(&[1, 2, 1022]);
+        assert_eq!(move_plan(&cp, t, &[1, 2], 1024), Plan { lands: 2, moves: true, last: Some(1023) });
+        move_to(&mut cp, t, &[1, 2], 1023);
+        assert_eq!(names(&cp), "1022:ch1022 1023:ch1 1024:ch2");
+    }
+
+    #[test]
+    fn a_plan_says_where_the_block_lands_with_nothing_moved() {
+        let plan = |lands, moves, last| Plan { lands, moves, last };
+        let mut cp = channels(&[1, 2, 3, 4]);
+        cp.zones = ["A", "B", "C"].map(|n| Zone { slot: 0, name: n.into(), channels: vec![], last: 0 }).into();
+        let before = cp.clone();
+        let t = Table::Channels;
+        assert_eq!(move_plan(&cp, t, &[1, 2], 4), plan(3, true, Some(3)));
+        assert_eq!(move_plan(&cp, t, &[1, 2], 2), plan(2, true, None));
+        assert_eq!(move_plan(&cp, t, &[1, 2], 1), plan(1, false, None));
+        assert_eq!(move_plan(&cp, Table::Zones, &[0, 1], 3), plan(2, true, Some(2)));
+        assert_eq!(move_plan(&cp, Table::Zones, &[2], 3), plan(3, false, None));
+        assert_eq!(cp, before);
     }
 
     #[test]
