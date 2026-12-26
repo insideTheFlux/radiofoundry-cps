@@ -600,6 +600,38 @@ fn a_write_survives_the_loss_of_any_one_message() {
             let what = format!("message {lost} of {all}, staging {stage_max}, patches {patch_blocks}");
             write(&|f| f.drop_request = Some(lost), &format!("{what}, to the radio"));
             write(&|f| f.drop_reply_to = Some(lost), &format!("{what}, from the radio"));
+            // damaged on its way: the command, the length (both ways) and the last byte
+            for (byte, bits) in [(2, 1), (4, 0x80), (5, 1), (5, 0x40), (usize::MAX, 1)] {
+                write(&|f| f.damage_reply_to = Some((lost, byte, bits)), &format!("{what}, damaged: byte {byte}, bits {bits:#x}"));
+            }
+        }
+    }
+}
+
+/// A plug may lose its contact for a moment: a request and the ping behind it are lost, the second ping is answered.
+#[test]
+fn a_write_survives_a_short_loss_of_contact() {
+    let base = image();
+    let mut cp = Codeplug::decode(&base);
+    cp.channels[1].name = "Renamed".into();
+    cp.general.radio_name = "N1CALL".into();
+    let edited = cp.encode(&base);
+    for stage_max in [0, 8] {
+        let write = |deaf: std::ops::Range<usize>| {
+            let mut f = FakeRadio::new(base.bytes());
+            f.stage_max = stage_max;
+            let mut radio = Radio::new(f);
+            radio.timeout = std::time::Duration::from_millis(10);
+            radio.ping().unwrap(); // the radio was there a moment ago
+            fake(&mut radio).deaf = deaf.clone();
+            let report = radio.write_image(&base, &edited, &mut |_, _| {}).unwrap_or_else(|e| panic!("messages {deaf:?}, staging {stage_max}: {e}"));
+            assert_eq!(report.blocks, 2);
+            let all = fake(&mut radio).requests;
+            assert!(radio.verify(&edited).unwrap().is_empty(), "messages {deaf:?}, staging {stage_max}");
+            all
+        };
+        for n in 2..=write(0..0) {
+            write(n..n + 2);
         }
     }
 }

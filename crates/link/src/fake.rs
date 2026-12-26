@@ -82,8 +82,12 @@ pub struct FakeRadio {
     /// computer's USB driver does with a transfer that never gets its end marker.
     pub hold_reply_to: Option<usize>,
     held: Vec<u8>,
+    /// Damage the reply to the request with this number: these bits of this byte of it.
+    pub damage_reply_to: Option<(usize, usize, u8)>,
     /// Hear nothing from the request with this number on: the cable is out.
     pub gone_from: Option<usize>,
+    /// Hear nothing of the requests with these numbers: a plug that loses its contact for a moment.
+    pub deaf: std::ops::Range<usize>,
     /// Its satellite tracking.
     pub satellites: FakeSatellites,
 }
@@ -117,7 +121,9 @@ impl FakeRadio {
             storage_command: true,
             hold_reply_to: None,
             held: Vec::new(),
+            damage_reply_to: None,
             gone_from: None,
+            deaf: 0..0,
             satellites: FakeSatellites::default(),
         }
     }
@@ -155,12 +161,17 @@ impl FakeRadio {
         }
         let held = std::mem::take(&mut self.held);
         self.tx.extend(held);
-        self.tx.extend(frame::encode(cmd | 0x80, seq, &payload));
+        let mut reply = frame::encode(cmd | 0x80, seq, &payload);
+        if let Some((_, byte, bits)) = self.damage_reply_to.take_if(|(n, ..)| *n == self.requests) {
+            let last = reply.len() - 1;
+            reply[byte.min(last)] ^= bits;
+        }
+        self.tx.extend(reply);
     }
 
     fn handle(&mut self, cmd: u8, seq: u8, p: &[u8]) {
         self.requests += 1;
-        if self.gone_from.is_some_and(|n| self.requests >= n) {
+        if self.gone_from.is_some_and(|n| self.requests >= n) || self.deaf.contains(&self.requests) {
             return;
         }
         if self.drop_request == Some(self.requests) {

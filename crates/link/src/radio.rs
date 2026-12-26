@@ -128,8 +128,10 @@ pub struct Radio<P> {
     pub timeout: Duration,
     /// Where `RFCPS_TRACE` asks for a log of the link's traffic, if anywhere.
     trace: Option<(std::fs::File, Instant)>,
-    /// Ping once when a reply is late (`request`); off while `settle` sends its own pings.
+    /// Ping when a reply is late (`exchange`); off while `settle` sends its own pings.
     nudge: bool,
+    /// The radio answered the last request, with that reply or a ping's.
+    heard: bool,
     watch: Option<Watch>,
 }
 
@@ -145,6 +147,7 @@ impl<P: Read + Write> Radio<P> {
             timeout: Duration::from_secs(2),
             trace: None,
             nudge: true,
+            heard: false,
             watch: None,
         }
     }
@@ -204,6 +207,7 @@ impl<P: Read + Write> Radio<P> {
     pub(crate) fn request_once(&mut self, cmd: u8, payload: &[u8], wait: Duration) -> Result<Option<Vec<u8>>> {
         let start = Instant::now();
         let result = self.exchange(cmd, payload, wait);
+        self.heard = !matches!(result, Err(LinkError::Timeout | LinkError::Io(_)));
         if let Some(f) = &mut self.watch {
             // the storage, codeplug and satellite commands start with an operation; another's first byte is data
             let op = payload.first().copied().filter(|_| matches!(cmd, 0x0F | 0x1C | 0x26));
@@ -230,17 +234,21 @@ impl<P: Read + Write> Radio<P> {
         let seq = self.seq;
         self.send(cmd, seq, payload)?;
         let mut end = Instant::now() + wait;
-        let mut ping_seq = None;
+        let mut pings: Vec<u8> = Vec::new();
+        // One more for a radio that was there a moment ago: a plug can lose its contact for a second or two. No more than
+        // that: the radio ends a write session 10 s after its last request.
+        let most = if self.heard { 2 } else { 1 };
         loop {
             let f = match self.next_frame(end) {
                 Ok(f) => f,
                 // No reply in time: send a ping (not the request again, so nothing is done twice). A reply the computer is
                 // holding back is let through by the next one behind it. The radio answers in order, so a ping's reply that
                 // comes first says that this one is lost.
-                Err(LinkError::Timeout) if self.nudge && ping_seq.is_none() => {
+                Err(LinkError::Timeout) if !pings.is_empty() && self.skip_unfinished() => continue,
+                Err(LinkError::Timeout) if self.nudge && pings.len() < most => {
                     self.log(format_args!("no reply to seq {seq}: nudge"));
                     self.seq = self.seq.wrapping_add(1);
-                    ping_seq = Some(self.seq);
+                    pings.push(self.seq);
                     self.send(CMD_PING, self.seq, b"nudge")?;
                     end = Instant::now() + self.timeout;
                     continue;
@@ -255,7 +263,7 @@ impl<P: Read + Write> Radio<P> {
                     reason: None,
                 });
             }
-            if f.cmd == (CMD_PING | 0x80) && Some(f.seq) == ping_seq {
+            if f.cmd == (CMD_PING | 0x80) && pings.contains(&f.seq) {
                 self.log(format_args!("the reply to seq {seq} is lost"));
                 return Ok(None);
             }
@@ -273,6 +281,13 @@ impl<P: Read + Write> Radio<P> {
             }
             return Ok(Some(rest.to_vec()));
         }
+    }
+
+    /// Gives up on an answer whose end never came: when its length was damaged on the way, whole answers (the ping's) stand
+    /// behind it in what was received. `false`: there is nothing more.
+    fn skip_unfinished(&mut self) -> bool {
+        self.buf.drain(..self.buf.len().min(2));
+        !self.buf.is_empty()
     }
 
     fn next_frame(&mut self, end: Instant) -> Result<Frame> {
