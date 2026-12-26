@@ -23,6 +23,8 @@ pub enum LinkError {
     RadioChanged(usize),
     /// A write finished but reading the radio back gave something else.
     VerifyFailed(usize),
+    /// A write stopped for this reason when some of it may already be in the radio's codeplug.
+    Incomplete(Box<LinkError>),
     /// The radio's image layout is not the one this editor reads and writes (its INFO reply says so), so nothing was
     /// read or written.
     Layout(String),
@@ -63,6 +65,7 @@ impl std::fmt::Display for LinkError {
             LinkError::Protocol(m) => write!(f, "unexpected reply: {m}"),
             LinkError::RadioChanged(n) => write!(f, "the radio's codeplug has changed since it was read ({n} blocks differ); read it again"),
             LinkError::VerifyFailed(n) => write!(f, "the radio does not hold what was written ({n} blocks differ)"),
+            LinkError::Incomplete(why) => write!(f, "{why}. The codeplug on the radio may be incomplete: check that the radio is on and its cable is in, then write it again"),
         }
     }
 }

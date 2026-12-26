@@ -125,7 +125,7 @@ pub enum WriteMsg {
     Progress(usize, usize),
     /// What the radio says of its room for an ID database, before one is sent.
     Facts(RadioFacts),
-    Done(Result<WriteDone, String>),
+    Done(Result<WriteDone, WriteFailed>),
 }
 
 /// The identity a radio has after a write that kept its own, 0 or empty for none.
@@ -151,6 +151,14 @@ pub struct WriteDone {
     /// The name and IDs the radio kept, when the write left it its identity.
     pub kept: Option<Kept>,
     pub backup: std::path::PathBuf,
+}
+
+/// Why a write failed.
+pub struct WriteFailed {
+    /// A sentence for the window.
+    pub text: String,
+    /// The codeplug on the radio may not be the one it was, so the next write can't ask for that one.
+    pub touched: bool,
 }
 
 pub enum SatMsg {
@@ -345,6 +353,7 @@ pub fn write_radio(
             let _ = tx.send(m);
             ctx.request_repaint();
         };
+        let touched = std::cell::Cell::new(false);
         let result = (|| {
             let from = if base.is_some() { "read from the radio" } else { "from a file, new or for the next radio" };
             report::note(&format!("writing a codeplug {from}; ID database too: {iddb}; keep the radio's identity: {}", keep.is_some()));
@@ -418,11 +427,14 @@ pub fn write_radio(
             let report = radio
                 .write_image(basis, &image, &mut |d, t| say(WriteMsg::Progress(d, t)))
                 .map_err(|e| {
+                    touched.set(matches!(e, rfcps_link::LinkError::Incomplete(_)));
                     format!(
                         "{e}. The radio's codeplug was saved first as {}.",
                         backup.display()
                     )
                 })?;
+            // the codeplug is on the radio, also when its ID database fails now
+            touched.set(true);
             let (iddb_blocks, iddb_patched, iddb_note) = if iddb { let (b, p, n) = send_iddb(&mut radio, &image, &say, Some(&data_dir()))?; (Some(b), p, n) } else { (None, 0, None) };
             Ok(WriteDone {
                 blocks: report.blocks,
@@ -433,7 +445,7 @@ pub fn write_radio(
                 backup,
             })
         })();
-        say(WriteMsg::Done(result));
+        say(WriteMsg::Done(result.map_err(|text| WriteFailed { text, touched: touched.get() })));
     });
     rx
 }

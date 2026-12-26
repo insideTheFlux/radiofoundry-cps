@@ -636,6 +636,59 @@ fn a_write_survives_a_short_loss_of_contact() {
     }
 }
 
+/// The cable comes out at every point of a write. Whenever the radio's codeplug is not what it was, the error says that it may
+/// be incomplete, and the same codeplug can be written again; an error that doesn't say so means that nothing was written.
+#[test]
+fn a_write_that_stopped_halfway_says_so_and_can_be_written_again() {
+    let base = image();
+    let mut cp = Codeplug::decode(&base);
+    cp.channels[1].name = "Renamed".into();
+    cp.general.radio_name = "N1CALL".into();
+    let edited = cp.encode(&base);
+    let life = std::time::Duration::from_millis(60);
+    for stage_max in [0, 8] {
+        let (mut halfway, mut untouched) = (0, 0);
+        for n in 1.. {
+            let mut f = FakeRadio::new(base.bytes());
+            (f.stage_max, f.gone_from, f.session_life) = (stage_max, Some(n), Some(life));
+            let mut radio = Radio::new(f);
+            radio.timeout = std::time::Duration::from_millis(5);
+            let Err(e) = radio.write_image(&base, &edited, &mut |_, _| {}) else { break };
+            let changed = fake(&mut radio).image() != base.bytes();
+            match &e {
+                LinkError::Incomplete(why) => {
+                    halfway += 1;
+                    assert!(matches!(**why, LinkError::Timeout), "{n}: {why}");
+                    assert!(e.to_string().starts_with("the radio did not answer. The codeplug on the radio may be incomplete: "), "{e}");
+                }
+                e => {
+                    untouched += 1;
+                    assert!(!changed, "from message {n}, staging {stage_max}: the codeplug changed, but the error is only \"{e}\"");
+                }
+            }
+            // the cable is back, and the radio has ended the session: what it holds is the base of the next write
+            fake(&mut radio).gone_from = None;
+            std::thread::sleep(life);
+            let holds = radio.read_image(&mut |_, _| {}).unwrap();
+            radio.write_image(&holds, &edited, &mut |_, _| {}).unwrap_or_else(|e| panic!("again, after message {n}, staging {stage_max}: {e}"));
+            assert!(radio.verify(&edited).unwrap().is_empty());
+        }
+        assert!(halfway > 3 && untouched > 3, "staging {stage_max}: {halfway} halfway, {untouched} untouched");
+    }
+}
+
+/// A radio that refuses the first block has not changed anything.
+#[test]
+fn a_refused_first_block_leaves_the_codeplug_as_it_was() {
+    let (mut radio, base, mut cp) = setup();
+    cp.general.radio_name = "N1CALL".into();
+    let edited = cp.encode(&base);
+    fake(&mut radio).refuse_next_end = Some(2);
+    let e = radio.write_image(&base, &edited, &mut |_, _| {}).unwrap_err();
+    assert!(matches!(e, LinkError::Status { status: 7, reason: Some(2) }), "{e:?}");
+    assert_eq!(fake(&mut radio).image(), base.bytes());
+}
+
 /// The radio ends a write session 10 s after its last request, five times what a reply is waited for. When the reply to a
 /// block's END is lost, the block goes out again before that: else a radio without staging is left with half a codeplug.
 #[test]

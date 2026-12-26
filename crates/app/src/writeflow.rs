@@ -102,7 +102,7 @@ impl Flow {
                     ui.label("First, the radio's current codeplug is saved as a backup. Then only the changed blocks are written, and the radio is read back to check them.");
                     ui.add_space(8.0);
                     if *from_file {
-                        ui.label("This codeplug was not read from the radio (it is from a file, new, or already written to another radio). The radio's codeplug will be replaced by it: whatever differs on the radio is overwritten (only those blocks are written).");
+                        ui.label("This codeplug was not read from the radio (it is from a file, new, already written to a radio, or its last write did not finish). The radio's codeplug will be replaced by it: whatever differs on the radio is overwritten (only those blocks are written).");
                         ui.add_space(6.0);
                         // Only here: a codeplug read from this radio already has its identity, and an edit of it is meant
                         ui.checkbox(keep, "Keep this radio's name, IDs and boot text")
@@ -244,8 +244,13 @@ impl Flow {
                             State::Done { ok: true, text }
                         }
                         Err(e) => {
-                            status = Some(format!("Write failed: {e}"));
-                            State::Done { ok: false, text: e }
+                            // what the radio holds now is no longer what was read from it: the next write is measured
+                            // against what it finds there, else it would be refused and the edits had nowhere to go
+                            if let Some(d) = doc.filter(|_| e.touched) {
+                                d.offer_next_radio();
+                            }
+                            status = Some(format!("Write failed: {}", e.text));
+                            State::Done { ok: false, text: e.text }
                         }
                     });
                 }
@@ -471,6 +476,36 @@ mod tests {
         let t = write_done_text(&w);
         assert!(t.contains("\nThe radio kept its own name (Q1BBB), DMR ID (9991234) and boot text.\n"), "{t}");
         assert!(t.ends_with("so the codeplug's own were written."), "{t}");
+    }
+
+    /// A write that stopped halfway can be done again. The radio no longer holds what was read from it, so a write that asks
+    /// for that would be refused, and reading the radio again would throw the edits away.
+    #[test]
+    fn a_write_that_stopped_halfway_can_be_done_again() {
+        use egui_kittest::kittest::Queryable;
+        for touched in [true, false] {
+            let mut d = Doc::from_image(Image::blank(), "radio on test".into());
+            let before = d.cp.clone();
+            d.cp.general.radio_name = "Q1BBB".into();
+            d.note(before, None);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut f = Flow::new();
+            f.state = State::Running { rx, phase: "Writing to the radio…".into(), progress: (3, 9) };
+            tx.send(WriteMsg::Done(Err(worker::WriteFailed { text: "the radio did not answer".into(), touched }))).unwrap();
+            let mut h = egui_kittest::Harness::new_ui_state(|ui, (f, doc): &mut (Flow, Doc)| { f.show(&ui.ctx().clone(), "test port", Some(doc)); }, (f, d));
+            h.run();
+            h.get_by_label("The write did not complete");
+            h.get_by_label("Close").click();
+            h.run();
+            let (f, d) = h.state_mut();
+            assert!(d.unsaved(), "the edits are still here");
+            assert_eq!(d.from_file, touched, "measured against what the radio holds then, or against what was read");
+            f.request(d);
+            h.run();
+            let says = h.query_by_label_contains("its last write did not finish").is_some();
+            assert_eq!(says, touched);
+            assert_eq!(h.query_by_label_contains("name").is_some(), true, "the dialog");
+        }
     }
 
     /// With the box ticked, the dialog says before the write what it won't keep.
