@@ -83,7 +83,7 @@ fn form(ui: &mut Ui, cp: &mut Codeplug, number: u8) {
     if used == 0 {
         ui.label(RichText::new("No channel uses it.").color(muted));
     } else {
-        ui.label(RichText::new(format!("{used} channel(s) use it.")).color(muted));
+        ui.label(RichText::new(format!("{} it.", if used == 1 { "1 channel uses".into() } else { format!("{used} channels use") })).color(muted));
     }
     if number == 1 {
         // The firmware's APRS engine reads record 1 whether or not a channel names it (docs/spec/aprs.md 11).

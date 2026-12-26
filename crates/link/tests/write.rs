@@ -148,7 +148,7 @@ fn a_radio_that_is_not_prepared_is_told_before_a_write_begins() {
         let e = radio.write_image(&base, &edited(&mut cp, &base), &mut |_, _| {}).unwrap_err();
         assert_eq!(matches!(e, LinkError::Unprepared), unprepared, "{e:?}");
         assert_eq!(matches!(e, LinkError::NoFlash), !unprepared, "{e:?}");
-        assert_eq!(e.to_string().contains("choose Write to Radio and then Prepare Radio"), unprepared);
+        assert_eq!(e.to_string().contains("Choose Write to Radio, then Prepare Radio"), unprepared);
         assert!(e.to_string().contains("Nothing was written."));
         // the same for the ID database, which goes in a write of its own
         let mut db = base.clone();

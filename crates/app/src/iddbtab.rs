@@ -825,7 +825,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut IdDbUi, facts: RadioFacts) {
     if let Some(c) = st.confirm {
         let mut go = false;
         let mut cancel = false;
-        let m = egui::Modal::new(egui::Id::unique("rid_confirm")).show(ui.ctx(), |ui| {
+        let m = crate::notice::window(ui.ctx(), "rid_confirm").show(ui.ctx(), |ui| {
             ui.set_width(420.0);
             let n = doc.cp.iddb.as_ref().map_or(0, |h| h.count);
             match c {

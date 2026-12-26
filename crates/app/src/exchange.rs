@@ -4,7 +4,7 @@
 //! Bringing codeplug data in from files and writing it out: a codeplug file, CHIRP and CSV, and a stock DM-32UV backup.
 //! Each import returns the lines to show the person (what came in, and what could not).
 
-use crate::notice::Told;
+use crate::notice::{many, Told};
 use rfcps_core::csv::{self, TableKind};
 use rfcps_core::detect::{self, Layout, Refused};
 use rfcps_core::kv::Secrets;
@@ -284,7 +284,8 @@ pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &
     std::fs::write(path, file).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     let mut out = vec![format!("Wrote {}.", path.display())];
     match secrets {
-        Secrets::Keys(n) if !keys => out.push(format!("Its {n} secret key(s) are left out.")),
+        Secrets::Keys(1) if !keys => out.push("Its secret key is left out.".into()),
+        Secrets::Keys(n) if !keys => out.push(format!("Its {n} secret keys are left out.")),
         Secrets::Unread if !keys => out.push("Its settings area, which this editor can't read, is left out.".into()),
         _ => {}
     }
@@ -292,7 +293,7 @@ pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &
         out.push("The DMR ID database is in it.".into());
     }
     if dropped > 0 {
-        out.push(format!("{dropped} name(s) of the DMR ID database did not fit the radio and are left out."));
+        out.push(format!("{} of the DMR ID database did not fit the radio and {} left out.", many(dropped, "name"), if dropped == 1 { "is" } else { "are" }));
     }
     out.push("Put the radio in USB network mode and send the file with curl, which tells the radio the file's size (it needs that to take the DMR ID database):".into());
     out.push("  curl -T codeplug.bin tftp://<radio address>/codeplug.bin".into());

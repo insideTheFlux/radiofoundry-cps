@@ -80,11 +80,11 @@ fn a_long_message_leaves_the_bottom_bars_buttons_in_reach() {
         h.state_mut().doc.as_mut().unwrap().source = name.replace('/', "-");
         h.run();
         let bar = |l: &str| h.get_all_by_label_contains(l).map(|n| n.rect()).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
-        let (saved, problems, light, auto) = (bar("nsaved changes"), bar("warning(s)"), bar("Light"), bar("Auto"));
+        let (saved, problems, light, auto) = (bar("nsaved changes"), bar("1 warning"), bar("Light"), bar("Auto"));
         assert!(saved.right() < problems.left() && problems.right() < light.left(), "{message}: {problems:?} {light:?}");
         assert!(auto.right() <= 1240.0 && saved.left() > 0.0);
         let shown = h.state().show_problems;
-        h.get_by_label_contains("warning(s)").click();
+        h.get_by_label_contains("1 warning").click();
         h.run();
         assert_ne!(h.state().show_problems, shown, "the Problems button takes its click");
     }
@@ -207,15 +207,15 @@ fn a_problem_report_names_nobody() {
     h.run();
     h.state_mut().notice = None;
     // a write to a radio that failed, and one that went well and names what the radio kept
-    h.state_mut().banner = Some((false, format!("Write failed: the radio refused (status 7, reason 6). The radio's codeplug was saved first as {}.", file.display())));
+    h.state_mut().banner = Some(outcome::Bar { backup: Some(file.clone()), ..outcome::Bar::failed("Write failed: the radio refused (status 7, reason 6). Nothing was written.".into()) });
     h.run();
     h.get_by_label("Report…");
-    h.state_mut().banner = Some((true, "The radio now holds this codeplug (3 block(s) written and read back to verify).\nThe radio kept its own name (Annie), DMR ID (9991234) and boot text.".into()));
+    h.state_mut().banner = Some(outcome::Bar { ok: true, text: "The radio now holds this codeplug.".into(), all: String::new(), backup: Some(file.clone()) });
     h.run();
     assert!(h.query_by_label("Report…").is_none(), "only under a failure");
     click(&mut h, "Report a problem…");
     let t = report_text(&h);
-    for part in ["Saved [file].bin.", "[file].txt was not opened.", "status 7, reason 6", "The radio now holds this codeplug (3 block(s)", "from a file, or new; 1 channels"] {
+    for part in ["Saved [file].bin.", "[file].txt was not opened.", "status 7, reason 6", "The radio now holds this codeplug.", "from a file, or new; 1 channels"] {
         assert!(t.contains(part), "{part}: {t}");
     }
     let mine = t.to_lowercase();
@@ -892,7 +892,7 @@ fn the_problems_button_hides_and_shows_the_list() {
     let label = if e + w == 0 {
         "No problems".to_string()
     } else {
-        format!("{e} error(s), {w} warning(s)")
+        format!("{}, {}", notice::many(e, "error"), notice::many(w, "warning"))
     };
     let before = h.state().show_problems;
     click(&mut h, &label);
@@ -904,7 +904,7 @@ fn the_problems_button_hides_and_shows_the_list() {
 #[test]
 fn a_failed_write_banner_can_be_closed() {
     let mut h = harness_with_doc();
-    h.state_mut().banner = Some((false, "Write failed: no port".into()));
+    h.state_mut().banner = Some(outcome::Bar::failed("Write failed: no port".into()));
     h.run();
     h.get_by_label("Write failed: no port");
     click(&mut h, "x");
@@ -915,7 +915,7 @@ fn a_failed_write_banner_can_be_closed() {
 fn a_long_result_stays_inside_the_window_with_its_close_button() {
     let mut h = harness_with_doc();
     let text = format!("Write failed: {}", rfcps_link::LinkError::Unprepared);
-    h.state_mut().banner = Some((false, text.clone()));
+    h.state_mut().banner = Some(outcome::Bar::failed(text.clone()));
     h.run();
     for r in [h.get_by_label(&text).rect(), h.get_by_label("x").rect()] {
         assert!(r.left() >= 0.0 && r.right() <= 1240.0, "{r:?}");
@@ -1336,7 +1336,7 @@ fn deleting_a_system_makes_its_channels_plain_and_receive_only() {
     });
     assert_eq!(channel(&h).kind(), modes::KIND_P25_TRUNK);
     click(&mut h, "Delete system…");
-    h.get_by_label_contains("1 channel(s) on it");
+    h.get_by_label_contains("1 channel on it becomes a plain");
     click(&mut h, "Yes, delete it");
     let c = channel(&h);
     assert_eq!(c.kind(), 0);
@@ -1354,7 +1354,7 @@ fn save_image_asks_before_it_carries_a_secret_key() {
     let mut h = harness_with(app);
     click(&mut h, "Save image…");
     h.get_by_label("Save the secret keys too?");
-    h.get_by_label_contains("holds 1 secret key(s)");
+    h.get_by_label_contains("holds 1 secret key.");
     h.get_by_label("Save without keys");
     h.get_by_label("Include the keys");
     click(&mut h, "Cancel");
@@ -1409,7 +1409,7 @@ fn no_key_gets_into_a_saved_file_unasked() {
     // a key in use: only when asked for, and a file without it is not the whole codeplug
     let used = with(&[plain.clone(), secret.clone()]);
     let (held, status, saved) = save(&used, false);
-    assert!(!held && !saved && status.contains("without its 1 secret key(s)"), "{status}");
+    assert!(!held && !saved && status.contains("without its secret key"), "{status}");
     assert!(matches!(save(&used, true), (true, _, true)));
     // an area that can't be read is asked about, and left out whole by default
     let mut damaged = with(&[plain, secret]);
@@ -2389,11 +2389,11 @@ fn an_aprs_configuration_is_added_edited_used_by_a_channel_and_deleted() {
         assert_eq!(channel(&h).aprs, 1, "{mode}");
     }
     click(&mut h, "APRS  1"); // the tab, with its count
-    h.get_by_label_contains("1 channel(s) use it");
+    h.get_by_label_contains("1 channel uses it");
 
     // Deleting it clears the channel's choice.
     click(&mut h, "Delete configuration");
-    h.get_by_label_contains("1 channel(s) stop using it");
+    h.get_by_label_contains("1 channel stops using it");
     click(&mut h, "Yes, delete");
     assert!(aprs(&h).is_empty());
     assert_eq!(channel(&h).aprs, 0);

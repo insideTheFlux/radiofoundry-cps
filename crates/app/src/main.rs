@@ -16,6 +16,7 @@ mod general;
 mod iddbtab;
 mod lists;
 mod notice;
+mod outcome;
 mod report;
 mod satellites;
 mod aprs;
@@ -115,7 +116,7 @@ struct App {
     /// `codeplug.bin` for USB network mode.
     confirm_keys: Option<(Secrets, bool)>,
     /// The green or red bar under the toolbar after a write or a failed read; the x closes it.
-    banner: Option<(bool, String)>,
+    banner: Option<outcome::Bar>,
     /// A file chooser that is open (on its own thread, so the window stays alive) and what to do with its answer.
     chooser: Option<(Choose, Receiver<Vec<PathBuf>>)>,
     /// The window's context, for the chooser's thread to repaint it.
@@ -258,7 +259,7 @@ impl App {
                 }
                 Err(e) => {
                     self.status = "Nothing was read.".into();
-                    self.banner = Some((false, format!("Reading failed: {e}")));
+                    self.banner = Some(outcome::Bar::failed(format!("Reading failed: {e}")));
                 }
             }
         }
@@ -325,7 +326,7 @@ impl App {
     fn iddb_dialog(&mut self, ui: &mut egui::Ui) {
         let Some((seen, _, true)) = &self.iddb_on_radio else { return };
         let (mut read, mut skip) = (false, false);
-        let m = egui::Modal::new(egui::Id::unique("read_iddb")).show(ui.ctx(), |ui| {
+        let m = notice::window(ui.ctx(), "read_iddb").show(ui.ctx(), |ui| {
             ui.set_width(480.0);
             ui.heading("Read the DMR ID database too?");
             ui.add_space(6.0);
@@ -442,7 +443,7 @@ impl App {
             return;
         }
         let (mut restore, mut delete, mut later) = (None, None, false);
-        let m = egui::Modal::new(egui::Id::unique("found_drafts")).show(ui.ctx(), |ui| {
+        let m = notice::window(ui.ctx(), "found_drafts").show(ui.ctx(), |ui| {
             ui.set_width(520.0);
             ui.heading("Unsaved work was found");
             ui.add_space(6.0);
@@ -608,7 +609,8 @@ impl App {
             match std::fs::write(path, img.bytes()) {
                 Ok(()) => {
                     let without = match secrets {
-                        Secrets::Keys(n) if !include_keys => format!(" without its {n} secret key(s)"),
+                        Secrets::Keys(1) if !include_keys => " without its secret key".into(),
+                        Secrets::Keys(n) if !include_keys => format!(" without its {n} secret keys"),
                         Secrets::Unread if !include_keys => " without its settings area, which this editor can't read".into(),
                         _ => String::new(),
                     };
@@ -756,8 +758,7 @@ impl App {
     fn log_told(&mut self) {
         let now = [
             Some(self.status.clone()).filter(|s| !s.is_empty()),
-            // a write that went well names the radio after its first line
-            self.banner.as_ref().and_then(|(ok, t)| if *ok { t.lines().next().map(String::from) } else { Some(t.clone()) }),
+            self.banner.as_ref().map(|b| b.text.clone()),
             self.notice.as_ref().map(|(title, told)| format!("{title}: {}", told.short())),
             self.iddb.told(),
             self.satellites.told(),
@@ -1102,12 +1103,12 @@ impl App {
                 ),
                 s => (
                     "Save the secret keys too?",
-                    format!("This codeplug holds {} secret key(s). A saved file can be copied or shared, so by default it leaves them out.", if let Secrets::Keys(n) = s { n } else { 0 }),
+                    format!("This codeplug holds {}. A saved file can be copied or shared, so by default it leaves the keys out.", notice::many(if let Secrets::Keys(n) = s { n } else { 0 }, "secret key")),
                     "Save without keys",
                     "Include the keys",
                 ),
             };
-            let m = egui::Modal::new(egui::Id::unique("confirm_keys")).show(ui.ctx(), |ui| {
+            let m = notice::window(ui.ctx(), "confirm_keys").show(ui.ctx(), |ui| {
                 ui.set_width(480.0);
                 ui.heading(title);
                 ui.add_space(6.0);
@@ -1139,7 +1140,7 @@ impl App {
                 Replace::Open => ("Open another codeplug?", "The file you open replaces it.", "Open another"),
                 Replace::Read => ("Read from the radio?", "The radio's codeplug replaces it.", "Read"),
             };
-            let m = egui::Modal::new(egui::Id::unique("confirm_replace")).show(ui.ctx(), |ui| {
+            let m = notice::window(ui.ctx(), "confirm_replace").show(ui.ctx(), |ui| {
                 ui.set_width(440.0);
                 ui.heading(title);
                 ui.add_space(6.0);
@@ -1165,10 +1166,9 @@ impl App {
         self.iddb_dialog(ui);
         let ctx = ui.ctx().clone();
         let port = self.port.clone();
-        if let Some(msg) = self.flow.show(&ctx, &port, self.doc.as_mut()) {
-            // The green bar carries the whole result; the bottom bar would only repeat it (and its path forces the
-            // window wide), so it drops what it said before.
-            self.banner = Some((!msg.starts_with("Write failed"), msg));
+        if let Some(bar) = self.flow.show(&ctx, &port, self.doc.as_mut()) {
+            // The bar says it; the bottom bar would only repeat it, so it drops what it said before.
+            self.banner = Some(bar);
             self.status.clear();
         }
         if let Some(f) = self.flow.facts.take() {
@@ -1199,7 +1199,7 @@ impl App {
             self.top_bar(ui);
             ui.add_space(4.0);
         });
-        if let Some((ok, text)) = self.banner.clone() {
+        if let Some(outcome::Bar { ok, text, all, backup }) = self.banner.clone() {
             let p = theme::palette(ui);
             let colour = if ok { p.ok } else { p.bad };
             let (mut close, mut report) = (false, false);
@@ -1218,7 +1218,17 @@ impl App {
                             if !ok && ui.small_button("Report…").clicked() {
                                 report = true;
                             }
-                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.label(text.as_str()));
+                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                let l = ui.label(text.as_str());
+                                if !all.is_empty() {
+                                    l.on_hover_text(all);
+                                }
+                                if let Some(b) = &backup {
+                                    let name = egui::RichText::new(format!("Backup: {}", outcome::file_name(b))).small().color(p.muted);
+                                    ui.label(name).on_hover_text(b.display().to_string());
+                                }
+                            });
                         });
                     });
             });
@@ -1247,7 +1257,7 @@ impl App {
                 let text = if e + w == 0 {
                     "No problems".to_string()
                 } else {
-                    format!("{e} error(s), {w} warning(s)")
+                    format!("{}, {}", notice::many(e, "error"), notice::many(w, "warning"))
                 };
                 // The message gives way, not what stands after it: a long path is cut short (the pointer on it shows all)
                 let width = |t: &str| widgets::text_width(ui, t) + 2.0 * ui.spacing().item_spacing.x;
@@ -1313,7 +1323,7 @@ impl App {
                         ui.label(egui::RichText::new("Problems").strong().color(p.accent));
                         if weather > 0
                             && ui
-                                .button(format!("Set RX only on {weather} weather channel(s)"))
+                                .button(format!("Set RX only on {}", notice::many(weather, "weather channel")))
                                 .on_hover_text("North American weather frequencies: the channel keeps its frequencies and can no longer transmit")
                                 .clicked()
                         {
@@ -1356,7 +1366,7 @@ impl App {
                     let before = d.cp.clone();
                     let n = freqs::set_weather_rx_only(&mut d.cp);
                     d.note(before, None);
-                    self.status = format!("Set RX only on {n} weather channel(s).");
+                    self.status = format!("Set RX only on {}.", notice::many(n, "weather channel"));
                     // The toolbar was drawn before this edit: draw again so Write to radio lights up at once.
                     ui.ctx().request_repaint();
                 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 insideTheFlux
 
-//! The window that says what became of a file: what it was, how much came in, what was changed on the way, and what to do.
+//! The look of the program's dialogs, and the one that says what became of a file: what it was, how much came in, what was
+//! changed on the way, and what to do.
 
 use crate::theme;
 use eframe::egui::{self, text::LayoutJob, FontId, RichText, TextFormat, Ui};
@@ -42,11 +43,57 @@ impl Told {
     }
 }
 
+/// A dialog, with room at its edges.
+pub fn window(ctx: &egui::Context, id: &str) -> egui::Modal {
+    egui::Modal::new(egui::Id::unique(id)).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(16.0))
+}
+
+/// "1 channel", "12 channels".
+pub fn many(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// The title of a part, with a line under it.
+pub fn section(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title).strong().size(16.0).color(theme::palette(ui).accent));
+    ui.separator();
+}
+
+/// More about what stands above it, in small print.
+pub fn small(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).small().color(theme::palette(ui).muted));
+}
+
+/// A line of a table: what it is about, the value, and small print under it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fact {
+    pub what: &'static str,
+    pub value: String,
+    pub more: String,
+}
+
+pub fn facts(ui: &mut Ui, facts: &[Fact]) {
+    let muted = theme::palette(ui).muted;
+    let widest = facts.iter().map(|f| crate::widgets::text_width(ui, f.what)).fold(0.0, f32::max);
+    for f in facts {
+        ui.horizontal_top(|ui| {
+            let left = ui.label(RichText::new(f.what).color(muted)).rect.width();
+            ui.add_space(widest - left + 12.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(&f.value);
+                if !f.more.is_empty() {
+                    small(ui, &f.more);
+                }
+            });
+        });
+    }
+}
+
 /// Shows it; true once it is to be closed.
 pub fn show(ctx: &egui::Context, title: &str, told: &Told) -> bool {
     let mut close = false;
-    let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(16.0);
-    let m = egui::Modal::new(egui::Id::unique("notice")).frame(frame).show(ctx, |ui| {
+    let m = window(ctx, "notice").show(ctx, |ui| {
         ui.set_width(if told.counts.is_empty() { 560.0 } else { 480.0 });
         ui.heading(title);
         if !told.file.is_empty() {
@@ -58,8 +105,7 @@ pub fn show(ctx: &egui::Context, title: &str, told: &Told) -> bool {
         }
         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
             if !told.notes.is_empty() {
-                ui.label(RichText::new("Changed or left out").strong().size(16.0).color(theme::palette(ui).accent));
-                ui.separator();
+                section(ui, "Changed or left out");
                 for n in &told.notes {
                     note(ui, n);
                 }
@@ -91,7 +137,8 @@ fn counts(ui: &mut Ui, counts: &[(usize, &str)]) {
     ui.add_space(8.0);
 }
 
-fn note(ui: &mut Ui, text: &str) {
+/// One of a list of notes. What follows a line break is small print.
+pub fn note(ui: &mut Ui, text: &str) {
     let (first, more) = text.split_once('\n').unwrap_or((text, ""));
     ui.horizontal_top(|ui| {
         ui.label("•");
@@ -99,7 +146,7 @@ fn note(ui: &mut Ui, text: &str) {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(first);
             if !more.is_empty() {
-                ui.label(RichText::new(more).small().color(theme::palette(ui).muted));
+                small(ui, more);
             }
         });
     });

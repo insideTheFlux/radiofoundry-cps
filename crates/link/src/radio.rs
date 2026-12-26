@@ -52,8 +52,8 @@ impl std::fmt::Display for LinkError {
             LinkError::Settings(e) => write!(f, "the codeplug's settings area: {e}"),
             LinkError::Timeout => write!(f, "the radio did not answer"),
             LinkError::Stopped => write!(f, "stopped; nothing was read"),
-            LinkError::Unprepared => write!(f, "This radio isn't prepared for RadioFoundry yet, so it can't store a codeplug: the original firmware's data is still where RadioFoundry keeps its settings. Nothing was written.\n\nTo prepare it, open the Codeplug Editor on RadioFoundry's website, choose Write to Radio and then Prepare Radio. It offers a write after that: cancel it. From then on this editor can write to the radio."),
-            LinkError::NoFlash => write!(f, "This radio's memory did not start, so it can't store a codeplug. Nothing was written. Turn the radio off and on, then try again."),
+            LinkError::Unprepared => write!(f, "This radio isn't prepared for RadioFoundry yet. Nothing was written.\nThe original firmware's data is still where RadioFoundry keeps its settings. To prepare the radio:\n1. Open the Codeplug Editor on RadioFoundry's website.\n2. Choose Write to Radio, then Prepare Radio.\n3. It offers a write after that: cancel it.\nFrom then on this editor can write to the radio."),
+            LinkError::NoFlash => write!(f, "This radio's memory did not start, so it can't store a codeplug. Nothing was written.\nTurn the radio off and on, then try again."),
             LinkError::Status {
                 status,
                 reason: None,
