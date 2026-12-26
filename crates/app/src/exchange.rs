@@ -4,6 +4,7 @@
 //! Bringing codeplug data in from files and writing it out: a codeplug file, CHIRP and CSV, and a stock DM-32UV backup.
 //! Each import returns the lines to show the person (what came in, and what could not).
 
+use crate::notice::Told;
 use rfcps_core::csv::{self, TableKind};
 use rfcps_core::detect::{self, Layout, Refused};
 use rfcps_core::kv::Secrets;
@@ -11,12 +12,22 @@ use rfcps_core::{chirp, chirp_img, qdmr, stock_dm32, stock_tyt, Codeplug, Image}
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
-/// A file opened as the codeplug: its image, the line for the status bar, and a window's title and lines when there is
+/// A file opened as the codeplug: its image, the line for the status bar, and a window's title and content when there is
 /// something the person should know.
 pub struct Opened {
     pub image: Image,
     pub status: String,
-    pub notice: Option<(String, Vec<String>)>,
+    pub notice: Option<(String, Told)>,
+}
+
+/// The counts of an import, under the names of the tabs.
+fn counts(channels: usize, contacts: usize, rx_lists: usize, zones: usize) -> Vec<(usize, &'static str)> {
+    vec![(channels, "Channels"), (contacts, "Contacts"), (rx_lists, "RX Group Lists"), (zones, "Zones")]
+}
+
+/// A file's name, with what it is.
+fn named(path: &Path, what: &str) -> String {
+    format!("{} ({what})", path.file_name().unwrap_or(path.as_os_str()).to_string_lossy())
 }
 
 /// Opens a codeplug file: one in RadioFoundry's layout as it is, a stock one converted. Any other file is an error with
@@ -32,7 +43,7 @@ pub fn open_file(path: &Path) -> Result<Opened, String> {
             Ok(Opened {
                 image,
                 status: format!("Opened {}.", path.display()),
-                notice: empty.then(|| ("This codeplug is empty".to_string(), vec![said])),
+                notice: empty.then(|| ("This codeplug is empty".to_string(), said.into())),
             })
         }
         Ok(detect::Opened::Converted(image, layout, r)) => {
@@ -40,15 +51,16 @@ pub fn open_file(path: &Path) -> Result<Opened, String> {
                 Layout::Tyt(family) => format!("TYT {}", family.name()),
                 _ => "DM-32UV".to_string(),
             };
-            let mut lines = vec![format!(
-                "{name} holds the codeplug of a radio's original firmware (stock {radio}). It was converted: {} channel(s), {} contact(s), {} RX group list(s) and {} zone(s). The file itself was not changed. Check the channels before you write them to a radio.",
-                r.channels, r.contacts, r.rx_lists, r.zones
-            )];
-            lines.extend(r.notes.iter().map(|(n, c)| n.text(*c)));
+            let told = Told {
+                file: named(path, &radio),
+                counts: counts(r.channels, r.contacts, r.rx_lists, r.zones),
+                notes: r.notes.iter().map(|(n, c)| n.text(*c)).collect(),
+                lines: vec!["Check the channels before you write them to a radio.".into()],
+            };
             Ok(Opened {
                 image,
                 status: format!("Opened and converted {}.", path.display()),
-                notice: Some(("Stock codeplug converted".to_string(), lines)),
+                notice: Some(("Stock codeplug converted".to_string(), told)),
             })
         }
         Err(Refused::Firmware) => Err(format!("{name} is a firmware file, not a codeplug.")),
@@ -57,7 +69,7 @@ pub fn open_file(path: &Path) -> Result<Opened, String> {
     }
 }
 
-pub fn import_chirp_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, String> {
+pub fn import_chirp_file(cp: &mut Codeplug, path: &Path) -> Result<Told, String> {
     // a CHIRP image (.img) is the radio's memory and a footer; the CSV is text
     let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let r = if chirp_img::is_chirp_img(&bytes) {
@@ -65,35 +77,39 @@ pub fn import_chirp_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, 
     } else {
         chirp::import_chirp(cp, &csv::decode_text(&bytes), "CHIRP")?
     };
-    let mut lines = vec![format!("Imported {} FM channel(s) in {} zone(s). The channels and zones that were here are replaced; contacts and settings are kept.", r.channels, r.zones)];
-    lines.extend(r.notes.iter().map(|(n, c)| n.text(*c)));
-    Ok(lines)
+    Ok(Told {
+        file: named(path, "CHIRP, FM channels"),
+        counts: vec![(r.channels, "Channels"), (r.zones, "Zones")],
+        notes: r.notes.iter().map(|(n, c)| n.text(*c)).collect(),
+        lines: vec!["The channels and zones that were here are replaced.".into(), "Contacts and settings are kept.".into()],
+    })
 }
 
-pub fn import_qdmr_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, String> {
+pub fn import_qdmr_file(cp: &mut Codeplug, path: &Path) -> Result<Told, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let r = qdmr::import_qdmr(cp, &text)?;
-    let mut lines = vec![format!(
-        "Imported {} channel(s), {} contact(s), {} RX group list(s) and {} zone(s) from the qdmr file. The tables that were here are replaced; the VFOs and the settings qdmr does not hold are kept.",
-        r.channels, r.contacts, r.rx_lists, r.zones
-    )];
-    lines.extend(r.notes.iter().map(|(n, c)| n.text(*c)));
-    Ok(lines)
+    Ok(Told {
+        file: named(path, "qdmr"),
+        counts: counts(r.channels, r.contacts, r.rx_lists, r.zones),
+        notes: r.notes.iter().map(|(n, c)| n.text(*c)).collect(),
+        lines: vec!["The tables that were here are replaced.".into(), "The VFOs and the settings a qdmr file does not hold are kept.".into()],
+    })
 }
 
-pub fn export_qdmr_file(cp: &Codeplug, path: &Path) -> Result<Vec<String>, String> {
+pub fn export_qdmr_file(cp: &Codeplug, path: &Path) -> Result<Told, String> {
     let (text, notes) = qdmr::export_qdmr(cp);
     std::fs::write(path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-    let mut out = vec![format!("Wrote the qdmr codeplug to {}.", path.display())];
-    out.extend(notes.iter().map(|(n, c)| n.text(*c)));
-    Ok(out)
+    Ok(Told {
+        notes: notes.iter().map(|(n, c)| n.text(*c)).collect(),
+        ..format!("Wrote the qdmr codeplug to {}.", path.display()).into()
+    })
 }
 
 pub fn import_csv_files(
     cp: &mut Codeplug,
     paths: &[std::path::PathBuf],
-) -> Result<Vec<String>, String> {
+) -> Result<Told, String> {
     let mut files = Vec::new();
     for p in paths {
         let bytes = std::fs::read(p).map_err(|e| format!("Could not read {}: {e}", p.display()))?;
@@ -140,7 +156,7 @@ pub fn import_csv_files(
     for s in skipped {
         lines.push(format!("{s}: not a codeplug table, skipped."));
     }
-    Ok(lines)
+    Ok(lines.into())
 }
 
 /// The biggest CSV file read out of a `.zip`: a full table is a few hundred KB.
@@ -195,7 +211,17 @@ fn stock_flash(path: &Path) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-pub fn import_stock_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, String> {
+/// What an import of a stock codeplug says.
+fn stock_told(path: &Path, radio: &str, r: &stock_dm32::Report) -> Told {
+    Told {
+        file: named(path, radio),
+        counts: counts(r.channels, r.contacts, r.rx_lists, r.zones),
+        notes: r.notes.iter().map(|(n, c)| n.text(*c)).collect(),
+        lines: vec!["Everything that was here is replaced.".into(), "Check the channels before you write them to a radio.".into()],
+    }
+}
+
+pub fn import_stock_file(cp: &mut Codeplug, path: &Path) -> Result<Told, String> {
     let data = stock_flash(path)?;
     if !stock_dm32::detect(&data) {
         return Err(
@@ -203,12 +229,7 @@ pub fn import_stock_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, 
         );
     }
     let r = stock_dm32::import_stock(cp, &data)?;
-    let mut lines = vec![format!(
-        "Imported {} channel(s), {} contact(s), {} RX group list(s) and {} zone(s) from the stock codeplug. Everything that was here is replaced.",
-        r.channels, r.contacts, r.rx_lists, r.zones
-    )];
-    lines.extend(r.notes.iter().map(|(n, c)| n.text(*c)));
-    Ok(lines)
+    Ok(stock_told(path, "DM-32UV", &r))
 }
 
 /// The biggest codeplug file read: a dump of a radio's whole 16 MB flash fits with room to spare.
@@ -225,23 +246,18 @@ fn read_limited(path: &Path, what: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Imports a stock TYT-family codeplug: the radio's SPI flash (or the codeplug part of it), or an MD-380 `.rdt` file.
-pub fn import_stock_tyt_file(cp: &mut Codeplug, path: &Path) -> Result<Vec<String>, String> {
+pub fn import_stock_tyt_file(cp: &mut Codeplug, path: &Path) -> Result<Told, String> {
     let data = read_limited(path, "stock codeplug")?;
     let Some(family) = stock_tyt::detect(&data) else {
         return Err("That is not a stock TYT-family codeplug: no stock channels were found in it.".into());
     };
     let r = stock_tyt::import_stock(cp, &data, family);
-    let mut lines = vec![format!(
-        "Imported {} channel(s), {} contact(s), {} RX group list(s) and {} zone(s) from the stock {} codeplug. Everything that was here is replaced.",
-        r.channels, r.contacts, r.rx_lists, r.zones, family.name()
-    )];
-    lines.extend(r.notes.iter().map(|(n, c)| n.text(*c)));
-    Ok(lines)
+    Ok(stock_told(path, &format!("TYT {}", family.name()), &r))
 }
 
 /// Writes every table as a CSV file into a new folder `name` in `parent`. The files have the same names in every export,
 /// and choosing a folder asks nothing about the files in it, so a folder that is there already is refused.
-pub fn export_csv_folder(cp: &Codeplug, parent: &Path, name: &str) -> Result<Vec<String>, String> {
+pub fn export_csv_folder(cp: &Codeplug, parent: &Path, name: &str) -> Result<Told, String> {
     let dir = &parent.join(name);
     std::fs::create_dir(dir).map_err(|e| format!("Could not make the folder {}: {e}", dir.display()))?;
     let mut lines = Vec::new();
@@ -256,11 +272,11 @@ pub fn export_csv_folder(cp: &Codeplug, parent: &Path, name: &str) -> Result<Vec
         dir.display()
     )];
     out.extend(lines.into_iter().map(|l| format!("  {l}")));
-    Ok(out)
+    Ok(out.into())
 }
 
 /// Writes `codeplug.bin` for a radio in USB network mode, and says how to send it.
-pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &Path) -> Result<Vec<String>, String> {
+pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &Path) -> Result<Told, String> {
     let mut img = img.clone();
     let secrets = rfcps_core::kv::secrets(img.bytes());
     rfcps_core::kv::for_file(img.bytes_mut(), keys);
@@ -281,17 +297,17 @@ pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &
     out.push("Put the radio in USB network mode and send the file with curl, which tells the radio the file's size (it needs that to take the DMR ID database):".into());
     out.push("  curl -T codeplug.bin tftp://<radio address>/codeplug.bin".into());
     out.push("This editor makes no backup of the radio when you send a file this way. Read the radio first if you want one.".into());
-    Ok(out)
+    Ok(out.into())
 }
 
 /// Writes one table as a CSV file.
-pub fn export_csv_table(cp: &Codeplug, table: TableKind, path: &Path) -> Result<Vec<String>, String> {
+pub fn export_csv_table(cp: &Codeplug, table: TableKind, path: &Path) -> Result<Told, String> {
     std::fs::write(path, csv::export_table(cp, table)).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-    Ok(vec![format!("Wrote the table {} to {}.", table.name(), path.display())])
+    Ok(format!("Wrote the table {} to {}.", table.name(), path.display()).into())
 }
 
 /// Writes every table as a CSV file into one `.zip`, as the web editor's "All Tables as CSV".
-pub fn export_csv_zip(cp: &Codeplug, path: &Path) -> Result<Vec<String>, String> {
+pub fn export_csv_zip(cp: &Codeplug, path: &Path) -> Result<Told, String> {
     let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let mut names = Vec::new();
     let made = (|| {
@@ -304,17 +320,16 @@ pub fn export_csv_zip(cp: &Codeplug, path: &Path) -> Result<Vec<String>, String>
     })();
     let bytes = made.map_err(|e| format!("Could not make the zip file: {e}"))?;
     std::fs::write(path, bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-    Ok(vec![format!("Wrote {} CSV files to {}:", names.len(), path.display()), format!("  {}", names.join(", "))])
+    Ok(vec![format!("Wrote {} CSV files to {}:", names.len(), path.display()), format!("  {}", names.join(", "))].into())
 }
 
-pub fn export_chirp_file(cp: &Codeplug, path: &Path) -> Result<Vec<String>, String> {
+pub fn export_chirp_file(cp: &Codeplug, path: &Path) -> Result<Told, String> {
     let (text, dmr) = chirp::export_chirp(cp);
     std::fs::write(path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-    let mut out = vec![format!("Wrote the FM channels to {}.", path.display())];
-    if dmr > 0 {
-        out.push(chirp::Note::Dmr.text(dmr));
-    }
-    Ok(out)
+    Ok(Told {
+        notes: if dmr > 0 { vec![chirp::Note::Dmr.text(dmr)] } else { Vec::new() },
+        ..format!("Wrote the FM channels to {}.", path.display()).into()
+    })
 }
 
 #[cfg(test)]
@@ -358,15 +373,16 @@ pub(crate) mod tests {
         let f = open("mine.bin", img.bytes()).unwrap();
         assert!(f.notice.is_none() && f.status.starts_with("Opened ") && f.image.bytes() == img.bytes());
 
-        let (title, lines) = open("blank.bin", Image::blank().bytes()).unwrap().notice.unwrap();
+        let (title, told) = open("blank.bin", Image::blank().bytes()).unwrap().notice.unwrap();
         assert_eq!(title, "This codeplug is empty");
-        assert!(lines[0].starts_with("blank.bin holds no channels, zones or contacts."), "{lines:?}");
+        assert!(told.lines[0].starts_with("blank.bin holds no channels, zones or contacts."), "{told:?}");
 
         let f = open("radio.bin", &stock_md380()).unwrap();
         assert_eq!(Codeplug::decode(&f.image).channels[0].name, "Simplex");
-        let (title, lines) = f.notice.unwrap();
-        assert_eq!(title, "Stock codeplug converted");
-        assert!(lines[0].contains("(stock TYT MD-380 family)") && lines[0].contains("1 channel(s)"), "{lines:?}");
+        let (title, told) = f.notice.unwrap();
+        assert_eq!((title.as_str(), told.file.as_str()), ("Stock codeplug converted", "radio.bin (TYT MD-380 family)"));
+        assert_eq!(told.counts, [(1, "Channels"), (0, "Contacts"), (0, "RX Group Lists"), (0, "Zones")]);
+        assert_eq!(told.short(), "radio.bin (TYT MD-380 family): 1 channels, 0 contacts, 0 rx group lists, 0 zones");
 
         let refused = |name: &str, bytes: &[u8]| open(name, bytes).err().unwrap();
         let mut firmware = vec![0x5A; 900_000];
@@ -393,12 +409,12 @@ pub(crate) mod tests {
             let lines = export_tftp_file(&img, keys, usize::MAX, &p).unwrap();
             let file = std::fs::read(&p).unwrap();
             assert_eq!((file.len(), kv::count_secrets(&file)), (716_384, left));
-            assert_eq!(lines.iter().any(|l| l.contains("left out")), !keys);
+            assert_eq!(lines.lines.iter().any(|l| l.contains("left out")), !keys);
         }
         // a damaged area is not counted, and left out whole
         img.bytes_mut()[kv::KV_ADDR + 20] ^= 1;
         let lines = export_tftp_file(&img, false, usize::MAX, &p).unwrap();
-        assert!(lines.contains(&"Its settings area, which this editor can't read, is left out.".to_string()));
+        assert!(lines.lines.contains(&"Its settings area, which this editor can't read, is left out.".to_string()));
         assert!(std::fs::read(&p).unwrap()[kv::KV_ADDR..kv::KV_ADDR + kv::KV_SIZE].iter().all(|b| *b == 0xFF));
         std::fs::remove_file(p).unwrap();
     }
@@ -415,7 +431,7 @@ pub(crate) mod tests {
         cp.zones.push(rfcps_core::records::Zone { slot: 0, name: "Home".into(), channels: vec![1], last: 0 });
         let all = dir.join("all.zip");
         let lines = export_csv_zip(&cp, &all).unwrap();
-        assert!(lines[0].starts_with("Wrote 6 CSV files") && lines[1].contains("channels.csv"));
+        assert!(lines.lines[0].starts_with("Wrote 6 CSV files") && lines.lines[1].contains("channels.csv"));
         let mut back = Codeplug::decode(&Image::blank());
         import_csv_files(&mut back, std::slice::from_ref(&all)).unwrap();
         assert_eq!((&back.channels, &back.zones), (&cp.channels, &cp.zones));
@@ -474,9 +490,9 @@ pub(crate) mod tests {
         let p = dir.join("c.csv");
         export_chirp_file(&cp, &p).unwrap();
         let mut back = Codeplug::decode(&Image::blank());
-        let lines = import_chirp_file(&mut back, &p).unwrap();
+        let told = import_chirp_file(&mut back, &p).unwrap();
         assert_eq!(back.channels.len(), 1);
-        assert!(lines[0].starts_with("Imported 1 FM channel"));
+        assert_eq!((told.file.as_str(), told.counts), ("c.csv (CHIRP, FM channels)", vec![(1, "Channels"), (1, "Zones")]));
         let out = dir.join("csv");
         std::fs::create_dir_all(&out).unwrap();
         // files of an earlier export in the chosen folder are left alone, and so is an export of the same name
@@ -559,8 +575,8 @@ pub(crate) mod tests {
         let good = dir.join("radio.img");
         std::fs::write(&good, image("UV-5R")).unwrap();
         let mut cp = Codeplug::decode(&Image::blank());
-        let lines = import_chirp_file(&mut cp, &good).unwrap();
-        assert!(lines[0].starts_with("Imported 1 FM channel"), "{lines:?}");
+        let told = import_chirp_file(&mut cp, &good).unwrap();
+        assert_eq!(told.counts[0], (1, "Channels"), "{told:?}");
         assert_eq!((cp.channels[0].name.as_str(), cp.channels[0].rx_hz), ("SIMPLEX", 146_520_000));
         let other = dir.join("other.img");
         std::fs::write(&other, image("UV-82")).unwrap();
@@ -577,8 +593,8 @@ pub(crate) mod tests {
         let good = dir.join("md380.bin");
         std::fs::write(&good, stock_md380()).unwrap();
         let mut cp = Codeplug::decode(&Image::blank());
-        let lines = import_stock_tyt_file(&mut cp, &good).unwrap();
-        assert!(lines[0].contains("1 channel(s)") && lines[0].contains("MD-380 family"), "{lines:?}");
+        let told = import_stock_tyt_file(&mut cp, &good).unwrap();
+        assert_eq!((told.file.as_str(), told.counts[0]), ("md380.bin (TYT MD-380 family)", (1, "Channels")), "{told:?}");
         assert_eq!(cp.channels[0].name, "Simplex");
         assert_eq!(cp.channels[0].rx_hz, 145_200_000);
         // a file that is no stock codeplug is refused and changes nothing
@@ -607,10 +623,10 @@ pub(crate) mod tests {
         cp.channels.push(rfcps_core::records::Channel::new(1, 146_520_000, 146_520_000));
         let f = dir.join("c.yaml");
         let out = export_qdmr_file(&cp, &f).unwrap();
-        assert!(out[0].contains("c.yaml"));
+        assert!(out.lines[0].contains("c.yaml"));
         let mut again = Codeplug::decode(&Image::blank());
-        let lines = import_qdmr_file(&mut again, &f).unwrap();
-        assert!(lines[0].contains("1 channel(s)"), "{lines:?}");
+        let told = import_qdmr_file(&mut again, &f).unwrap();
+        assert_eq!((told.file.as_str(), told.counts[0]), ("c.yaml (qdmr)", (1, "Channels")), "{told:?}");
         assert_eq!(again.channels[0].rx_hz, 146_520_000);
         std::fs::write(dir.join("bad.yaml"), "a: [1\n").unwrap();
         assert!(import_qdmr_file(&mut again, &dir.join("bad.yaml")).is_err());

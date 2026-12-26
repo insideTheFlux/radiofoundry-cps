@@ -679,7 +679,12 @@ fn a_stock_codeplug_opens_converted_and_an_empty_one_says_so() {
     };
     open(&mut h, "radio.bin", &crate::exchange::tests::stock_md380());
     h.get_by_label("Stock codeplug converted");
-    h.get_by_label_contains("It was converted: 1 channel(s), 0 contact(s)");
+    h.get_by_label("radio.bin (TYT MD-380 family)");
+    h.get_by_label("1\nChannels");
+    h.get_by_label("0\nContacts");
+    h.get_by_label("Changed or left out");
+    h.get_by_label("1 channel had no TX timeout. The radio's own is used now.");
+    h.get_by_label_contains("Check the channels before you write them to a radio.");
     click(&mut h, "OK");
     let d = h.state_mut().doc.as_mut().unwrap();
     assert_eq!((d.cp.channels.len(), d.cp.channels[0].name.as_str()), (1, "Simplex"));
@@ -845,7 +850,7 @@ fn the_notice_dialog_closes_with_ok() {
     let mut h = harness_with_doc();
     h.state_mut().notice = Some((
         "Import CHIRP CSV".into(),
-        vec!["3 channels imported".into()],
+        "3 channels imported".to_string().into(),
     ));
     h.run();
     h.get_by_label("Import CHIRP CSV");
@@ -2585,7 +2590,7 @@ fn an_import_with_nothing_open_makes_a_codeplug_any_radio_can_be_sent() {
     let mut app = App::with_ports(Vec::new());
     app.run_import("Import CSV tables", "CSV import", |cp| {
         cp.channels.push(rfcps_core::records::Channel::new(1, 146_520_000, 146_520_000));
-        Ok(Vec::new())
+        Ok(notice::Told::default())
     });
     // not measured against the blank image it started from, which no radio holds
     assert!(app.doc.as_ref().unwrap().from_file);

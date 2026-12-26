@@ -15,6 +15,7 @@ mod exchange;
 mod general;
 mod iddbtab;
 mod lists;
+mod notice;
 mod report;
 mod satellites;
 mod aprs;
@@ -101,7 +102,7 @@ struct App {
     problems_key: (u64, u64),
     doc_serial: u64,
     show_problems: bool,
-    notice: Option<(String, Vec<String>)>,
+    notice: Option<(String, notice::Told)>,
     /// Asking whether to throw away unsaved edits for a new codeplug.
     /// What was asked for that would replace unsaved edits, while the person is asked about it.
     confirm_replace: Option<Replace>,
@@ -562,7 +563,7 @@ impl App {
             }
             Err(e) => {
                 self.status = format!("{} was not opened.", path.display());
-                self.notice = Some(("Nothing was opened".into(), vec![e]));
+                self.notice = Some(("Nothing was opened".into(), e.into()));
             }
         }
     }
@@ -628,7 +629,7 @@ impl App {
         &mut self,
         title: &str,
         source: &str,
-        f: impl FnOnce(&mut rfcps_core::Codeplug) -> Result<Vec<String>, String>,
+        f: impl FnOnce(&mut rfcps_core::Codeplug) -> Result<notice::Told, String>,
     ) {
         if self.doc.is_none() {
             // it did not come from a radio, so a write replaces what the radio holds (as for a new codeplug)
@@ -638,15 +639,15 @@ impl App {
         let Some(doc) = &mut self.doc else { return };
         let before = doc.cp.clone();
         match f(&mut doc.cp) {
-            Ok(lines) => {
+            Ok(told) => {
                 doc.note(before, None);
                 self.status = format!("{title}: done.");
-                self.notice = Some((title.to_string(), lines));
+                self.notice = Some((title.to_string(), told));
             }
             Err(e) => {
                 doc.cp = before;
                 self.status = format!("{title}: {e}");
-                self.notice = Some((format!("{title}: nothing was imported"), vec![e]));
+                self.notice = Some((format!("{title}: nothing was imported"), e.into()));
             }
         }
     }
@@ -738,15 +739,15 @@ impl App {
         });
     }
 
-    fn finish_export(&mut self, title: &str, r: Result<Vec<String>, String>) {
+    fn finish_export(&mut self, title: &str, r: Result<notice::Told, String>) {
         match r {
-            Ok(lines) => {
+            Ok(told) => {
                 self.status = format!("{title}: done.");
-                self.notice = Some((title.to_string(), lines));
+                self.notice = Some((title.to_string(), told));
             }
             Err(e) => {
                 self.status = format!("{title}: {e}");
-                self.notice = Some((format!("{title}: failed"), vec![e]));
+                self.notice = Some((format!("{title}: failed"), e.into()));
             }
         }
     }
@@ -757,7 +758,7 @@ impl App {
             Some(self.status.clone()).filter(|s| !s.is_empty()),
             // a write that went well names the radio after its first line
             self.banner.as_ref().and_then(|(ok, t)| if *ok { t.lines().next().map(String::from) } else { Some(t.clone()) }),
-            self.notice.as_ref().map(|(title, lines)| format!("{title}: {}", lines.first().map_or("", String::as_str))),
+            self.notice.as_ref().map(|(title, told)| format!("{title}: {}", told.short())),
             self.iddb.told(),
             self.satellites.told(),
         ];
@@ -1087,27 +1088,8 @@ impl App {
         if let Some(d) = &self.doc {
             widgets::publish_offered(ui.ctx(), &d.cp, d.radio_features.as_deref());
         }
-        if let Some((title, lines)) = self.notice.clone() {
-            let mut close = false;
-            let m = egui::Modal::new(egui::Id::unique("notice")).show(ui.ctx(), |ui| {
-                ui.set_width(560.0);
-                ui.heading(&title);
-                ui.add_space(6.0);
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        for l in &lines {
-                            ui.label(l);
-                        }
-                    });
-                ui.add_space(10.0);
-                if ui.add(theme::primary(ui, "OK", 15.0)).clicked() {
-                    close = true;
-                }
-            });
-            if close || m.should_close() {
-                self.notice = None;
-            }
+        if self.notice.as_ref().is_some_and(|(title, told)| notice::show(ui.ctx(), title, told)) {
+            self.notice = None;
         }
         if let Some((secrets, tftp)) = self.confirm_keys {
             let (mut without, mut with, mut cancel) = (false, false, false);
