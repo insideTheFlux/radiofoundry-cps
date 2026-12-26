@@ -165,8 +165,18 @@ pub fn put16(b: &mut [u8], off: usize, v: u16) {
     b[off..off + 2].copy_from_slice(&v.to_le_bytes());
 }
 
+/// The first frequency (Hz) a record has no room for: it holds 8 digits, of 10 Hz each.
+pub const FREQ_END: u64 = 1_000_000_000;
+
+/// The frequency on the record's 10 Hz grid; `None` for 0 and for one it has no room for.
+pub fn fit_freq(hz: u64) -> Option<u64> {
+    let hz = hz.saturating_add(5) / 10 * 10;
+    (hz > 0 && hz < FREQ_END).then_some(hz)
+}
+
+/// One that doesn't fit is written as no frequency: with its first digit cut off, 1296 MHz would read as 296.
 pub fn put_freq(b: &mut [u8], off: usize, hz: u64) {
-    let w = to_bcd(((hz + 5) / 10) as u32, 8);
+    let w = fit_freq(hz).map_or(u32::MAX, |hz| to_bcd((hz / 10) as u32, 8));
     b[off..off + 4].copy_from_slice(&w.to_le_bytes());
 }
 
@@ -372,6 +382,27 @@ mod tests {
         assert_eq!(parse_tone("D889"), None);
         assert_eq!(parse_tone("12.0"), None);
         assert_eq!(parse_tone("hello"), None);
+    }
+
+    #[test]
+    fn a_frequency_a_record_has_no_room_for_reads_as_none() {
+        let mut b = [0u8; 4];
+        for (hz, want) in [
+            (1, None),
+            (4, None),
+            (5, Some(10)),
+            (999_999_990, Some(999_999_990)),
+            (999_999_994, Some(999_999_990)),
+            (999_999_995, None),
+            (1_000_000_000, None),
+            (1_296_000_000, None),
+            (10_489_550_000, None),
+            (u64::MAX, None),
+            (0, None),
+        ] {
+            put_freq(&mut b, 0, hz);
+            assert_eq!((get_freq(&b, 0), fit_freq(hz)), (want, want), "{hz}");
+        }
     }
 
     #[test]

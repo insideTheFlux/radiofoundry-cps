@@ -53,7 +53,7 @@ pub fn cut_label(ui: &mut Ui, text: &str, room: f32) -> Response {
 }
 
 /// A frequency in MHz as typed text, so a drag of the mouse can't change it. Returns the new frequency (Hz, on a
-/// 10 Hz grid) when the typed text is a frequency in 30 to 1000 MHz; other text is outlined in red and not applied.
+/// 10 Hz grid) when the typed text is a frequency below 1000 MHz; other text is outlined in red and not applied.
 pub fn freq_edit(ui: &mut Ui, id: egui::Id, hz: u64, enabled: bool) -> (Response, Option<u64>) {
     let shown = format!("{:.5}", hz as f64 / 1e6);
     ui.add_enabled_ui(enabled, |ui| checked_text(ui, id, shown, 86.0, parse_mhz))
@@ -123,7 +123,8 @@ pub fn fallback_combo(ui: &mut Ui, salt: (&str, u16), width: f32, value: &mut Fa
 }
 
 /// A text field that applies its text only when `accept` gives a value for it; while it is being typed the text
-/// stays as typed, and a rejected text is outlined in red.
+/// stays as typed, and a rejected text is outlined in red. A text that ends up rejected gives the value back that was there
+/// before: of 1296, which no channel holds, the 129 on the way doesn't stay.
 pub fn checked_text<T: Clone>(
     ui: &mut Ui,
     id: egui::Id,
@@ -133,9 +134,9 @@ pub fn checked_text<T: Clone>(
 ) -> (Response, Option<T>) {
     let focused = ui.memory(|m| m.has_focus(id));
     let mut text: String = if focused {
-        ui.data_mut(|d| d.get_temp(id)).unwrap_or(shown)
+        ui.data_mut(|d| d.get_temp(id)).unwrap_or_else(|| shown.clone())
     } else {
-        shown
+        shown.clone()
     };
     let bad = accept(&text).is_none();
     if bad {
@@ -148,9 +149,17 @@ pub fn checked_text<T: Clone>(
             .desired_width(width),
     );
     let mut out = None;
+    let before = id.with("before");
+    if r.gained_focus() {
+        // what was typed here an earlier time is over
+        ui.data_mut(|d| {
+            d.insert_temp(id, shown.clone());
+            d.insert_temp(before, shown);
+        });
+    }
     if r.changed() {
         ui.data_mut(|d| d.insert_temp(id, text.clone()));
-        out = accept(&text);
+        out = accept(&text).or_else(|| accept(&ui.data(|d| d.get_temp::<String>(before))?));
     }
     (r, out)
 }
@@ -176,8 +185,12 @@ mod tests {
         assert_eq!(parse_mhz("146.52"), Some(146_520_000));
         assert_eq!(parse_mhz(" 446,76000 "), Some(446_760_000));
         assert_eq!(parse_mhz("446.7625"), Some(446_762_500));
-        assert_eq!(parse_mhz("12"), None);
-        assert_eq!(parse_mhz("1500"), None);
+        assert_eq!(parse_mhz("27.185"), Some(27_185_000));
+        // a channel has no room for 1000 MHz and more, nor for what rounds to it
+        for t in ["1500", "1000", "999.999996", "0", "0.000001", "-146.52", "NaN", "inf", "1e30"] {
+            assert_eq!(parse_mhz(t), None, "{t}");
+        }
+        assert_eq!(parse_mhz("999.99999"), Some(999_999_990));
         assert_eq!(parse_mhz("abc"), None);
     }
 }

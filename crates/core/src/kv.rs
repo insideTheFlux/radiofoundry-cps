@@ -70,7 +70,7 @@ pub fn sector(bytes: &[u8]) -> Option<&[u8]> {
     bytes.get(KV_ADDR..KV_ADDR + KV_SIZE)
 }
 
-/// The area in a 4 KB sector.
+/// The area in a 4 KB sector, or in what `encode_any` made.
 pub fn decode_sector(s: &[u8]) -> Area {
     let none = |state| Area { state, entries: Vec::new() };
     if s.len() < KV_SIZE {
@@ -84,7 +84,7 @@ pub fn decode_sector(s: &[u8]) -> Area {
         return none(if s[4] > KV_VERSION { AreaState::Newer } else { AreaState::Bad });
     }
     let (hdr, len) = (usize::from(s[5]), usize::from(u16le(s, 6)));
-    if hdr < KV_HDR || hdr + len > KV_SIZE {
+    if hdr < KV_HDR || hdr + len > s.len() {
         return none(AreaState::Bad);
     }
     let data = &s[hdr..hdr + len];
@@ -150,13 +150,22 @@ pub fn dedupe(entries: &[Entry]) -> Vec<Entry> {
 /// fit. `prev`, a valid area's sector, gives its header length and the header bytes past the CRC, kept as found (a
 /// later version's fields and the continuation); a new area has them 0.
 pub fn encode_area(entries: &[Entry], prev: Option<&[u8]>) -> Result<Vec<u8>, &'static str> {
+    let s = encode_any(entries, prev)?;
+    if s.len() > KV_SIZE {
+        return Err("codeplug settings area full");
+    }
+    Ok(s)
+}
+
+/// As `encode_area`, but longer than a sector when the entries need it: for a copy of unsaved work, which no radio reads.
+pub fn encode_any(entries: &[Entry], prev: Option<&[u8]>) -> Result<Vec<u8>, &'static str> {
     let entries = dedupe(entries);
     let hdr = prev.map_or(KV_HDR, |p| usize::from(p[5]));
     let len: usize = entries.iter().map(|e| 4 + e.value.len()).sum();
-    if hdr + len > KV_SIZE {
-        return Err("codeplug settings area full");
+    if len > usize::from(u16::MAX) || entries.iter().any(|e| e.value.len() > usize::from(u16::MAX)) {
+        return Err("too many settings");
     }
-    let mut s = vec![0xFFu8; KV_SIZE];
+    let mut s = vec![0xFFu8; KV_SIZE.max(hdr + len)];
     let mut o = hdr;
     for e in &entries {
         s[o..o + 2].copy_from_slice(&e.key.to_le_bytes());
@@ -457,13 +466,15 @@ pub fn put_entries(bytes: &mut [u8], before: &[Entry], entries: &[Entry]) -> boo
 /// already reads as asked, and refused (false) when it is of a newer version or the keys don't fit.
 pub fn put_keys(bytes: &mut [u8], keys: &Keys) -> bool {
     let area = decode_area(bytes);
-    let have = keys_of(&area);
-    if &have == keys {
+    if &keys_of(&area) == keys {
         return true;
     }
-    if area.state == AreaState::Newer {
-        return false;
-    }
+    area.state != AreaState::Newer && put_area(bytes, &with_keys(&area, keys))
+}
+
+/// The entries of `area` with the keys an edit changes.
+pub fn with_keys(area: &Area, keys: &Keys) -> Vec<Entry> {
+    let have = keys_of(area);
     // An invalid area starts a new one: nothing in it could be read.
     let mut entries = dedupe(&area.entries);
     let scalars: [(&Row, Option<u32>, Option<u32>); 6] = [
@@ -496,7 +507,7 @@ pub fn put_keys(bytes: &mut [u8], keys: &Keys) -> bool {
             }
         };
     }
-    put_area(bytes, &entries)
+    entries
 }
 
 /// The area a write to a radio sends, put into the image bytes `file`. `radio` is the radio's own sector and `base`

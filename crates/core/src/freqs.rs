@@ -6,6 +6,7 @@
 //! they were the same (a simplex channel stays simplex); typing TX changes only TX; and in a listen-only band (air band,
 //! broadcast FM) the radio receives and does not transmit, so TX follows RX and the channel is RX only.
 
+use crate::fields::FREQ_END;
 use crate::records::Channel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,10 +59,15 @@ pub fn follow_listen(c: &mut Channel) {
     }
 }
 
-/// "146.52" or "146,52" MHz as Hz on a 10 Hz grid, or `None` if it is no frequency in 30 to 1000 MHz.
+/// "146.52" or "146,52" MHz as Hz on a 10 Hz grid, or `None` if it is no frequency below 1000 MHz.
 pub fn parse_mhz(text: &str) -> Option<u64> {
-    let mhz: f64 = text.trim().replace(',', ".").parse().ok()?;
-    ((30.0..=1000.0).contains(&mhz)).then(|| (mhz * 1e5).round() as u64 * 10)
+    on_grid(text.trim().replace(',', ".").parse::<f64>().ok()? * 1e5)
+}
+
+/// A number of steps of 10 Hz as Hz, to the nearest one; `None` for what no channel holds: 0, less, 1000 MHz and more.
+pub fn on_grid(steps: f64) -> Option<u64> {
+    let hz = steps.round() * 10.0;
+    (hz > 0.0 && hz < FREQ_END as f64).then_some(hz as u64)
 }
 
 /// Sets the receive frequency.
@@ -99,6 +105,15 @@ mod tests {
         c.rx_hz = rx;
         c.tx_hz = tx;
         c
+    }
+
+    #[test]
+    fn a_frequency_is_more_than_0_and_less_than_1000_mhz() {
+        assert_eq!((parse_mhz("146.52"), parse_mhz(" 27,185 ")), (Some(146_520_000), Some(27_185_000)));
+        assert_eq!((parse_mhz("0.00001"), parse_mhz("999.99999")), (Some(10), Some(999_999_990)));
+        for t in ["0", "0.000001", "-146.52", "999.999996", "1000", "1296", "1e30", "NaN", "inf", "", "abc"] {
+            assert_eq!(parse_mhz(t), None, "{t}");
+        }
     }
 
     #[test]

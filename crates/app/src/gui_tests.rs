@@ -314,6 +314,9 @@ fn the_id_database_is_built_from_a_user_file_and_undone() {
     click_prefix(&mut h, "ID Database");
     assert!(h.state().tab == Tab::IdDb);
     h.get_by_label_contains("3 of 3 users selected. ID database size:");
+    for field in ["Call sign prefixes", "DMR ID from", "DMR ID to"] {
+        h.get_by_role_and_label(Role::TextInput, field);
+    }
     h.get_by_label("The codeplug has no DMR ID database.");
     click(&mut h, "Write ID Database");
     {
@@ -824,7 +827,7 @@ fn unsaved_work_is_offered_at_the_next_start() {
     // not now: it is still there next time
     let mut h = harness_with(start());
     h.get_by_label("Unsaved work was found");
-    h.get_by_label("just now: 1 channels, 0 zones, 0 contacts");
+    h.get_by_label("just now: 1 channel, 0 zones, 0 contacts");
     click(&mut h, "Not now");
     assert!(h.query_by_label("Unsaved work was found").is_none() && h.state().doc.is_none());
     drop(h);
@@ -1099,6 +1102,159 @@ fn retype(h: &mut H, label: &str, text: &str) {
     h.run();
     h.get_by_role_and_label(Role::TextInput, label).type_text(text);
     h.run();
+}
+
+/// As a person types: a key, then the window's next frame. What was in the field is replaced.
+fn type_keys(h: &mut H, label: &str, text: &str) {
+    h.get_by_role_and_label(Role::TextInput, label).focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run();
+    for c in text.chars() {
+        h.event(egui::Event::Text(c.to_string()));
+        h.run();
+    }
+}
+
+/// On the way to 902.5 stands 90, broadcast FM, which the radio only receives; on the way to 1296, which no channel holds, 129,
+/// the air band. Neither leaves anything behind, in the form and in the table.
+#[test]
+fn a_frequency_typed_key_by_key_counts_when_it_is_whole() {
+    for field in ["RX MHz", "RX MHz, channel 1"] {
+        for (typed, start, want) in [
+            ("902.5", (446_000_000, 441_000_000), (902_500_000, 441_000_000, false)),
+            ("927.0125", (146_520_000, 146_520_000), (927_012_500, 927_012_500, false)),
+            ("446.1", (145_000_000, 144_400_000), (446_100_000, 144_400_000, false)),
+            ("27.185", (446_000_000, 446_000_000), (27_185_000, 27_185_000, false)),
+            ("118.3", (446_000_000, 441_000_000), (118_300_000, 118_300_000, true)),
+            // no channel holds these: what was there stays
+            ("1296.0", (446_000_000, 441_000_000), (446_000_000, 441_000_000, false)),
+            ("1000", (446_000_000, 441_000_000), (446_000_000, 441_000_000, false)),
+            ("999.999999", (446_000_000, 446_000_000), (446_000_000, 446_000_000, false)),
+            ("446.000x", (145_000_000, 144_400_000), (145_000_000, 144_400_000, false)),
+        ] {
+            let mut h = harness_with_channel(|cp| (cp.channels[0].rx_hz, cp.channels[0].tx_hz) = start);
+            type_keys(&mut h, field, typed);
+            h.key_press(egui::Key::Tab);
+            h.run();
+            let c = channel(&h);
+            assert_eq!((c.rx_hz, c.tx_hz, c.rx_only), want, "{typed} in {field}");
+            assert!(h.state_mut().doc.as_mut().unwrap().left_out().is_empty(), "{typed} in {field}");
+        }
+    }
+    // a second visit starts from what is there then
+    let mut h = harness_with_channel(|_| {});
+    type_keys(&mut h, "RX MHz", "118.3");
+    h.key_press(egui::Key::Tab);
+    h.run();
+    type_keys(&mut h, "RX MHz", "1296");
+    let c = channel(&h);
+    assert_eq!((c.rx_hz, c.tx_hz, c.rx_only), (118_300_000, 118_300_000, true));
+}
+
+/// A text a field ends up refusing leaves the value that was there, not the last one it took on the way.
+#[test]
+fn a_refused_text_leaves_the_value_that_was_there() {
+    let mut h = harness_with_channel(|cp| {
+        cp.contacts.push(rfcps_core::records::Contact { number: 1, name: "Local".into(), id: 3_100_123, call_type: rfcps_core::records::CallType::Private, timeslot: 0 });
+    });
+    h.state_mut().tab = Tab::Contacts;
+    h.run();
+    let id = |h: &H| h.state().doc.as_ref().unwrap().cp.contacts[0].id;
+    for (typed, want) in [("99999999", 3_100_123), ("310012x", 3_100_123), ("3100999", 3_100_999), ("0", 3_100_999), ("", 3_100_999)] {
+        type_keys(&mut h, "DMR ID, contact 1", typed);
+        assert_eq!(id(&h), want, "{typed}");
+        h.key_press(egui::Key::Tab);
+        h.run();
+        assert_eq!(id(&h), want, "{typed}");
+    }
+}
+
+/// A contact without a name is no empty line in a channel's list.
+#[test]
+fn a_contact_without_a_name_is_offered_by_its_number() {
+    use rfcps_core::records::{CallType, Contact};
+    let mut h = harness_with_channel(|cp| cp.channels[0].mode = rfcps_core::records::Mode::Dmr);
+    for (number, name) in [(1, "Local"), (7, "")] {
+        h.state_mut().doc.as_mut().unwrap().cp.contacts.push(Contact { number, name: name.into(), id: 9, call_type: CallType::Group, timeslot: 0 });
+    }
+    h.run();
+    pick(&mut h, "TX Contact", "#7");
+    assert_eq!(channel(&h).contact, 7);
+    let shown = |h: &H, l: &str| h.get_by_role_and_label(Role::ComboBox, l).accesskit_node().value();
+    assert_eq!((shown(&h, "TX Contact").as_deref(), shown(&h, "TX contact, channel 1").as_deref()), (Some("#7"), Some("#7")));
+}
+
+/// Nothing sets a trunked channel's frequencies: a file has its system's.
+#[test]
+fn a_trunked_channels_frequencies_are_its_systems() {
+    let mut h = harness_with_channel(|cp| {
+        cp.channels[0].tx_hz = 147_120_000;
+        cp.systems.push(t3_system_with_channel());
+    });
+    let off = |h: &H| -> Vec<bool> {
+        let fields = ["RX MHz", "TX MHz", "RX MHz, channel 1", "TX MHz, channel 1"].map(|l| h.query_by_role_and_label(Role::TextInput, l).is_none_or(|n| n.accesskit_node().is_disabled()));
+        let buttons = ["Copy RX to TX", "Swap RX and TX", "Copy TX to RX"].map(|l| h.get_by_role_and_label(Role::Button, l).accesskit_node().is_disabled());
+        fields.into_iter().chain(buttons).collect()
+    };
+    assert_eq!(off(&h), [false; 7]);
+    pick(&mut h, "Mode", "DMR Tier III Trunking");
+    assert_eq!(off(&h), [true; 7]);
+    assert_eq!((channel(&h).rx_hz, channel(&h).tx_hz), (438_100_000, 443_100_000));
+    // the system's frequency is edited: the channel shows it, as the file has it
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let before = d.cp.clone();
+    if let EntryBody::T3Channel { rx_hz, .. } = &mut d.cp.systems[0].entries[0].body {
+        *rx_hz = 439_000_000;
+    }
+    d.note(before, None);
+    let stored = Codeplug::decode(&d.encoded());
+    assert_eq!((d.cp.channels[0].rx_hz, stored.channels[0].rx_hz), (439_000_000, 439_000_000));
+    // and an edit of the channel's own frequencies is none
+    let before = d.cp.clone();
+    let steps = d.generation;
+    d.cp.channels[0].rx_hz = 446_000_000;
+    d.note(before, None);
+    assert_eq!((d.cp.channels[0].rx_hz, d.generation), (439_000_000, steps));
+}
+
+/// Contacts without a DMR ID, as a qdmr file can bring them, and systems too many for the settings area.
+#[test]
+fn whatever_a_file_cannot_hold_is_said_when_it_is_saved() {
+    use rfcps_core::records::{CallType, Contact};
+    let dir = std::env::temp_dir().join(format!("rfcps-lacks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join("to.bin");
+    let mut h = harness_with_channel(|_| {});
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let before = d.cp.clone();
+    d.cp.contacts.push(Contact { number: 1, name: "No ID".into(), id: 0, call_type: CallType::Group, timeslot: 0 });
+    for n in 1..=3 {
+        let mut s = t3_system_with_channel();
+        s.number = n;
+        s.entries = vec![s.entries[0].clone(); 120];
+        d.cp.systems.push(s);
+    }
+    d.note(before, None);
+    h.state_mut().save_to(&to, true);
+    h.run();
+    h.get_by_label("Saved without some of your changes");
+    h.get_by_label("Not in the file: 1 contact. Correct what the Problems list says about it and save again.");
+    h.get_by_label("Not in the file: your changes of systems, channel modes and other settings, because the settings area is full. Remove some and save again.");
+    click(&mut h, "OK");
+    h.get_by_label("Unsaved changes");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let before = d.cp.clone();
+    d.cp.contacts[0].id = 9;
+    d.cp.systems.truncate(1);
+    d.cp.systems[0].entries.truncate(1);
+    d.note(before, None);
+    h.state_mut().save_to(&to, true);
+    h.run();
+    h.get_by_label("No unsaved changes");
+    let file = Codeplug::decode(&Image::from_bytes(&std::fs::read(&to).unwrap()));
+    assert_eq!((file.contacts.len(), file.systems.len()), (1, 1));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -1472,7 +1628,7 @@ fn an_edit_no_file_can_hold_stays_unsaved_and_is_kept() {
         h.state_mut().save_to(&to, keys);
         h.run();
         h.get_by_label("Saved without some of your changes");
-        h.get_by_label_contains("Systems, channel modes and other settings you added are not in the file");
+        h.get_by_label_contains("Not in the file: systems, channel modes and other settings you added. This codeplug has a settings area from a newer RadioFoundry");
         h.get_by_label("The codeplug still counts as unsaved.");
         click(&mut h, "OK");
         h.get_by_label("Unsaved changes");
@@ -1483,7 +1639,7 @@ fn an_edit_no_file_can_hold_stays_unsaved_and_is_kept() {
     // the file for a radio in USB network mode says it too
     h.state_mut().chosen(Choose::ExportTftp(false), vec![dir.join("codeplug.bin")]);
     h.run();
-    h.get_by_label_contains("Systems, channel modes and other settings you added are not in the file");
+    h.get_by_label_contains("Not in the file: systems, channel modes and other settings you added.");
     click(&mut h, "OK");
     // closed and started again: the system is still there, and still unsaved
     eframe::App::on_exit(h.state_mut(), None);
@@ -1537,7 +1693,7 @@ fn a_record_without_a_name_is_not_lost_without_a_word() {
     h.state_mut().save_to(&to, true);
     h.run();
     h.get_by_label("Saved without some of your changes");
-    h.get_by_label("1 zone without a name is not in the file. Give it a name and save again.");
+    h.get_by_label("Not in the file: 1 zone. Correct what the Problems list says about it and save again.");
     h.get_by_label("The codeplug still counts as unsaved.");
     click(&mut h, "OK");
     h.get_by_label("Unsaved changes");
@@ -1554,7 +1710,7 @@ fn a_record_without_a_name_is_not_lost_without_a_word() {
     });
     h.state_mut().save_to(&to, true);
     h.run();
-    h.get_by_label("2 zones, 2 contacts, 1 DTMF contact, 1 APRS configuration without a name are not in the file. Give each a name and save again.");
+    h.get_by_label("Not in the file: 2 zones, 2 contacts, 1 DTMF contact, 1 APRS configuration. Correct what the Problems list says about them and save again.");
     click(&mut h, "OK");
     // closed and started again
     eframe::App::on_exit(h.state_mut(), None);

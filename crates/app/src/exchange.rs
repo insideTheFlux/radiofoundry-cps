@@ -478,7 +478,8 @@ pub(crate) mod tests {
         assert!(refused(&backup_of("", "dm32", "rfoundry", "spi-flash", &vec![0xFF; 0x90_0000])).contains("without a codeplug"));
         // the radio's own codeplug can't be read: said, and the old stock one isn't given for it
         for n in 1..=2 {
-            memory[0x70_0000 + rfcps_core::records::channel_addr(n)] = 0x01;
+            let a = 0x70_0000 + rfcps_core::records::channel_addr(n);
+            memory[a..a + 0x18].fill(0xBB);
         }
         assert!(refused(&backup_of("", "dm32", "rfoundry", "spi-flash", &memory)).contains("the codeplug in it can't be read"));
         assert!(refused(b"PK\x03\x04").contains("b.zip is damaged"));

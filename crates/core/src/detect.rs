@@ -122,6 +122,15 @@ struct Evidence {
     /// Channels, then other records, with nothing wrong but an empty name. The web editor counts them as bad.
     unnamed_channels: usize,
     unnamed: usize,
+    /// Whatever letters the names are in: channels on frequencies a radio may have, then the records with a name that is no text
+    /// or with numbers that can't be. Contacts are no sign of a codeplug: programs hold tables that read as some.
+    any_text: (usize, usize),
+}
+
+/// Whether a name field holds text, in any letters: no control character up to its end. What a program left behind the end isn't
+/// shown and doesn't count.
+fn is_text(f: &[u8]) -> bool {
+    f.iter().take_while(|&&c| c != 0x00 && c != 0xFF).all(|&c| c >= 0x20 && c != 0x7F)
 }
 
 impl Evidence {
@@ -131,6 +140,7 @@ impl Evidence {
             Name::Empty if readable => self.unnamed += 1,
             _ => self.bad += 1,
         }
+        self.any_text.1 += usize::from(!readable || !is_text(field));
     }
 }
 
@@ -140,6 +150,7 @@ fn evidence(b: &[u8]) -> Evidence {
     let erased = |r: &[u8]| r.iter().all(|&v| v == 0xFF);
 
     if let Some(g) = b.get(GENERAL..GENERAL + 12) {
+        e.any_text.1 += usize::from(!is_text(&g[..8]));
         match name(&g[..8]) {
             Name::Bad => e.bad += 1,
             Name::Good if get_bcd_id(g, 8) != 0 => e.good += 1,
@@ -152,12 +163,14 @@ fn evidence(b: &[u8]) -> Evidence {
         if b[bank_bitmap(n / CH_PER_BANK) + k / 8] & (1 << (k % 8)) == 0 || erased(r) {
             continue;
         }
-        let readable = decode_channel(n as u16 + 1, r).is_some();
+        let c = decode_channel(n as u16 + 1, r);
+        let readable = c.is_some();
         if readable && name(&r[..16]) == Name::Empty {
             e.unnamed_channels += 1;
         } else {
             e.record(readable, &r[..16]);
         }
+        e.any_text.0 += usize::from(is_text(&r[..16]) && c.is_some_and(|c| c.rx_hz.min(c.tx_hz) >= 10_000_000));
     }
     if b.len() >= ZONE_DATA + MAX_ZONES * ZONE_RECORD {
         let size = 16 + 2 * zone_layout(b);
@@ -224,15 +237,17 @@ pub fn classify(bytes: &[u8]) -> Found {
     stock(bytes).unwrap_or(Found { layout, good, bad })
 }
 
-/// `classify`, but a codeplug that is unknown only because of records without a name is one. This editor saves those, so it
-/// opens them again (the web editor refuses its own). A channel without a name counts as good: its frequencies make sense.
+/// `classify`, but a codeplug that is unknown only because of its names is one (the web editor refuses it). This editor saves
+/// records without a name, and it reads a radio and makes backups whatever the names are, in letters the radio doesn't know,
+/// say: another program can have written them. What it wrote it opens again. The channels' frequencies tell a codeplug too.
 fn look(bytes: &[u8]) -> Found {
     let found = classify(bytes);
     if found.layout == Layout::Unknown {
         let e = evidence(bytes);
-        let (good, bad) = (e.good + e.unnamed_channels, e.bad);
-        if enough((good, bad)) {
-            return Found { layout: Layout::OpenFw, good, bad };
+        for (good, bad) in [(e.good + e.unnamed_channels, e.bad), e.any_text] {
+            if enough((good, bad)) {
+                return Found { layout: Layout::OpenFw, good, bad };
+            }
         }
     }
     found
@@ -607,12 +622,78 @@ mod tests {
         let b = bytes(&cp);
         assert_eq!(classify(&b), Found { layout: Layout::Unknown, good: 6, bad: 3 });
         assert_eq!(Codeplug::decode(&image(open(&b))).channels.len(), 3);
-        // but not with that many names that can't be read
+        // but not with that many records that can't be read
         let mut b = b;
         for n in 1..=3 {
-            b[channel_addr(n)..channel_addr(n) + 2].copy_from_slice(&[0x41, 0x90]);
+            b[channel_addr(n)..channel_addr(n) + 0x18].fill(0xBB);
         }
         assert_eq!(open(&b).err(), Some(Refused::Unknown));
+    }
+
+    /// Another program wrote the names into the radio, in letters it doesn't know. The CPS reads that radio and backs it up, so
+    /// it opens the file again: the frequencies tell that it is a codeplug.
+    #[test]
+    fn a_codeplug_with_names_in_other_letters_opens() {
+        for names in [
+            &["\u{421}\u{432}\u{44f}\u{437}\u{44c}", "\u{420}\u{435}\u{43f}\u{438}\u{442}\u{435}\u{440}", "\u{41f}\u{440}\u{44f}\u{43c}\u{43e}\u{439}"][..],
+            &["\u{391}\u{3b8}\u{3ae}\u{3bd}\u{3b1}", "\u{3a0}\u{3ac}\u{3c4}\u{3c1}\u{3b1}"],
+            &["\u{1F600} Net", "\u{1F4E1} RPT", "\u{1F600}"],
+        ] {
+            let mut b = bytes(&codeplug(&vec!["x"; names.len()]));
+            for (i, n) in names.iter().enumerate() {
+                for a in [channel_addr(i + 1), CONTACTS + i * CONTACT_SIZE] {
+                    b[a..a + 16].copy_from_slice(&field(&n.as_bytes()[..n.len().min(16)]));
+                }
+            }
+            assert_eq!(classify(&b).layout, Layout::Unknown, "as in the web editor, which refuses it");
+            assert!(image(open(&b)).bytes() == b, "every byte as it was");
+            assert_eq!(Codeplug::decode(&image(open_backup(&dump(&b, 0x70_0000, 0x90_0000), "dm32", true, true))).channels.len(), names.len());
+            // but not when the frequencies make no sense either, or when the names are no text at all
+            let with = |base: fn(usize) -> usize, at: std::ops::Range<usize>, v: u8| {
+                let mut b = b.clone();
+                (1..=names.len()).for_each(|n| b[base(n)..][at.clone()].fill(v));
+                open(&b).err()
+            };
+            let contact = |n| CONTACTS + (n - 1) * CONTACT_SIZE;
+            for (base, at, v) in [(channel_addr as fn(usize) -> usize, 0x10..0x18, 0xBB), (channel_addr, 0x10..0x18, 0), (channel_addr, 0..1, 1), (contact, 0..1, 1)] {
+                assert_eq!(with(base, at.clone(), v), Some(Refused::Unknown), "{at:?} {v}");
+            }
+            // 10 Hz: small numbers in a table are no channels
+            (1..=names.len()).for_each(|n| b[channel_addr(n) + 0x10..][..8].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]));
+            assert_eq!(open(&b).err(), Some(Refused::Unknown));
+        }
+        // what a program left behind the end of a name is no part of it
+        let mut b = bytes(&codeplug(&["A", "B"]));
+        for a in [channel_addr(1), channel_addr(2), CONTACTS, CONTACTS + CONTACT_SIZE] {
+            b[a + 2..a + 6].copy_from_slice(&[1, 2, 0x90, b'x']);
+        }
+        assert_eq!((classify(&b).layout, names(open(&b))), (Layout::Unknown, vec!["A".to_string(), "B".into()]));
+    }
+
+    /// Of any size: where a stock codeplug has its channels, a big one has zones, and it isn't taken for a stock one.
+    #[test]
+    fn a_healthy_codeplug_of_any_size_opens_with_names_in_other_letters() {
+        let name = field("\u{420}\u{435}\u{43f}\u{438}\u{442}\u{435}\u{440}".as_bytes());
+        for channels in [1u16, 5, 200, 1024] {
+            for (zones, contacts, lists) in [(0, 0, 0), (3, 1, 1), (68, 0, 76), (68, 1024, 76), (0, 1024, 0)] {
+                let mut cp = Codeplug::decode(&Image::blank());
+                for n in 1..=channels {
+                    let hz = [28_400_000, 146_520_000, 446_000_000, 927_012_500][usize::from(n) % 4];
+                    let mut c = Channel::new(n, hz, hz);
+                    c.name = "x".into();
+                    cp.channels.push(c);
+                }
+                let members: Vec<u16> = (1..=channels.min(80)).collect();
+                cp.zones = (0..zones).map(|slot| Zone { slot, name: "x".into(), channels: members.clone(), last: 0 }).collect();
+                cp.contacts = (1..=contacts).map(|number| Contact { number, name: "x".into(), id: 9000 + u32::from(number), call_type: CallType::Group, timeslot: 0 }).collect();
+                cp.rx_lists = (1..=lists).map(|number| RxList { number, name: "x".into(), contacts: vec![1, 2] }).collect();
+                let mut b = bytes(&cp);
+                let used = cp.channels.iter().map(|c| channel_addr(c.number.into())).chain((0..zones).map(|z| ZONE_DATA + z * ZONE_RECORD));
+                let used = used.chain((0..contacts).map(|c| CONTACTS + usize::from(c) * CONTACT_SIZE)).chain((0..lists).map(|l| LISTS + usize::from(l) * LIST_SIZE));
+                used.for_each(|a| b[a..a + 16].copy_from_slice(&name));
+                assert_eq!(Codeplug::decode(&image(open(&b))).channels.len(), usize::from(channels), "{channels} {zones} {contacts} {lists}");
+            }
+        }
     }
 
     /// A copy of a memory chip of `size` bytes with `image` at `base`.
@@ -700,8 +781,8 @@ mod tests {
         // one that can't be read is said to be so, in a backup: the old one is no answer
         let mut d = both(&codeplug(&["A", "B", "C", "D"]));
         for n in 1..=4 {
-            d[0x70_0000 + channel_addr(n)] = 0x01;
-            d[0x70_0000 + CONTACTS + (n - 1) * CONTACT_SIZE] = 0x01;
+            d[0x70_0000 + channel_addr(n)..][..0x18].fill(0xBB);
+            d[0x70_0000 + CONTACTS + (n - 1) * CONTACT_SIZE] = 0xFF;
         }
         assert_eq!(open_backup(&d, "dm32", true, true).err(), Some(Refused::Unknown));
     }

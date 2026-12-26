@@ -6,7 +6,7 @@
 // `site/static/js/codeplug/model.js`) reports, as a list of problems a person can read. An error stops a write; a
 // warning is worth a look.
 
-use crate::fields::{name_bytes, parse_tone};
+use crate::fields::{fit_freq, name_bytes, parse_tone};
 use crate::freqs::{is_weather, listen_band, ListenBand};
 use crate::model::Codeplug;
 use crate::modes::{Fallback, Params, NAC_ANY, NAC_REPEAT_ANY, NXDN_UNIT_MAX, P25_UNIT_MAX, P25_UNIT_WARN};
@@ -189,13 +189,13 @@ pub fn validate(cp: &Codeplug, bands: Option<&[(u64, u64)]>) -> Vec<Problem> {
             );
         }
         for (label, hz) in [("RX", c.rx_hz), ("TX", c.tx_hz)] {
-            if hz == 0 || hz >= 1_000_000_000 {
+            if fit_freq(hz).is_none() {
                 add(
                     err,
                     Table::Channels,
                     n,
                     name,
-                    format!("The {label} frequency is not a frequency."),
+                    format!("The {label} frequency can't be stored: it has to be above 0 and below 1000 MHz."),
                 );
             } else if bands.is_some_and(|b| !b.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz))) {
                 add(

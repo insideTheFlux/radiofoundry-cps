@@ -526,7 +526,7 @@ impl App {
             Choose::Save(keys) => self.save_to(&first, keys),
             Choose::ExportTftp(keys) => {
                 let end = self.radio_facts.end.unwrap_or(usize::MAX);
-                let Some(doc) = &self.doc else { return };
+                let Some(doc) = &mut self.doc else { return };
                 let r = exchange::export_tftp_file(&doc.encoded(), keys, end, &first).map(|mut told| {
                     told.lines.splice(1..1, doc.left_out());
                     told

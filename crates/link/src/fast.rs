@@ -5,6 +5,7 @@
 //! The fast codeplug protocol (RadioFoundry `docs/spec/cps-fast.md`): the debug link's CODEPLUG command, 4 KB blocks,
 //! CRC-32 sums, LZ4 streams. Reading and writing; INFO is checked against the editor's layout first.
 
+use crate::frame;
 use crate::radio::{LinkError, Radio, Result};
 use rfcps_core::image::{editor_blocks, read_blocks, Image, BLOCK, CODEPLUG_SPAN, FL};
 use std::io::{Read, Write};
@@ -447,6 +448,8 @@ impl<P: Read + Write> Radio<P> {
             h.extend_from_slice(&le32(base_crc));
         }
         self.codeplug(OP_BLOCK, &h)?;
+        // as much as the radio says it takes, and never none or more than a request holds: operation, offset, data
+        let per = per.clamp(1, frame::MAX_REQUEST - 3);
         for (i, piece) in stream.chunks(per).enumerate() {
             let mut d = ((i * per) as u16).to_le_bytes().to_vec();
             d.extend_from_slice(piece);

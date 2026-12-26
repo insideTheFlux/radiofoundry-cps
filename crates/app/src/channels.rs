@@ -10,6 +10,7 @@ use crate::theme;
 use crate::widgets::{checked_text, fallback_combo, freq_edit, name_edit, offered_kinds, tx_freq_edit, tx_refusal};
 use eframe::egui::{self, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
+use rfcps_core::bulk::label;
 use rfcps_core::fields::parse_tone;
 use rfcps_core::freqs::{listen_band, set_rx, set_tx, ListenBand};
 use rfcps_core::modes::{self, Fallback, Params};
@@ -85,14 +86,14 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
         contacts: cp
             .contacts
             .iter()
-            .map(|c| (c.number, c.name.clone()))
+            .map(|c| (c.number, label(c.number, &c.name)))
             .collect(),
         lists: cp
             .rx_lists
             .iter()
-            .map(|l| (l.number, l.name.clone()))
+            .map(|l| (l.number, label(l.number, &l.name)))
             .collect(),
-        aprs: cp.aprs.iter().map(|a| (a.number, a.name.clone())).collect(),
+        aprs: cp.aprs.iter().map(|a| (a.number, label(a.number, &a.name))).collect(),
         fallbacks: selected
             .and_then(|n| cp.channel(n)?.tagged.as_ref())
             .filter(|t| matches!(t.kind, modes::KIND_T3 | modes::KIND_P25_TRUNK))
@@ -207,15 +208,9 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                             hit |= r.gained_focus();
                         });
                         row.col(|ui| {
-                            let listen = listen_band(c.rx_hz).is_some();
-                            let (r, v) =
-                                freq_edit(ui, ui.scope_id().with(("rx_hz", number)), c.rx_hz, true);
-                            let r = r.accessible_name(format!("RX MHz, channel {number}"));
+                            let id = ui.scope_id().with(("rx_hz", number));
+                            let r = rx_edit(ui, id, c).accessible_name(format!("RX MHz, channel {number}"));
                             hit |= r.gained_focus();
-                            if let Some(v) = v {
-                                set_rx(c, v);
-                            }
-                            let _ = listen;
                         });
                         row.col(|ui| {
                             if tx_freq_locked(c) {
@@ -227,7 +222,7 @@ fn table(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &C
                                 ui.scope_id().with(("tx_hz", number)),
                                 c.tx_hz,
                                 c.rx_hz,
-                                listen_band(c.rx_hz).is_none(),
+                                listen_band(c.rx_hz).is_none() && own_freqs(c),
                             );
                             let id = ui.scope_id().with(("tx_hz", number));
                             let mut r = r.accessible_name(format!("TX MHz, channel {number}"));
@@ -454,6 +449,30 @@ fn tone_field(ui: &mut Ui, id: egui::Id, value: &mut String, width: f32, name: S
     .inner
 }
 
+/// Whether the channel has frequencies of its own. One of a kind that runs on a system takes its system's control channel's.
+fn own_freqs(c: &Channel) -> bool {
+    c.tagged.as_ref().is_none_or(|t| modes::own_freqs(t.kind))
+}
+
+/// The RX frequency's field. Every key typed is counted from the channel as it was when the field got the keyboard: 902.5 passes
+/// 90, which is broadcast FM and would leave the channel receive only, with its TX frequency gone.
+fn rx_edit(ui: &mut Ui, id: egui::Id, c: &mut Channel) -> egui::Response {
+    let (r, v) = freq_edit(ui, id, c.rx_hz, own_freqs(c));
+    let before = id.with("channel");
+    if r.gained_focus() {
+        ui.data_mut(|d| d.insert_temp(before, (c.rx_hz, c.tx_hz, c.rx_only)));
+    }
+    if let Some(v) = v {
+        if let Some((rx, tx, only)) = ui.data(|d| d.get_temp(before)) {
+            (c.rx_hz, c.tx_hz, c.rx_only) = (rx, tx, only);
+        }
+        if v != c.rx_hz {
+            set_rx(c, v);
+        }
+    }
+    r
+}
+
 fn group(ui: &mut Ui, title: &str) {
     ui.add_space(8.0);
     ui.label(
@@ -493,17 +512,11 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
             ui.add_enabled_ui(!rx_only, |ui| power_combo(ui, c, ("dpower", number))).inner.labelled_by(l.id);
             ui.end_row();
             let l = ui.label("RX MHz");
-            // A channel of a kind that runs on a system takes its system's control channel's frequencies.
-            let own = c.tagged.as_ref().is_none_or(|t| modes::own_freqs(t.kind));
-            let (r, v) = freq_edit(ui, egui::Id::unique(("d_rx", number)), c.rx_hz, own);
-            r.labelled_by(l.id);
-            if let Some(v) = v {
-                set_rx(c, v);
-            }
+            rx_edit(ui, egui::Id::unique(("d_rx", number)), c).labelled_by(l.id);
             ui.end_row();
             let l = ui.label("TX MHz");
             let tx_id = egui::Id::unique(("d_tx", number));
-            let (r, v) = tx_freq_edit(ui, tx_id, c.tx_hz, c.rx_hz, !tx_freq_locked(c) && own);
+            let (r, v) = tx_freq_edit(ui, tx_id, c.tx_hz, c.rx_hz, !tx_freq_locked(c) && own_freqs(c));
             r.labelled_by(l.id);
             tx_why = tx_refusal(ui, tx_id, c.tx_hz, c.rx_hz);
             if let Some(v) = v {
@@ -523,7 +536,7 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
         );
     }
     ui.horizontal_wrapped(|ui| {
-        let editable = listen.is_none() && !rx_only;
+        let editable = listen.is_none() && !rx_only && own_freqs(c);
         if ui
             .add_enabled(editable, egui::Button::new("Copy RX to TX"))
             .clicked()

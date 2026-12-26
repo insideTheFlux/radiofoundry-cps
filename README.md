@@ -76,8 +76,8 @@ Items marked **(new)** came with 0.7.0. Items marked **(next)** are in the code 
   in place for every system both have, and asks before one would go or be replaced. The backup made before a write has them,
   and only your account can read it **(next)**.
 - Saves a file whole or not at all: on a full disk the file that was there stays as it was **(next)**.
-- Says so when a file can't hold an edit: a zone or a contact without a name, or a system in a codeplug from a newer
-  RadioFoundry than this editor knows. The edit then stays unsaved **(next)**.
+- Says so when a file can't hold an edit: a zone without a name, a contact without a DMR ID, more systems than there is room
+  for, or a system in a codeplug from a newer RadioFoundry than this editor knows. The edit then stays unsaved **(next)**.
 - Proposes file names with the date and time, and exports CSV tables into a new folder each time, so nothing is overwritten
   **(new)**.
 - Keeps unsaved edits when the window is closed or the program or computer stops, and offers them at the next start
@@ -165,7 +165,8 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
 | Stock TYT-family codeplug (MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt`) | yes, or opened directly **(next)**; checked on made-up files, not on a real radio's | no |
 
 CSV, CHIRP and qdmr files work in both editors. A qdmr file carries the systems and channel modes in a `radioFoundry` block
-that qdmr ignores (keys are never written).
+that qdmr ignores (keys are never written). A codeplug has no room for a frequency of 1000 MHz or more: such channels are left
+out of a CHIRP or qdmr import, which says how many **(next)**.
 
 ### Not here yet
 

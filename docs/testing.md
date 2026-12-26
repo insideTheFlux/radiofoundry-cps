@@ -69,13 +69,14 @@ a mode this editor doesn't know, a zone's last used channel). So is sorting by a
 place while it is edited, the order Move to takes the rows in, and the codeplug's own order, which sorting leaves alone.
 
 What a file is when it is opened is covered in `detect.rs`: the firmware's rule for names, every layout, a radio put back on
-its original firmware, a file cut anywhere, a dump cut to its codeplug, and a codeplug saved with unnamed channels, which
-the web editor refuses and this one opens. So is a copy of a radio's memory, for every radio at the place where it keeps its
-codeplug: with its stock codeplug still at the start, with a second codeplug, with settings only, and with nothing in it. A
-radio's backup is covered in `backup.rs` (its copies, a folder in the `.zip`, a missing or a damaged part) and `exchange.rs`.
-`detect_js.mjs` compares the answers and the opened images with the web editor's on 20,000 names, 800 files, and 230 memories
-and backups. Through the app: a file that is no codeplug leaves the open one alone, a stock codeplug opens converted, and an
-empty one says so.
+its original firmware, a file cut anywhere, a dump cut to its codeplug, and a codeplug saved with unnamed channels or with
+names in letters the radio doesn't know, which the web editor refuses and this one opens (on 2026-12-26 that took no other
+file of a computer for a codeplug: 61,000 programs, libraries, firmware images and documents). So is a copy of a radio's
+memory, for every radio at the place where it keeps its codeplug: with its stock codeplug still at the start, with a second
+codeplug, with settings only, and with nothing in it. A radio's backup is covered in `backup.rs` (its copies, a folder in
+the `.zip`, a missing or a damaged part) and `exchange.rs`. `detect_js.mjs` compares the answers and the opened images with
+the web editor's on 20,000 names, 800 files, and 230 memories and backups. Through the app: a file that is no codeplug
+leaves the open one alone, a stock codeplug opens converted, and an empty one says so.
 
 A write that keeps the radio's own name, IDs and boot text is covered in `records.rs`, `doc.rs` and `writeflow.rs`: what was
 edited since the codeplug was opened or last written goes out as edited, also after a restart, an edit undone does not
@@ -126,8 +127,10 @@ for a made-up key in every place one can hide: behind the settings area's entrie
 radio's own settings in a dump of its memory. What else a file leaves out (`unused.rs`) is tested place by place, and on random
 images: the codeplug reads the same before and after, and a second time finds nothing. `saved_js.mjs` compares the files, with
 the keys and without, with the web editor's byte for byte. Edits that no file can hold (a zone or a contact without a name, a
-system beside a settings area of a later version) are followed through the window: said when the codeplug is saved, still
-unsaved, and there again after a restart.
+system beside a settings area of a later version, more systems than the area has room for) are followed through the window:
+said when the codeplug is saved, still unsaved, and there again after a restart. A contact without a DMR ID is said too. A
+frequency that no channel holds is tried in every import and field: it is refused, or left out and counted, and never stored
+as another one.
 
 `crates/link/examples/sigtone_test.rs` is a write test of the three signaling tone records (steps `show`, `apply`, `defaults`, `remove`; the tones sound on the speaker only, nothing goes on air). On a DM-32UV (2026-11-22) the radio's Settings > Signaling tones menu showed the written values, and after `defaults` and `remove` the whole codeplug, settings area included, was identical to before.
 
