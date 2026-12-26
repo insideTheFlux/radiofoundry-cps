@@ -129,6 +129,16 @@ fn report_text(h: &H) -> String {
     h.get_by_role_and_label(Role::MultilineTextInput, "What the program knows").value().unwrap()
 }
 
+/// Without this switch the window library keeps a clipboard of its own and says nothing: "Copy the report" gave no other
+/// program anything, and nothing could be pasted from one, in every version up to 0.7.0. The tests here only see that the
+/// program asks for the copy.
+#[test]
+fn the_window_library_is_built_with_the_systems_clipboard() {
+    let manifest = include_str!("../Cargo.toml");
+    let eframe = manifest.lines().find(|l| l.starts_with("eframe =")).unwrap();
+    assert!(eframe.contains("\"clipboard\""), "{eframe}");
+}
+
 #[test]
 fn a_problem_report_can_be_read_changed_and_copied() {
     let mut h = harness();
