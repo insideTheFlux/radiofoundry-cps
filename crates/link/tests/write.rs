@@ -639,7 +639,8 @@ fn a_write_survives_two_losses_in_a_row() {
 }
 
 /// The cable comes out at every point of a write. Whenever the radio's codeplug is not what it was, the error says that it may
-/// be incomplete, and the same codeplug can be written again; an error that doesn't say so means that nothing was written.
+/// be incomplete, and the same codeplug can be written again; an error that doesn't say so means that nothing was written. A
+/// radio with a staging area copies the blocks in at COMMIT: before that nothing was.
 #[test]
 fn a_write_that_stopped_halfway_says_so_and_can_be_written_again() {
     let base = image();
@@ -649,6 +650,14 @@ fn a_write_that_stopped_halfway_says_so_and_can_be_written_again() {
     let edited = cp.encode(&base);
     let life = std::time::Duration::from_millis(60);
     for stage_max in [0, 8] {
+        // the number of the message with COMMIT
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut plain = Radio::new(FakeRadio::new(base.bytes()));
+        fake(&mut plain).stage_max = stage_max;
+        let log = seen.clone();
+        plain.watch(Box::new(move |e| log.lock().unwrap().push((e.cmd, e.op))));
+        plain.write_image(&base, &edited, &mut |_, _| {}).unwrap();
+        let commit = seen.lock().unwrap().iter().position(|m| *m == (0x1C, Some(7))).unwrap() + 1;
         let (mut halfway, mut untouched) = (0, 0);
         for n in 1.. {
             let mut f = FakeRadio::new(base.bytes());
@@ -660,6 +669,7 @@ fn a_write_that_stopped_halfway_says_so_and_can_be_written_again() {
             match &e {
                 LinkError::Incomplete(why) => {
                     halfway += 1;
+                    assert!(stage_max == 0 || n >= commit, "message {n}: COMMIT is number {commit}, so nothing is in the codeplug");
                     assert!(matches!(**why, LinkError::Timeout), "{n}: {why}");
                     assert!(e.to_string().starts_with("the radio did not answer. The codeplug on the radio may be incomplete: "), "{e}");
                 }

@@ -57,6 +57,8 @@ Items marked **(new)** came with 0.7.0. Items marked **(next)** are in the code 
   ends a read **(new)**. The radio's DMR ID database is read too; when that takes 20 seconds or more it asks first **(new)**.
 - Writes safely: a list of what will change, a backup of the radio's codeplug first, only the changed blocks, a refusal if the
   radio changed since it was read, and a read-back check. A backup never replaces another one **(new)**.
+- Carries on when a message to or from the radio is lost or damaged, or when a plug loses its contact for a moment. A write
+  that stops halfway all the same says so, and can be done again **(next)**.
 - Puts one codeplug into several radios. A box in the write window keeps each radio's own name, DMR ID, P25 and NXDN unit IDs
   and boot text **(new)**; a name or ID you edited is written as edited **(next)**.
 - Checks what a file holds before it opens it. A stock codeplug is converted, a file that is no codeplug (firmware, say) is
