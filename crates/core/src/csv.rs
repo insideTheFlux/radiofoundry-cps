@@ -230,12 +230,7 @@ pub fn parse_freq(text: &str) -> Option<u64> {
         return None;
     }
     let n: f64 = s.parse().ok()?;
-    let hz = if n < 1e4 {
-        (n * 1e5).round() as u64 * 10
-    } else {
-        (n / 10.0).round() as u64 * 10
-    };
-    (hz > 0 && hz < 1_000_000_000).then_some(hz)
+    crate::freqs::on_grid(if n < 1e4 { n * 1e5 } else { n / 10.0 })
 }
 
 /// MHz as the web editor writes it: five decimals with up to two trailing zeros dropped.
@@ -1808,6 +1803,10 @@ mod tests {
         assert_eq!(parse_freq("146,5"), None); // the caller turns a decimal comma into a point first
         assert_eq!(parse_freq("abc"), None);
         assert_eq!(parse_freq("0"), None);
+        assert_eq!((parse_freq("999999994"), parse_freq("999.99999")), (Some(999_999_990), Some(999_999_990)));
+        for t in ["1296", "1296000000", "999999995", "1000", "0.000001", &"9".repeat(400)] {
+            assert_eq!(parse_freq(t), None, "{t}");
+        }
     }
 
     #[test]

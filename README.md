@@ -165,7 +165,8 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
 | Stock TYT-family codeplug (MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt`) | yes, or opened directly **(next)**; checked on made-up files, not on a real radio's | no |
 
 CSV, CHIRP and qdmr files work in both editors. A qdmr file carries the systems and channel modes in a `radioFoundry` block
-that qdmr ignores (keys are never written).
+that qdmr ignores (keys are never written). A codeplug has no room for a frequency of 1000 MHz or more: such channels are left
+out of a CHIRP or qdmr import, which says how many **(next)**.
 
 ### Not here yet
 

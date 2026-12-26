@@ -7,7 +7,7 @@
 // channels) are 1-based numbers.
 
 use crate::fields::{
-    coord_bytes, get_bcd_id, get_coord, get_freq, get_name, get_tone, put16, put_bcd_id, put_freq,
+    coord_bytes, fit_freq, get_bcd_id, get_coord, get_freq, get_name, get_tone, put16, put_bcd_id, put_freq,
     put_name, put_tone, u16le,
 };
 use crate::image::{EE, FL};
@@ -214,12 +214,14 @@ impl Channel {
         (self.contact != 0).then(|| contacts.iter().find(|k| k.number == self.contact)).flatten()
     }
 
-    /// A new FM channel: wide, radio-default power and squelch, the vendor defaults in the bytes no field covers.
+    /// A new FM channel: wide, radio-default power and squelch, the vendor defaults in the bytes no field covers. The
+    /// frequencies are taken as they are, also one that no record holds: the problems list says so.
     pub fn new(number: u16, rx_hz: u64, tx_hz: u64) -> Self {
         let mut r = blank_channel();
-        put_freq(&mut r, 0x10, rx_hz);
-        put_freq(&mut r, 0x14, tx_hz);
+        put_freq(&mut r, 0x10, 146_520_000);
+        put_freq(&mut r, 0x14, 146_520_000);
         let mut c = decode_channel(number, &r).expect("a blank channel with frequencies decodes");
+        (c.rx_hz, c.tx_hz) = (fit_freq(rx_hz).unwrap_or(rx_hz), fit_freq(tx_hz).unwrap_or(tx_hz));
         c.name = format!("Channel {number}");
         c.bw = 25.0;
         c.squelch = 0;

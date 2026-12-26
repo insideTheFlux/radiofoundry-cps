@@ -9,9 +9,9 @@
 
 use crate::counted::counted;
 use crate::csv::parse;
-use crate::fields::parse_tone;
+use crate::fields::{fit_freq, parse_tone};
 use crate::model::Codeplug;
-use crate::freqs::{listen_band, ListenBand};
+use crate::freqs::{listen_band, on_grid, ListenBand};
 use crate::records::{Channel, Mode, Zone, MAX_CHANNELS, MAX_ZONES};
 use std::collections::HashMap;
 
@@ -41,8 +41,7 @@ pub fn is_chirp(text: &str) -> bool {
 }
 
 fn mhz(s: &str) -> Option<u64> {
-    let v: f64 = s.trim().parse().ok()?;
-    (v.is_finite() && v > 0.0).then(|| (v * 1e5).round() as u64 * 10)
+    on_grid(s.trim().parse::<f64>().ok()? * 1e5)
 }
 
 /// CHIRP writes power as "5.0W" or a level name; 0 when there is none to use (the radio's setting).
@@ -158,7 +157,7 @@ impl Note {
         counted(n, match self {
             Note::Unreadable => "row(s) were unreadable and were left out.",
             Note::Mode => "row(s) were not FM, NFM or airband AM and were left out.\nThe airband is 108 to 137 MHz.",
-            Note::BadFrequency => "row(s) had a frequency that could not be used.",
+            Note::BadFrequency => "row(s) had a frequency that could not be used.\nA channel holds one below 1000 MHz.",
             Note::BadTone => "tone(s) the radio can't hold were left out.",
             Note::Shortened => "name(s) were longer than 16 characters and were shortened.",
             Note::TooManyChannels => "channel(s) did not fit and were left out.",
@@ -266,9 +265,9 @@ pub(crate) fn import_rows(
                 "+" => Some(rx_hz + o),
                 _ => rx_hz.checked_sub(o),
             });
-            match tx {
-                Some(t) if t > 0 => tx_hz = t,
-                _ => {
+            match tx.and_then(fit_freq) {
+                Some(t) => tx_hz = t,
+                None => {
                     add(&mut notes, Note::BadFrequency);
                     rx_only = true;
                 }
@@ -628,6 +627,34 @@ mod tests {
     fn recognizes_a_chirp_header() {
         assert!(is_chirp(FILE));
         assert!(!is_chirp("Name,Frequency\nA,1\n"));
+    }
+
+    /// Such a row isn't a channel on a frequency with its first digit cut off: 296 MHz for 1296.
+    #[test]
+    fn a_frequency_no_channel_holds_is_left_out_and_said() {
+        let row = |name: &str, freq: &str, duplex: &str, offset: &str| {
+            format!("0,{name},{freq},{duplex},{offset},,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,,\r\n")
+        };
+        let head = FILE.lines().next().unwrap().to_string() + "\r\n";
+        let huge = "9".repeat(300);
+        let bad = [
+            row("23 cm", "1296.000000", "", "0"),
+            row("Odd", "0.000001", "", "0"),
+            row("Over", "446.000000", "+", "900.000000"),
+            row("Under", "446.000000", "-", "446.000000"),
+            row("Split", "446.000000", "split", "1296.000000"),
+            row("Huge", &huge, "", "0"),
+            row("Huge offset", "446.000000", "+", &huge),
+        ];
+        let mut cp = Codeplug::decode(&Image::blank());
+        let r = import_chirp(&mut cp, &(head + &row("Good", "927.012500", "-", "25.000000") + &bad.concat()), "CHIRP").unwrap();
+        let ch: Vec<_> = cp.channels.iter().map(|c| (c.name.as_str(), c.rx_hz, c.tx_hz, c.rx_only)).collect();
+        // one with a good frequency and an impossible offset stays, to listen to
+        assert_eq!(ch[0], ("Good", 927_012_500, 902_012_500, false));
+        assert!(ch.iter().all(|c| c.1 == 927_012_500 || (c.1, c.2, c.3) == (446_000_000, 446_000_000, true)), "{ch:?}");
+        assert!(!ch.iter().any(|c| ["23 cm", "Odd", "Huge"].contains(&c.0)), "{ch:?}");
+        assert_eq!(r.notes, [(Note::BadFrequency, bad.len())]);
+        assert_eq!(Codeplug::decode(&cp.encode(&Image::blank())).channels.len(), ch.len(), "a file has them all");
     }
 
     #[test]

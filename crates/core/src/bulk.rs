@@ -242,7 +242,7 @@ fn num<T: std::str::FromStr + PartialOrd>(v: &str, lo: T, hi: T, what: &str) -> 
 }
 
 fn mhz(v: &str) -> Result<u64, String> {
-    parse_mhz(v).ok_or_else(|| format!("\"{}\" is not a frequency from 30 to 1000 MHz.", v.trim()))
+    parse_mhz(v).ok_or_else(|| format!("\"{}\" is not a frequency below 1000 MHz.", v.trim()))
 }
 
 fn tone(v: &str) -> Result<String, String> {
@@ -439,7 +439,7 @@ mod tests {
         let mut cp = cp();
         let before = cp.clone();
         assert!(apply(&mut cp, Table::Channels, &[1, 2], "rx_tone", "nonsense", &[]).is_err());
-        assert!(apply(&mut cp, Table::Channels, &[1, 2], "rx", "12", &[]).is_err());
+        assert!(apply(&mut cp, Table::Channels, &[1, 2], "rx", "1296", &[]).is_err());
         // a TX frequency in a receive-only band is refused on a channel whose RX is outside one
         assert!(apply(&mut cp, Table::Channels, &[1], "tx", "118.3", &[]).is_err());
         assert_eq!(cp, before);

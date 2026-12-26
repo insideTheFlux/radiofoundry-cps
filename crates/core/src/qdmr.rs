@@ -11,6 +11,7 @@
 
 use crate::counted::counted;
 use crate::fields::parse_tone;
+use crate::freqs::on_grid;
 use crate::model::Codeplug;
 use crate::records::{
     Aprs, CallType, Channel, Contact, DtmfContact, Mode, RxList, Zone, APRS_COMMENT_MAX, APRS_NAME_MAX, MAX_APRS,
@@ -178,7 +179,7 @@ impl Note {
             Note::IconUnknown => "APRS icon(s) have no counterpart. The car icon is used instead.",
             Note::AprsPeriod => "APRS beacon period(s) were left out.\nThe radio sets the period in its own menu.",
             Note::ChannelType => "channel(s) of an unknown type were left out.",
-            Note::BadFrequency => "channel(s) had no usable frequency and were left out.",
+            Note::BadFrequency => "channel(s) had no usable frequency and were left out.\nA channel holds one below 1000 MHz.",
             Note::TotOff => "channel(s) had no TX timeout. The radio's own is used now.",
             Note::ScanLists => "scan list(s) were left out.",
             Note::BadTone => "tone(s) the radio can't hold were left out.",
@@ -292,17 +293,12 @@ fn parse_float_prefix(s: &str) -> Option<f64> {
     s[..end].parse().ok()
 }
 
-/// A frequency in Hz on the 10 Hz grid: "439.5625 MHz", "145 kHz", or a bare number in MHz; `None` if not one.
+/// A frequency in Hz on the 10 Hz grid: "439.5625 MHz", "145 kHz", or a bare number in MHz; `None` if not one a channel holds.
 pub fn parse_frequency(v: Option<&Value>) -> Option<u64> {
     let v = v?.untag();
     match v {
         Value::Int(_) | Value::Float(_) => {
-            let n = number(Some(v));
-            if n > 0.0 {
-                Some((n * 1e5).round() as u64 * 10)
-            } else {
-                None
-            }
+            on_grid(number(Some(v)) * 1e5)
         }
         Value::Str(s) => {
             let s = s.trim();
@@ -323,8 +319,7 @@ pub fn parse_frequency(v: Option<&Value>) -> Option<u64> {
                 "hz" => 1.0,
                 _ => return None,
             };
-            let hz = ((num.parse::<f64>().ok()? * scale) / 10.0).round() as u64 * 10;
-            (hz > 0 && hz < 10_000_000_000).then_some(hz)
+            on_grid(num.parse::<f64>().ok()? * scale / 10.0)
         }
         _ => None,
     }
@@ -790,7 +785,7 @@ pub fn import_qdmr(cp: &mut Codeplug, yaml: &str) -> Result<Report, String> {
         c.mode = if dmr { Mode::Dmr } else { Mode::Fm };
         c.power = power_of(&text(v.get("power")));
         c.tot = match tot {
-            Some(ms) if ms > 0.0 => ((ms / 15_000.0).ceil() as u64 * 15).min(255 * 15) as u16,
+            Some(ms) if ms > 0.0 => (ms / 15_000.0).ceil().min(255.0) as u16 * 15,
             _ => 0,
         };
         c.rx_tone = String::new();
@@ -1523,6 +1518,23 @@ positioning:
         assert_eq!((r.dtmf_contacts, r.aprs), (1, 1));
         assert_eq!((cp.dtmf_contacts[0].name.as_str(), cp.dtmf_contacts[0].code.as_str()), ("Gate", "123"));
         assert_eq!((cp.aprs[0].name.as_str(), cp.aprs[0].sym_code), ("APRS", '>'));
+    }
+
+    /// Not a channel on 296 MHz for 1296: a frequency no channel holds leaves the channel out, and that is said.
+    #[test]
+    fn a_frequency_no_channel_holds_is_left_out_and_said() {
+        for f in ["1296 MHz", "1296.0", "1296000000 Hz", "1.296 GHz", "0.000001", "1 Hz", "1e300", "-146.52"] {
+            let (mut cp, mut both) = (blank(), blank());
+            let r = import_qdmr(&mut cp, &SAMPLE.replace("rxFrequency: 439.5625 MHz", &format!("rxFrequency: {f}"))).unwrap();
+            assert_eq!((r.channels, cp.channels.len()), (1, 1), "{f}");
+            assert!(r.notes.contains(&(Note::BadFrequency, 1)), "{f}: {:?}", r.notes);
+            let r = import_qdmr(&mut both, &SAMPLE.replace("Frequency: 146.52 MHz", &format!("Frequency: {f}"))).unwrap();
+            assert_eq!((r.channels, both.channels[0].rx_hz), (1, 439_562_500), "{f}");
+        }
+        // and a time no field holds is the longest one
+        let mut cp = blank();
+        import_qdmr(&mut cp, &SAMPLE.replace("timeout: 1 min", &format!("timeout: {} h", "9".repeat(300)))).unwrap();
+        assert_eq!(cp.channels[0].tot, 255 * 15);
     }
 
     #[test]

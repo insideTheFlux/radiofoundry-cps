@@ -5,6 +5,7 @@
 // A whole codeplug decoded from an image. Ported from `decode()` in RadioFoundry's
 // `site/static/js/codeplug/model.js`. Read-only for now.
 
+use crate::fields::fit_freq;
 use crate::image::Image;
 use crate::modes::Fallback;
 use crate::records::*;
@@ -262,9 +263,10 @@ impl Codeplug {
         let mut systems = self.systems.clone();
         crate::systems::number_systems(&mut systems);
 
-        // Channels: the records, then the in-use bitmaps. A channel without a number is not stored.
+        // Channels: the records, then the in-use bitmaps. A channel without a number is not stored, nor one with a frequency a
+        // record has no room for (the problems list has both): no program reads that record.
         let mut bits = [0u8; MAX_CHANNELS / 8];
-        for c in self.channels.iter().filter(|c| c.number != 0) {
+        for c in self.channels.iter().filter(|c| c.number != 0 && fit_freq(c.rx_hz).and(fit_freq(c.tx_hz)).is_some()) {
             let n = usize::from(c.number);
             bits[(n - 1) >> 3] |= 1 << ((n - 1) & 7);
             let a = channel_addr(n);
