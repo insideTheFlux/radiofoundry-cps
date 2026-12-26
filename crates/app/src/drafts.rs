@@ -169,7 +169,7 @@ impl Drafts {
         data.extend_from_slice(&rfcps_core::kv::crc32(&data).to_le_bytes());
         // never half written: made beside the copy, then put in its place
         let (path, tmp) = (self.path(), self.path().with_extension("tmp"));
-        let done = private(&tmp).and_then(|mut f| f.write_all(&data).and_then(|()| f.sync_all())).and_then(|()| std::fs::rename(&tmp, &path));
+        let done = private(&tmp).and_then(|mut f| f.write_all(&data).and_then(|()| crate::files::flush(&f))).and_then(|()| std::fs::rename(&tmp, &path));
         // not tried again before the next edit
         self.kept = key;
         done.map_err(|e| format!("Unsaved work could not be kept in {}: {e}", self.dir.display()))
