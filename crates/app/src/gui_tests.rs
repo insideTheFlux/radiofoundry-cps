@@ -1152,6 +1152,121 @@ fn a_frequency_typed_key_by_key_counts_when_it_is_whole() {
     assert_eq!((c.rx_hz, c.tx_hz, c.rx_only), (118_300_000, 118_300_000, true));
 }
 
+/// A codeplug with a record of every kind, so that every field of the window is somewhere.
+fn a_record_of_every_kind() -> Codeplug {
+    use rfcps_core::records::{Aprs, CallType, Contact, DtmfContact, Mode, RxList, Zone};
+    let mut cp = Codeplug::decode(&Image::blank());
+    (cp.general.radio_name, cp.general.dmr_id, cp.general.group_hang) = ("Q1ABC".into(), 9_991_234, 6);
+    (cp.general.keys.ars_server, cp.general.keys.ip_gateway) = (Some(200), Some(12));
+    (cp.mode_settings.p25_unit_id, cp.mode_settings.nxdn_unit_id) = (1234, 1234);
+    let entry = |cls, group, control, body| SysEntry { cls, group, control, flags: 0, body, raw: Vec::new() };
+    for (number, kind) in [(1, sys::SYSTEM_T3), (2, sys::SYSTEM_P25_TRUNK), (3, sys::SYSTEM_NXDN), (4, sys::SYSTEM_AES)] {
+        let mut s = System::new(kind, &format!("System {number}"));
+        (s.number, s.own_id) = (number, 100);
+        if kind == sys::SYSTEM_T3 {
+            s.entries.push(entry(0, 0xFF, true, EntryBody::T3Channel { lcn: 1, rx_hz: 438_100_000, tx_hz: 443_100_000, cc: Some(1) }));
+        }
+        if kind == sys::SYSTEM_P25_TRUNK {
+            s.entries.push(entry(0, 1, true, EntryBody::P25Control { iden: 1, chan_no: 5, rx_hz: 851_012_500, tx_hz: 806_012_500 }));
+            s.entries.push(entry(1, 1, false, EntryBody::P25Site { rfss: Some(1), site: Some(2) }));
+            s.entries.push(entry(2, 1, false, EntryBody::P25Plan { base_hz: 851_006_250, spacing_hz: 12_500, tx_offset_hz: -45_000_000, bw_hz: 12_500, tdma: true, slots: 2 }));
+        }
+        cp.systems.push(s);
+    }
+    let kinds = [(0, Mode::Fm), (0, Mode::Dmr), (modes::KIND_P25, Mode::Dmr), (modes::KIND_NXDN, Mode::Dmr), (modes::KIND_YSF, Mode::Dmr), (modes::KIND_AES, Mode::Dmr), (modes::KIND_T3, Mode::Dmr), (modes::KIND_P25_TRUNK, Mode::Dmr)];
+    for (n, (kind, mode)) in (1..).zip(kinds) {
+        let mut c = Channel::new(n, 446_000_000, 441_000_000);
+        (c.name, c.mode, c.tx_tone) = (format!("Channel {n}"), mode, "100.0".into());
+        (c.dmr_id, c.use_location, c.lat, c.lon) = (9_991_235, true, 45.5, -100.25);
+        modes::set_kind(&mut c, kind, mode, &cp.systems);
+        cp.channels.push(c);
+    }
+    cp.contacts.push(Contact { number: 1, name: "Local".into(), id: 3_100_123, call_type: CallType::Private, timeslot: 0 });
+    cp.rx_lists.push(RxList { number: 1, name: "List".into(), contacts: vec![1] });
+    cp.zones.push(Zone { slot: 0, name: "Zone".into(), channels: vec![1, 2], last: 0 });
+    cp.dtmf_contacts.push(DtmfContact { number: 1, name: "Gate".into(), code: "123".into() });
+    let mut a = Aprs::new(1, "Car");
+    (a.tx_hz, a.path1, a.use_fixed, a.lat, a.lon) = (144_390_000, "WIDE1-1".into(), true, 45.5, -100.25);
+    cp.aprs.push(a);
+    // as the window has it
+    Codeplug::decode(&cp.encode(&Image::blank()))
+}
+
+/// Every field of the window takes a text typed key by key, as a person does, as it takes the same text put in at once: nothing
+/// that stands there on the way stays behind, whether the field takes the whole text or refuses it.
+#[test]
+fn every_field_takes_typed_text_as_pasted_text() {
+    const TEXTS: [&str; 4] = ["902.5", "1296", "99999999", "310012x"];
+    let start = a_record_of_every_kind();
+    let open = |(tab, n): (Tab, u16)| -> H {
+        let mut app = App::with_ports(Vec::new());
+        app.show_doc(Doc::from_image(start.encode(&Image::blank()), "fields.bin".into()));
+        (app.tab, app.dtmf, app.aprs) = (tab, Some(1), Some(1));
+        match tab {
+            Tab::Channels => app.channel = Some(n),
+            Tab::Systems => app.system = Some(n),
+            _ => app.contact = Some(n),
+        }
+        // tall enough for every field to be there
+        let mut h = Harness::builder().with_size(egui::vec2(1900.0, 2600.0)).build_eframe(move |cc| {
+            theme::apply(&cc.egui_ctx);
+            app
+        });
+        h.run();
+        h
+    };
+    fn boxes(h: &H) -> Vec<egui_kittest::Node<'_>> {
+        h.query_all_by(|n| n.role() == Role::TextInput && !n.is_disabled()).collect()
+    }
+    let enter = |h: &mut H, i: usize, text: &str, keys: bool| -> Codeplug {
+        let d = h.state_mut().doc.as_mut().unwrap();
+        d.cp = start.clone();
+        d.generation += 1;
+        h.ctx.memory_mut(|m| m.focused().map(|id| m.surrender_focus(id)));
+        h.step();
+        boxes(h)[i].focus();
+        h.run();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.step();
+        let parts: Vec<String> = if keys { text.chars().map(String::from).collect() } else { vec![text.into()] };
+        for p in parts {
+            h.event(egui::Event::Text(p));
+            h.step();
+        }
+        h.key_press(egui::Key::Tab);
+        h.step();
+        h.state().doc.as_ref().unwrap().cp.clone()
+    };
+    let mut places: Vec<(Tab, u16)> = start.channels.iter().map(|c| (Tab::Channels, c.number)).collect();
+    places.extend(start.systems.iter().map(|s| (Tab::Systems, s.number)));
+    places.extend([Tab::Contacts, Tab::Zones, Tab::Lists, Tab::Dtmf, Tab::Aprs, Tab::General].map(|t| (t, 1)));
+    let (next, seen) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(std::collections::HashSet::new()));
+    let work = || -> Vec<String> {
+        let mut wrong = Vec::new();
+        while let Some(&place) = places.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let mut h = open(place);
+            let labels: Vec<String> = boxes(&h).iter().map(|b| b.accesskit_node().label().unwrap_or_default()).collect();
+            for (i, label) in labels.iter().enumerate() {
+                // each kind of field once: the same one is in every channel's form and in every row of a table. A filter changes
+                // only what is shown.
+                let kind = label.split(", ").next().unwrap();
+                if kind != "Filter" && seen.lock().unwrap().insert((format!("{:?}", place.0), kind.to_string(), label.contains(", "))) {
+                    wrong.extend(TEXTS.iter().filter(|t| enter(&mut h, i, t, true) != enter(&mut h, i, t, false)).map(|t| format!("{t} in \"{label}\", {place:?}")));
+                }
+            }
+        }
+        wrong
+    };
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(places.len());
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    let fields = seen.into_inner().unwrap().len();
+    assert!(fields > 60, "only {fields} kinds of fields");
+    assert!(wrong.is_empty(), "typed key by key it ends otherwise than put in at once: {wrong:#?}");
+}
+
 /// A text a field ends up refusing leaves the value that was there, not the last one it took on the way.
 #[test]
 fn a_refused_text_leaves_the_value_that_was_there() {

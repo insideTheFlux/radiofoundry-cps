@@ -2,8 +2,8 @@
 
 ## Goal
 
-The Unofficial RadioFoundry CPS, a native editor for RadioFoundry radios: a Windows 11 (x86-64) `.exe` and a Linux
-program, all Rust, no browser. It stays at parity with RadioFoundry's web Codeplug Editor (`site/static/js/codeplug/` in
+The Unofficial RadioFoundry CPS, a native editor for RadioFoundry radios: a Windows 11 (x86-64) `.exe`, a Linux program
+and a macOS app, all Rust, no browser. It stays at parity with RadioFoundry's web Codeplug Editor (`site/static/js/codeplug/` in
 the RadioFoundry repository) and follows the specs in its `docs/spec/`. First radio: the DM-32UV.
 
 ## Status
@@ -16,7 +16,9 @@ the RadioFoundry repository) and follows the specs in its `docs/spec/`. First ra
 | Read and write over the programming cable (the fast codeplug protocol) | done: only changed blocks, a backup first, a refusal if the radio changed, a read-back check |
 | Import and export: stock DM-32UV backup, qdmr YAML, CHIRP CSV, CSV tables | done, matches the web editor |
 | DMR ID database, formats N and C, built from a RadioID `user.csv` (opened, downloaded or fetched by region) | done, matches the web editor; a compact database goes to a radio that reads only N as N |
-| Packaging: Windows `.zip`, Linux `.tar.gz` and `.deb`, built by GitHub Actions on a `v*` tag | done |
+| Opening a file: what it holds is found out first, stock codeplugs are converted, radio backups and copies of a radio's memory open | done, matches the web editor, and opens codeplugs it refuses only for their names |
+| Orbit data of FM satellites for a radio that tracks them | done, matches RadioFoundry's page |
+| Packaging: Windows `.zip`, macOS `.zip`, Linux `.tar.gz` and `.deb`, built by GitHub Actions on a `v*` tag | done |
 
 Checked on a real DM-32UV: reading and writing, the table edits, the settings area, signaling tones, P25 and NXDN
 channels, P25 trunked and Tier III systems (listen only), DTMF and APRS, and the ID database in both formats.
@@ -31,7 +33,7 @@ again and was not explained. Orca 50.3 on Ubuntu GNOME: names verified through A
 by hand; drop-downs, menus, dialogs and check boxes work, and the focus stays on a check box through repeated toggles.
 
 Not edited, as in the web editor: targets, target lists and traffic keys other than NXDN scrambler keys (kept byte for byte), DTMF signaling.
-Not planned: flashing firmware (it can brick a radio), Android and iOS, macOS.
+Not planned: flashing firmware (it can brick a radio), Android and iOS.
 
 ## Layout
 

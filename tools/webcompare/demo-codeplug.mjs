@@ -3,7 +3,7 @@
 // Writes the invented codeplug of the README's screenshots: node demo-codeplug.mjs OUT.bin (RFOUNDRY_DIR: a RadioFoundry checkout).
 import { writeFileSync } from "node:fs";
 const J=(process.env.RFOUNDRY_DIR||process.env.HOME+"/rfoundry")+"/site/static/js/codeplug";
-const { CodeplugImage }=await import(`${J}/image.js`); const M=await import(`${J}/model.js`); const { setKind }=await import(`${J}/channelmodes.js`); const iddb=await import(`${J}/iddb.js`);
+const { CodeplugImage }=await import(`${J}/image.js`); const M=await import(`${J}/model.js`); const { setKind, newSystem, newHamSystem }=await import(`${J}/channelmodes.js`); const iddb=await import(`${J}/iddb.js`);
 const m=M.empty(); Object.assign(m.general,{radioName:"N0CALL",dmrId:9991234,bootLine1:"Test County",bootLine2:"Demo codeplug",groupHang:3,privateHang:5});
 const z=()=>Array(10).fill(0); const tone=(a)=>{const hz=z(),ms=z();a.forEach(([h,s],i)=>{hz[i]=h;ms[i]=s});return{dmr:2,fm:2,hz,ms}}; m.general.sigBegin=tone([[1000,80],[1500,80],[2000,120]]); m.general.sigEnd=tone([[1600,100],[0,40],[900,160]]);
 const C=(name,id,type="group",timeslot=0)=>{const c=M.newContact({name,id});c.type=type;c.timeslot=timeslot;m.contacts.push(c);return c};
@@ -17,6 +17,11 @@ const y=ch("YSF Lakeside",145.17,144.57,{power:6}); setKind(m,y,103); Object.ass
 const p=ch("P25 Hilltop",146.94,146.34,{power:6,contact:null}); setKind(m,p,2); Object.assign(p.params,{squelch:0,rxNac:0x293,txNac:0x293}); p.contact=local;
 const w=[162.4,162.425,162.45,162.475,162.5,162.525,162.55].map((f,i)=>ch(`Weather ${i+1}`,f,f,{rxOnly:true}));
 const air=[ch("Air Emergency",121.5,121.5,{rxOnly:true}),ch("Air Unicom",122.8,122.8,{rxOnly:true})];
+// three systems, each with a channel: a ham Tier III site that falls back to the county repeater, NXDN scrambler keys, and an AES key
+const t3=newHamSystem(m,1,{name:"Ham Tier III",rxHz:443762500,txHz:448762500,site:17}); Object.assign(t3,{ownId:9991234,fallback:a[0]});
+const nx=newSystem(m,4,"County NXDN"); Object.assign(nx,{ownId:1234,trafficKeys:[{id:0,seed:4711,flags:0},{id:7,seed:12345,flags:0}]});
+const aes=newSystem(m,5,"County Fire AES"); aes.fields.network=7; aes.trafficKeys=[{id:9,key:Array.from({length:32},(_,i)=>(i*37+11&255).toString(16).padStart(2,"0")).join(""),flags:0}]; m.systems.push(t3,nx,aes);
+const k=(name,rx,tx,kind,system,params)=>{const c=ch(name,rx,tx,{power:6});setKind(m,c,kind);c.system=system;Object.assign(c.params,params);return c}; k("Ham Trunk",443.7625,448.7625,1,t3,{}).contact=local; k("County NXDN",453.2,458.2,4,nx,{txKeyId:7}); k("Fire AES 1",453.4,458.4,5,aes,{id:9}).contact=county;
 m.zones.push({name:"County",channels:[...a,...d.slice(0,3)]},{name:"DMR",channels:d},{name:"Simplex",channels:[...s,d[3]]},{name:"Digital modes",channels:[...d,y,p]},{name:"Weather",channels:w},{name:"Airband",channels:air});
 m.aprs.push({number:null,name:"Mobile",ssid:9,lat:0,lon:0,path1:"WIDE1-1",path2:"WIDE2-1",symTable:"/",symCode:">",comment:"Demo",txHz:0,baud300:false,useFixed:false,qsy:false,silent:false,ambiguity:0});
 let img=M.encode(m); const F=["Ann","Bob","Cara","Dan","Eve","Finn","Gail","Hugo"],T=["Lakeside","Hilltop","Springvale","Riverton"]; const recs=[...Array(1800).keys()].map(i=>({id:9990201+i,text:`N0${String.fromCharCode(65+i%26,65+(i/26|0)%26,65+(i/676|0)%26)} ${F[i%8]} ${T[i%4]}`})); iddb.write(img,recs,{format:"C"});

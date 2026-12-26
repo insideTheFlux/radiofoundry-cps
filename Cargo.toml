@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/core", "crates/link", "crates/app"]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.95"
@@ -12,3 +12,13 @@ rust-version = "1.95"
 lto = true
 codegen-units = 1
 strip = true
+
+# The window tests draw thousands of frames, in less than half the time with the window library optimized. A release has its own
+# profile.
+[profile.dev.package]
+accesskit.opt-level = 1
+accesskit_consumer.opt-level = 1
+egui.opt-level = 1
+egui_extras.opt-level = 1
+emath.opt-level = 1
+epaint.opt-level = 1
