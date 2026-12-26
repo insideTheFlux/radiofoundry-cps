@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 insideTheFlux
 
-//! Bringing codeplug data in from files and writing it out: a codeplug file, CHIRP and CSV, and a stock DM-32UV backup.
-//! Each import returns the lines to show the person (what came in, and what could not).
+//! Bringing codeplug data in from files and writing it out: a codeplug file, a radio's backup, CHIRP and CSV, and a stock
+//! DM-32UV backup. Each import returns the lines to show the person (what came in, and what could not).
 
+use crate::backup::{self, Chip};
 use crate::notice::{many, Told};
 use rfcps_core::csv::{self, TableKind};
 use rfcps_core::detect::{self, Layout, Refused};
@@ -30,19 +31,34 @@ fn named(path: &Path, what: &str) -> String {
     format!("{} ({what})", path.file_name().unwrap_or(path.as_os_str()).to_string_lossy())
 }
 
-/// Opens a codeplug file: one in RadioFoundry's layout as it is, a stock one converted. Any other file is an error with
-/// what it is.
+/// Opens the codeplug in a file: a saved one, a copy of a radio's memory, or a radio's backup. One in RadioFoundry's layout as
+/// it is, a stock one converted. Any other file is an error with what it is, a line for each thing to know.
 pub fn open_file(path: &Path) -> Result<Opened, String> {
-    let data = read_limited(path, "codeplug")?;
     let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-    match detect::open(&data) {
-        Ok(detect::Opened::Codeplug(image)) => {
+    // said before the path, whose end the bottom bar may not have room for
+    let (found, of) = if backup::is_zip(path) {
+        let b = backup::read(path)?;
+        let found = match &b.chip {
+            Chip::Copy { bytes, spi } => detect::open_backup(bytes, &b.board, *spi, b.rfoundry),
+            Chip::None => Err(Refused::NoCodeplug),
+            Chip::Nand => return Err(format!("{name} is the backup of a radio that keeps its codeplug in NAND memory, and a copy of that can't be opened.\nUse Read from radio to edit the radio's codeplug.")),
+        };
+        (found, if b.radio.is_empty() { " a backup".into() } else { format!(" a backup ({})", b.radio) })
+    } else {
+        (detect::open(&read_limited(path, "codeplug")?), String::new())
+    };
+    match found {
+        Ok(detect::Opened::Codeplug { image, ids_left_out }) => {
             let cp = Codeplug::decode(&image);
             let empty = cp.channels.is_empty() && cp.zones.is_empty() && cp.contacts.is_empty();
             let said = format!("{name} holds no channels, zones or contacts. If you expected some, it may not be a codeplug file. Writing it to a radio would empty the radio's codeplug.");
             Ok(Opened {
                 image,
-                status: format!("Opened {}.", path.display()),
+                status: match (of.as_str(), ids_left_out) {
+                    ("", false) => format!("Opened {}.", path.display()),
+                    (_, false) => format!("Opened{of}: {}.", path.display()),
+                    (_, true) => format!("Opened{of} without the DMR ID database, of which it has only a part: {}.", path.display()),
+                },
                 notice: empty.then(|| ("This codeplug is empty".to_string(), said.into())),
             })
         }
@@ -59,13 +75,16 @@ pub fn open_file(path: &Path) -> Result<Opened, String> {
             };
             Ok(Opened {
                 image,
-                status: format!("Opened and converted {}.", path.display()),
+                status: format!("Opened and converted{of}{} {}.", if of.is_empty() { "" } else { ":" }, path.display()),
                 notice: Some(("Stock codeplug converted".to_string(), told)),
             })
         }
         Err(Refused::Firmware) => Err(format!("{name} is a firmware file, not a codeplug.")),
         Err(Refused::TytRdt) => Err(format!("{name} is a file of TYT's own CPS (.rdt) for the MD-UV380 family, which this editor can't read. Convert it with qdmr (dmrconf decode --manufacturer --radio dm1701 FILE.rdt FILE.yaml), then import the YAML file.")),
-        Err(Refused::Unknown) => Err(format!("{name} is not a codeplug this editor can read. It opens RadioFoundry codeplugs and the stock codeplugs of the DM-32UV and of the TYT MD-380 and MD-UV380 families. CSV, CHIRP, qdmr and .zip files go through Import.")),
+        Err(Refused::Blank) => Err(format!("{name} holds no codeplug: nothing is stored in it.")),
+        Err(Refused::NoCodeplug) => Err(format!("{name} is a radio's backup without a codeplug. It may hold only the firmware or the calibration, or the radio had no codeplug yet.\nUse Read from radio to edit what the radio has now.")),
+        Err(Refused::Unknown) if !of.is_empty() => Err(format!("{name} is a radio's backup, but the codeplug in it can't be read. It is damaged, or other firmware's.")),
+        Err(Refused::Unknown) => Err(format!("{name} is not a codeplug this editor can read.\nIt opens RadioFoundry codeplugs, the web installer's radio backups (.zip), and stock codeplugs of the DM-32UV and of the TYT MD-380 and MD-UV380 families.\nCSV, CHIRP and qdmr files go through Import.")),
     }
 }
 
@@ -182,33 +201,20 @@ fn csv_files_in_zip(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
         files.push((name, csv::decode_text(&data)));
     }
     if files.is_empty() {
-        return Err("there are no CSV files in it. A radio's backup from the web installer goes under Import, Stock DM-32UV backup.".into());
+        return Err("there are no CSV files in it. A radio's backup from the web installer opens with Open image.".into());
     }
     Ok(files)
 }
 
-/// The data flash of a stock DM-32UV from a backup: a `.zip` from the web installer (its `data-memory.bin`) or the raw
-/// file.
+/// The memory of a DM-32UV: from the web installer's backup, or the copy itself.
 fn stock_flash(path: &Path) -> Result<Vec<u8>, String> {
-    let is_zip = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-    if !is_zip {
-        return std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()));
+    if !backup::is_zip(path) {
+        return read_limited(path, "backup");
     }
-    let f =
-        std::fs::File::open(path).map_err(|e| format!("Could not open {}: {e}", path.display()))?;
-    let mut z = zip::ZipArchive::new(f)
-        .map_err(|e| format!("{} is not a zip file: {e}", path.display()))?;
-    let mut entry = z.by_name("data-memory.bin").map_err(|_| {
-        "That zip has no data-memory.bin: it is not a radio backup from the web installer."
-            .to_string()
-    })?;
-    let mut data = Vec::new();
-    entry
-        .read_to_end(&mut data)
-        .map_err(|e| format!("Could not read data-memory.bin: {e}"))?;
-    Ok(data)
+    match backup::read(path)?.chip {
+        Chip::Copy { bytes, .. } => Ok(bytes),
+        _ => Err("That backup has no copy of the memory a DM-32UV keeps its codeplug in.".into()),
+    }
 }
 
 /// What an import of a stock codeplug says.
@@ -229,7 +235,11 @@ pub fn import_stock_file(cp: &mut Codeplug, path: &Path) -> Result<Told, String>
         );
     }
     let r = stock_dm32::import_stock(cp, &data)?;
-    Ok(stock_told(path, "DM-32UV", &r))
+    let mut told = stock_told(path, "DM-32UV", &r);
+    if matches!(detect::open(&data), Ok(detect::Opened::Codeplug { .. })) {
+        told.lines.insert(0, "This is the radio's old stock codeplug. The file has its RadioFoundry codeplug too: Open image opens that one.".into());
+    }
+    Ok(told)
 }
 
 /// The biggest codeplug file read: a dump of a radio's whole 16 MB flash fits with room to spare.
@@ -397,6 +407,114 @@ pub(crate) mod tests {
         assert!(open_file(&big).err().unwrap().contains("too big"));
         assert!(open_file(Path::new("/nonexistent/x.bin")).err().unwrap().contains("Could not open"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A stock DM-32UV's memory with channels "Stock 1" to "Stock 4", built by hand from the spec.
+    fn stock_dm32_memory(size: usize) -> Vec<u8> {
+        let mut b = vec![0xFF; size];
+        b[0x5FFF] = 0x12;
+        b[0x5000..0x5002].copy_from_slice(&[4, 0]);
+        for i in 0..4 {
+            let r = &mut b[0x5010 + i * 0x30..][..0x30];
+            r.fill(0);
+            r[..7].copy_from_slice(format!("Stock {}", i + 1).as_bytes());
+            for f in [0x10, 0x14] {
+                r[f..f + 4].copy_from_slice(&[0x00, 0x50 + i as u8, 0x52, 0x14]);
+            }
+        }
+        b
+    }
+
+    fn codeplug(names: &[&str]) -> Image {
+        let mut cp = Codeplug::decode(&Image::blank());
+        for (i, name) in names.iter().enumerate() {
+            let mut c = rfcps_core::records::Channel::new(i as u16 + 1, 146_520_000, 146_520_000);
+            c.name = (*name).into();
+            cp.channels.push(c);
+        }
+        cp.encode(&Image::blank())
+    }
+
+    /// A DM-32UV that runs RadioFoundry still has the codeplug of its stock firmware: a copy of its memory and a backup open as
+    /// the one the radio uses, and Import says that it brings the other.
+    #[test]
+    fn a_radios_backup_opens_as_the_codeplug_it_uses() {
+        use crate::backup::tests::backup_of;
+        let dir = std::env::temp_dir().join(format!("rfcps-openbackup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            dir.join(name)
+        };
+        let names = |o: &Opened| Codeplug::decode(&o.image).channels.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+        let mut memory = stock_dm32_memory(0x90_0000);
+        let stock = memory.clone();
+        memory[0x70_0000..0x70_0000 + 0x12_0000].copy_from_slice(codeplug(&["Now 1", "Now 2"]).bytes());
+
+        let dump = file("memory.bin", &memory);
+        let o = open_file(&dump).unwrap();
+        assert_eq!((names(&o), o.status, o.notice.is_none()), (vec!["Now 1".to_string(), "Now 2".into()], format!("Opened {}.", dump.display()), true));
+        let zip = file("radio.zip", &backup_of("", "dm32", "rfoundry", "spi-flash", &memory));
+        let o = open_file(&zip).unwrap();
+        assert_eq!((names(&o).len(), o.status, o.notice.is_none()), (2, format!("Opened a backup (Made-up dm32): {}.", zip.display()), true));
+        for p in [&dump, &zip] {
+            let mut cp = Codeplug::decode(&Image::blank());
+            let told = import_stock_file(&mut cp, p).unwrap();
+            assert_eq!((cp.channels.len(), told.lines[0].contains("Open image opens that one")), (4, true), "{told:?}");
+        }
+        // a backup made while the radio ran its stock firmware, and one of a radio with no codeplug of RadioFoundry's yet
+        for (kind, what) in [("stock", "c7000-data"), ("rfoundry", "spi-flash")] {
+            let zip = file("before.zip", &backup_of("b/", "dm32", kind, what, &stock));
+            let o = open_file(&zip).unwrap();
+            let (title, told) = o.notice.unwrap();
+            assert_eq!((title.as_str(), told.file.as_str(), told.counts[0]), ("Stock codeplug converted", "before.zip (DM-32UV)", (4, "Channels")));
+            assert_eq!(o.status, format!("Opened and converted a backup (Made-up dm32): {}.", zip.display()));
+            let told = import_stock_file(&mut Codeplug::decode(&Image::blank()), &zip).unwrap();
+            assert!(!told.lines[0].contains("Open image"), "{told:?}");
+        }
+        let refused = |bytes: &[u8]| open_file(&file("b.zip", bytes)).err().unwrap();
+        assert!(refused(&backup_of("", "d578uv", "rfoundry", "nand", &memory)).contains("NAND"));
+        assert!(refused(&backup_of("", "dm32", "rfoundry", "internal-flash", &memory)).contains("without a codeplug"));
+        assert!(refused(&backup_of("", "dm32", "rfoundry", "spi-flash", &vec![0xFF; 0x90_0000])).contains("without a codeplug"));
+        // the radio's own codeplug can't be read: said, and the old stock one isn't given for it
+        for n in 1..=2 {
+            memory[0x70_0000 + rfcps_core::records::channel_addr(n)] = 0x01;
+        }
+        assert!(refused(&backup_of("", "dm32", "rfoundry", "spi-flash", &memory)).contains("the codeplug in it can't be read"));
+        assert!(refused(b"PK\x03\x04").contains("b.zip is damaged"));
+        assert!(open_file(&file("erased.bin", &vec![0xFF; 0x20_0000])).err().unwrap().contains("nothing is stored in it"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A backup packed by the web installer's own code opens as the web editor opens it (`tools/webcompare/detect_js.mjs`).
+    #[test]
+    fn the_web_installers_backup_opens() {
+        let Ok(dir) = std::env::var("RFCPS_DETECT_DIR") else {
+            eprintln!("RFCPS_DETECT_DIR not set: skipped");
+            return;
+        };
+        let dir = Path::new(&dir);
+        let o = open_file(&dir.join("backup.zip")).unwrap();
+        assert!(o.notice.is_none() && o.status.starts_with("Opened a backup (A made-up radio): "), "{}", o.status);
+        let sum = o.image.bytes().as_chunks().0.iter().fold(0u32, |h, w| h.wrapping_mul(31).wrapping_add(u32::from_le_bytes(*w)));
+        assert_eq!(sum.to_string(), std::fs::read_to_string(dir.join("backup.sum")).unwrap());
+    }
+
+    #[test]
+    fn a_file_with_a_part_of_its_id_database_opens_without_it_and_says_so() {
+        use rfcps_core::iddb::{self, Options, Record};
+        let recs: Vec<Record> = (1..=60_000).map(|i| Record { id: 9_990_000 + i, text: format!("N0{i:06}") }).collect();
+        let mut img = codeplug(&["A"]);
+        iddb::write(&mut img, &recs, Options { format: b'N', ..Default::default() }).unwrap();
+        let p = std::env::temp_dir().join(format!("rfcps-cutdb-{}.bin", std::process::id()));
+        std::fs::write(&p, &img.bytes()[..0x12_0000]).unwrap();
+        let o = open_file(&p).unwrap();
+        assert_eq!(o.status, format!("Opened without the DMR ID database, of which it has only a part: {}.", p.display()));
+        assert!(iddb::read_header(o.image.bytes()).is_none());
+        std::fs::write(&p, img.bytes()).unwrap();
+        let o = open_file(&p).unwrap();
+        assert_eq!((o.status, iddb::read(o.image.bytes()).len()), (format!("Opened {}.", p.display()), 60_000));
+        std::fs::remove_file(p).unwrap();
     }
 
     #[test]

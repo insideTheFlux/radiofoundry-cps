@@ -289,12 +289,12 @@ pub fn stamp() -> String {
     )
 }
 
-/// The file name a save proposes: the name of the image file that is open (`source`), or "codeplug" for one that came from
-/// a radio or is new, then the date and time, so a save doesn't land on an older one. A date an earlier save put at the
+/// The file name a save proposes: the name of the image or backup file that is open (`source`), or "codeplug" for one that came
+/// from a radio or is new, then the date and time, so a save doesn't land on an older one. A date an earlier save put at the
 /// end, here or in the web editor, is replaced.
 pub fn dated_name(source: &str, stamp: &str, end: &str) -> String {
     let path = std::path::Path::new(source);
-    let is_image = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin"));
+    let is_image = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin") || e.eq_ignore_ascii_case("zip"));
     let stem = path.file_stem().filter(|_| is_image).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let mut name = stem.as_str();
     // YYYYMMDD-HHMMSS, and the web editor's YYYY-MM-DD-HHMM
@@ -529,6 +529,7 @@ mod tests {
             assert_eq!(name(source), "codeplug-20261222-101500.bin", "{source:?}");
         }
         assert_eq!(name("/home/u/Club radios.bin"), "Club radios-20261222-101500.bin");
+        assert_eq!(name("DM32UV_Backup_2026-12-20.zip"), "DM32UV_Backup_2026-12-20-20261222-101500.bin");
         // an earlier save's date goes, this editor's or the web editor's; other digits stay
         assert_eq!(name("/home/u/club-20261221-235959.BIN"), "club-20261222-101500.bin");
         assert_eq!(name("dm32-codeplug-2026-12-21-2359.bin"), "dm32-codeplug-20261222-101500.bin");

@@ -7,7 +7,7 @@
 #
 #   tools/webcompare/run-all.sh [PATH_TO_RADIOFOUNDRY_CHECKOUT]
 #
-# The checkout is also read from RFOUNDRY_DIR (default ~/rfoundry). Needs Node 18 or newer and cargo.
+# The checkout is also read from RFOUNDRY_DIR (default ~/rfoundry). Needs Node 18 or newer, Python 3.11 or newer, make and cargo.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +18,7 @@ if [ ! -f "$RFOUNDRY_DIR/site/static/js/codeplug/model.js" ]; then
   exit 2
 fi
 command -v node >/dev/null || { echo "node is needed" >&2; exit 2; }
+command -v python3 >/dev/null || { echo "python3 is needed" >&2; exit 2; }
 
 out="${WEBCOMPARE_OUT:-$(mktemp -d)}"
 mkdir -p "$out"
@@ -55,8 +56,9 @@ node qdmr_aprs_js.mjs "$out/aprs/aprs1.bin" "$out/base.bin" "$out/aprs/qdmr" >/d
 echo "-- text in other encodings"
 node decode_js.mjs "$out/decode.txt" >/dev/null
 
-echo "-- what a file holds"
-node detect_js.mjs "$out/detect" >/dev/null
+echo "-- what a file, a copy of a radio's memory and a backup hold"
+python3 radios.py "$RFOUNDRY_DIR" > "$out/radios.json"
+node detect_js.mjs "$out/detect" "$out/radios.json" >/dev/null
 
 echo "-- satellites"
 node satellite_js.mjs "$out/sat" >/dev/null
@@ -101,6 +103,7 @@ RFCPS_ORDER_DIR="$out/order" \
 RFCPS_TFTP_DIR="$out/tftp" \
 RFCPS_DECODE="$out/decode.txt" \
 RFCPS_DETECT_DIR="$out/detect" \
+RFCPS_RADIOS="$out/radios.json" \
 RFCPS_SAT_DIR="$out/sat" \
 RFCPS_IDDB_DIR="$out/iddb" \
 RFCPS_IDDBC_DIR="$out/iddbc" \
@@ -124,6 +127,9 @@ RFCPS_SAT_DIR="$out/sat" \
 RFCPS_IMAGE="$out/base.bin" RFCPS_CSVZIP_DIR="$out/csvzip" \
   cargo test -p rfcps the_zip_of_tables_works_in_both_editors -- --nocapture 2>&1 | tee -a "$out/app.log" | grep -E "^test |test result|panicked" || true
 (cd "$here" && node csvzip_js.mjs open "$out/base.bin" "$out/csvzip") || { echo "SOME TESTS FAILED: the web editor does not open this editor's zip of CSV tables" >&2; exit 1; }
+# a backup packed by the web installer's code
+RFCPS_DETECT_DIR="$out/detect" \
+  cargo test -p rfcps the_web_installers_backup_opens -- --nocapture 2>&1 | tee -a "$out/app.log" | grep -E "^test |test result|panicked" || true
 # the patches made here, decoded by the web editor's decoder
 (cd "$here" && node patch_js.mjs check "$out/patch") || { echo "SOME TESTS FAILED: the web editor's decoder does not take this editor's patches" >&2; exit 1; }
 

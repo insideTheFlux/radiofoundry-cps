@@ -89,7 +89,7 @@ pub fn capacity(rec: usize, end: usize) -> usize {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// `b'N'`, `b'n'`, `b'C'`, or another letter for formats this editor only counts.
+    /// `b'N'`, `b'n'`, `b'C'`, or another letter for plain text, which this editor only counts.
     pub format: u8,
     /// Bytes per record; 0 for format C.
     pub rec: usize,
@@ -163,7 +163,9 @@ pub fn read_header(b: &[u8]) -> Option<Header> {
     // Whole characters only: a record size another program chose (qdmr takes any) can end in spare bits, as the
     // radio's decoder (dmr_iddb.c) rounds down too
     let text_len = if packed { (rec - 3) * 4 / 3 } else { rec - 4 };
-    Some(Header { format: h[2], rec, count, text_len, size: 0, compact: None })
+    // a C with a record size is not format C: plain text, as with any other letter
+    let format = if h[2] == b'C' { b'-' } else { h[2] };
+    Some(Header { format, rec, count, text_len, size: 0, compact: None })
 }
 
 fn rec_addr(i: usize, rec: usize) -> usize {
@@ -562,6 +564,24 @@ mod tests {
     fn a_bad_text_length_is_refused() {
         let mut img = Image::blank();
         assert_eq!(write_n(&mut img, &[], 20, usize::MAX), Err(IddbError::TextLength(20)));
+    }
+
+    /// Format C has a 0 where the others have their record size. The letter with a record size is plain text, as any other.
+    #[test]
+    fn a_c_with_a_record_size_is_a_plain_text_database() {
+        let with = |letter: u8, count: u8| {
+            let mut img = Image::blank();
+            img.bytes_mut()[AREA1..AREA1 + HEADER].copy_from_slice(&[0x49, 0x64, letter, 0x4A + 20, b'0', b'0', b'1', 0, count, 0, 0, 0]);
+            img
+        };
+        for &letter in b"C-" {
+            let img = with(letter, 10);
+            let h = read_header(img.bytes()).unwrap();
+            assert_eq!((h.format, h.rec, h.count, h.text_len), (b'-', 20, 10, 16));
+            assert_eq!(extent(img.bytes()), AREA1 + HEADER + 200);
+            assert!(read(img.bytes()).is_empty() && convert(&mut img.clone(), b'N', usize::MAX).is_none());
+            assert_eq!(tftp_file(&img, usize::MAX), (img.bytes()[..TFTP_SIZE].to_vec(), 0), "it stays as it is");
+        }
     }
 
     #[test]

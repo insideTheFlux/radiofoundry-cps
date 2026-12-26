@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 insideTheFlux
 //
-// What the web editor takes a file for when it is opened (codeplug/detect.js, editor/files.js): made-up codeplugs in every
-// layout, and thousands of random edits and cuts of them. No radio and no personal data.
-//   node detect_js.mjs OUT_DIR
+// What the web editor takes a file for when it is opened (codeplug/detect.js, codeplug/open.js): made-up codeplugs in every
+// layout, and thousands of random edits and cuts of them; then copies of a radio's memory and radio backups with one or two
+// of them at the places where the radios keep theirs. No radio and no personal data.
+//   node detect_js.mjs OUT_DIR RADIOS_JSON
+// RADIOS_JSON          the radios and their places (radios.py)
 // OUT_DIR/names.txt    a name field in hex, a tab, "good", "bad" or "empty"
 // OUT_DIR/NAME.bin     the files the cases start from
 // OUT_DIR/cases.jsonl  one case a line: {base, len, edits: [[offset, hex]], layout, good, bad, kind, sum, named}. kind is
 //                      what openFile returns, sum a checksum of the image it opens, named the layout once every record
 //                      in use has a name
-import { mkdirSync, writeFileSync } from "node:fs";
+// OUT_DIR/chips.jsonl  one memory a line: {size, fill, parts: [[offset, NAME]], edits, kind, from, sum, cut} and, for a backup,
+//                      board, spi and rfoundry. named: kind and sum if the codeplug isn't refused for records without a name
+// OUT_DIR/backup.zip   a backup as the web installer makes it, and backup.sum its image's checksum
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const R = process.env.RFOUNDRY_DIR || process.env.HOME + "/rfoundry";
 const J = `${R}/site/static/js`;
 const { classify, latinName } = await import(`${J}/codeplug/detect.js`);
 const { openFile } = await import(`${J}/editor/files.js`);
+const { fromBytes } = await import(`${J}/codeplug/open.js`);
+const { makeBundle } = await import(`${J}/flasher/backup.js`);
 const { TFTP_SIZE, CODEPLUG_SPAN } = await import(`${J}/codeplug/image.js`);
 const M = await import(`${J}/codeplug/model.js`);
 const Q = await import(`${J}/codeplug/records.js`);
@@ -21,6 +28,7 @@ const { RDT_MD380, RDT_UV380, RDT_HEADER } = await import(`${J}/codeplug/stock_t
 const iddb = await import(`${J}/codeplug/iddb.js`);
 const { Stock, uv380 } = await import(`${R}/site/tests/stockfix.mjs`);
 const out = process.argv[2];
+const { radios } = JSON.parse(readFileSync(process.argv[3], "utf8"));
 mkdirSync(out, { recursive: true });
 
 let seed = 20261225;
@@ -166,10 +174,9 @@ async function check(base, edits, len) {
 	const { layout, good, bad } = classify(b);
 	let kind, at = 0;
 	try {
-		const f = await openFile("file.bin", b);
+		const f = await openFile("file.bin", b, { radios });
 		kind = f.kind;
-		// this editor leaves the radio's own settings behind when it opens a file (web #2285 proposes the same)
-		if (f.image) at = sum(f.image.bytes.fill(0xFF, 0x11000, 0x1B000));
+		if (f.image) at = sum(f.image.bytes);
 	} catch (e) {
 		kind = e.code ?? String(e);
 	}
@@ -189,3 +196,92 @@ for (let i = 0; i < 700; i++) {
 }
 writeFileSync(`${out}/cases.jsonl`, cases.join("\n") + "\n");
 console.log(cases.length, "cases", JSON.stringify(seen));
+
+// --- Copies of a radio's memory, and backups ---
+
+// The .zip is only a wrapping here: stored, it is made much faster
+const packed = globalThis.CompressionStream;
+globalThis.CompressionStream = undefined;
+bases.settings = (() => {
+	const m = M.empty();
+	m.general.radioName = "N0CALL";
+	return saved(m);
+})();
+bases.stray = saved(codeplug(["Stray"], {}));
+for (const n of ["settings", "stray"]) writeFileSync(`${out}/${n}.bin`, bases[n]);
+const places = [...new Set(radios.map((r) => r.codeplug.base))].sort((a, b) => a - b);
+const chips = [], met = {};
+async function opened(b, radio) {
+	try {
+		const file = radio ? await makeBundle({ radio: { board: radio.board, name: radio.board }, firmware_now: { kind: radio.kind } },
+			[{ file: "part.bin", what: radio.what, addr: 0, data: b, complete: true }]) : b;
+		const f = await openFile(radio ? "b.zip" : "file.bin", file, { radios });
+		return { kind: f.kind, from: f.from, sum: f.image ? sum(f.image.bytes) : 0, cut: !!f.cut };
+	} catch (e) {
+		if (!e.code) throw e;
+		return { kind: e.code, sum: 0, cut: false };
+	}
+}
+// parts: [[offset, name]], the codeplug's last; radio: the backup's, with the name of its part and the firmware it ran
+async function chip(size, fill, parts, edits, radio = null) {
+	const b = new Uint8Array(size).fill(fill);
+	for (const [at, name] of parts) b.set(bases[name].subarray(0, Math.max(0, size - at)), at);
+	const fits = edits.filter(([a, x]) => a + x.length <= size);
+	for (const [a, x] of fits) b.set(x, a);
+	const r = await opened(b, radio), base = parts.at(-1)?.[0] ?? 0;
+	// the same with a name in every record that lacks only that: this editor opens the codeplug then, as it is
+	const c = b.slice();
+	c.set(named(b.subarray(base, base + CODEPLUG_SPAN)), base);
+	const n = await opened(c, radio);
+	if (n.kind === "image" && r.kind !== "image") {
+		const end = Math.min(...radios.filter((x) => x.codeplug.base === base && (!radio || x.id === radio.board)).map((x) => x.codeplug.end));
+		r.named = { kind: "image", sum: sum(fromBytes(b, null, { layout: "openfw", base, end: base ? end : Infinity }).image.bytes) };
+	}
+	chips.push(JSON.stringify({ size, fill, parts, edits: fits.map(([a, x]) => [a, hex(x)]), ...r,
+		...(radio && { board: radio.board, spi: radio.what === "spi-flash", rfoundry: radio.kind === "rfoundry" }) }));
+	const k = `${radio ? "backup" : "dump"} ${r.kind}${r.from ? ` ${r.from}` : ""}${r.cut ? " cut" : ""}`;
+	met[k] = (met[k] ?? 0) + 1;
+}
+const editsAt = (base) => Array.from({ length: rnd(30) }, edit).map(([a, x]) => [base + a, x]);
+const ours = ["chinese", "latin", "many", "settings", "stray", "blank", "noise"], stock = ["dm32", "uv380", "md380", null];
+const full = (base) => base + CODEPLUG_SPAN;
+for (const base of places) {
+	for (const o of ours) {
+		for (const s of base ? stock : [null]) await chip(full(base), 0xFF, [...(s ? [[0, s]] : []), [base, o]], []);
+	}
+	await chip(full(base) + 0x100000, 0xFF, [[base, "iddb"]], []);
+	await chip(full(base), 0xFF, [[base, "iddb"]], []);	// cut inside its ID database
+	await chip(full(base), 0, [], []);
+}
+for (const [x, y] of [["many", "stray"], ["stray", "many"], ["latin", "latin"]]) await chip(full(places.at(-1)), 0xFF, [[0, x], [places.at(-1), y]], []);
+for (let i = 0; i < 60; i++) {
+	const base = pick(places), s = pick(stock);
+	await chip(full(base) - (rnd(4) ? 0 : rnd(0x80000)), rnd(8) ? 0xFF : 0, [...(s && base ? [[0, s]] : []), [base, pick(ours)]], [...editsAt(base), ...editsAt(0)]);
+}
+for (const { id, codeplug: { base } } of radios) {
+	for (const what of ["spi-flash", "c7000-data", "c7000-data-start"]) {
+		for (const kind of ["rfoundry", "stock"]) {
+			const s = pick(stock);
+			await chip(full(base), 0xFF, [...(s && base ? [[0, s]] : []), [base, pick(ours)]], rnd(2) ? editsAt(base) : [], { board: id, what, kind });
+			if (rnd(3) === 0) await chip(full(0), 0xFF, [[0, pick(stock.slice(0, 3))]], [], { board: id, what, kind });
+		}
+	}
+}
+// a radio that the list doesn't have, a copy that is too short, and one of a radio with nothing in it
+await chip(full(places.at(-1)), 0xFF, [[places.at(-1), "latin"]], [], { board: "no-such-radio", what: "spi-flash", kind: "rfoundry" });
+await chip(TFTP_SIZE - 1, 0xFF, [[0, "latin"]], [], { board: "mduv380", what: "spi-flash", kind: "rfoundry" });
+await chip(full(0), 0xFF, [], [], { board: "mduv380", what: "spi-flash", kind: "rfoundry" });
+writeFileSync(`${out}/chips.jsonl`, chips.join("\n") + "\n");
+console.log(chips.length, "memories and backups", JSON.stringify(met));
+
+// One backup whole, packed as the web installer does, for the app to open
+globalThis.CompressionStream = packed;
+{
+	const { id, codeplug: { base } } = radios.find((r) => r.codeplug.base === places.at(-1)), data = new Uint8Array(full(base)).fill(0xFF);
+	data.set(bases.dm32);
+	data.set(bases.chinese, base);
+	const zip = await makeBundle({ radio: { board: id, name: "A made-up radio" }, firmware_now: { kind: "rfoundry" } }, [{ file: "spi-flash.bin", what: "spi-flash", addr: 0, data, complete: true }]);
+	const f = await openFile("backup.zip", zip, { radios });
+	writeFileSync(`${out}/backup.zip`, zip);
+	writeFileSync(`${out}/backup.sum`, String(sum(f.image.bytes)));
+}

@@ -14,9 +14,9 @@ the web editor's side.
 tools/webcompare/run-all.sh [PATH_TO_RADIOFOUNDRY_CHECKOUT]
 ```
 
-It needs Node 18 or newer, `cargo`, and a RadioFoundry checkout (the path is also read from `RFOUNDRY_DIR`, default
-`~/rfoundry`). Linux, macOS or WSL. It takes about a minute and prints how many tests were compared and whether they all
-passed. `WEBCOMPARE_OUT=DIR` keeps the generated files in `DIR` (otherwise a temporary folder, shown at the start).
+It needs Node 18 or newer, Python 3.11 or newer, `make`, `cargo`, and a RadioFoundry checkout (the path is also read from
+`RFOUNDRY_DIR`, default `~/rfoundry`). Linux, macOS or WSL. It takes a few minutes and prints how many tests were compared and
+whether they all passed. `WEBCOMPARE_OUT=DIR` keeps the generated files in `DIR` (otherwise a temporary folder, shown at the start).
 
 No radio, no radio image and no personal data are used. The starting image is made up by `make-base.mjs`, through the web
 editor's own model: 39 channels, 7 zones, 10 contacts and 2 RX lists.
@@ -35,7 +35,8 @@ editor's own model: 39 channels, 7 zones, 10 contacts and 2 RX lists.
 | `patch_js.mjs` | `RFCPS_PATCH_DIR` | patch blocks both ways: the web editor's LZ4 patches decode in Rust, and this editor's decode with the web editor's decoder (`gen`, the lz4_spec test, `check`) |
 | `tftp_js.mjs` | `RFCPS_TFTP_DIR` | `codeplug.bin` for USB network mode, without and with an ID database |
 | `decode_js.mjs` | `RFCPS_DECODE` | how it reads the bytes of a CSV file in UTF-8, GBK, Windows-1252 or cut in the middle of a character, with and without a byte order mark |
-| `detect_js.mjs` | `RFCPS_DETECT_DIR` | what it takes a file for when it is opened, and the image it opens: name fields, made-up codeplugs of every layout, random edits and cuts of them |
+| `radios.py` | `RFCPS_RADIOS` | RadioFoundry's radios and where each keeps its codeplug, from the checkout's `tools/boards.py` |
+| `detect_js.mjs` | `RFCPS_DETECT_DIR` | what it takes a file for when it is opened, and the image it opens: name fields, made-up codeplugs of every layout, random edits and cuts of them, copies of radios' memories, and radio backups |
 | `satellite_js.mjs` | `RFCPS_SAT_DIR` | FM satellites in the page Satellite TLE Update: its table, thousands of made-up bulletins with random damage (what it reads, what it refuses and why, the bytes for the radio), and every request it sends a radio of each version |
 | `csvzip_js.mjs` | `RFCPS_CSVZIP_DIR` | the `.zip` of all CSV tables: the web editor's for us to open, and ours opened by the web editor |
 | `order_js.mjs` | `RFCPS_ORDER_DIR` | whole images after Delete, Move up and down, Move to (a number in use and a free one, rows in the order shown) and Renumber, with bytes in the records that no field shows |

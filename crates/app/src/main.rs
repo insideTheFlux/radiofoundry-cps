@@ -21,6 +21,7 @@ mod outcome;
 mod report;
 mod satellites;
 mod aprs;
+mod backup;
 mod dtmf;
 mod sound;
 mod systems;
@@ -552,7 +553,7 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        self.pick(Choose::Open, |d| d.add_filter("Codeplug image", &["bin"]).pick_file().into_iter().collect());
+        self.pick(Choose::Open, |d| d.add_filter("Codeplug image or radio backup", &["bin", "zip"]).pick_file().into_iter().collect());
     }
 
     /// Opens a codeplug file. One that isn't a codeplug leaves everything as it was.
@@ -564,8 +565,8 @@ impl App {
                 self.notice = f.notice;
             }
             Err(e) => {
-                self.status = format!("{} was not opened.", path.display());
-                self.notice = Some(("Nothing was opened".into(), e.into()));
+                self.status = format!("Not opened: {}.", path.display());
+                self.notice = Some(("Nothing was opened".into(), e.lines().map(String::from).collect::<Vec<_>>().into()));
             }
         }
     }

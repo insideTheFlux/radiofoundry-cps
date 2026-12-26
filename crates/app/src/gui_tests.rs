@@ -215,7 +215,7 @@ fn a_problem_report_names_nobody() {
     assert!(h.query_by_label("Report…").is_none(), "only under a failure");
     click(&mut h, "Report a problem…");
     let t = report_text(&h);
-    for part in ["Saved [file].bin.", "[file].txt was not opened.", "status 7, reason 6", "The radio now holds this codeplug.", "from a file, or new; 1 channels"] {
+    for part in ["Saved [file].bin.", "Not opened: [file].txt.", "status 7, reason 6", "The radio now holds this codeplug.", "from a file, or new; 1 channels"] {
         assert!(t.contains(part), "{part}: {t}");
     }
     let mine = t.to_lowercase();
@@ -658,7 +658,8 @@ fn a_file_that_is_no_codeplug_leaves_the_open_one_alone() {
         h.state_mut().open_path(&dir.join(name));
         h.run();
         h.get_by_label("Nothing was opened");
-        h.get_by_label_contains(&format!("{name} is not a codeplug this editor can read."));
+        h.get_by_label(&format!("{name} is not a codeplug this editor can read."));
+        h.get_by_label("CSV, CHIRP and qdmr files go through Import.");
         click(&mut h, "OK");
         assert!(h.query_by_label("Nothing was opened").is_none());
         let d = h.state_mut().doc.as_mut().unwrap();
