@@ -70,6 +70,26 @@ fn welcome_screen_offers_the_first_steps() {
     assert!(h.state().doc.is_none());
 }
 
+/// A long path in the message used to run the Problems button under the theme buttons, where it couldn't be clicked.
+#[test]
+fn a_long_message_leaves_the_bottom_bars_buttons_in_reach() {
+    let path = format!("Opened /home/somebody/{}codeplug.bin.", "a folder with a long name/".repeat(12));
+    for (message, name) in [("Ready.", "short.bin"), (path.as_str(), "short.bin"), (path.as_str(), path.as_str())] {
+        let mut h = harness_with_doc();
+        h.state_mut().status = message.into();
+        h.state_mut().doc.as_mut().unwrap().source = name.replace('/', "-");
+        h.run();
+        let bar = |l: &str| h.get_all_by_label_contains(l).map(|n| n.rect()).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+        let (saved, problems, light, auto) = (bar("nsaved changes"), bar("warning(s)"), bar("Light"), bar("Auto"));
+        assert!(saved.right() < problems.left() && problems.right() < light.left(), "{message}: {problems:?} {light:?}");
+        assert!(auto.right() <= 1240.0 && saved.left() > 0.0);
+        let shown = h.state().show_problems;
+        h.get_by_label_contains("warning(s)").click();
+        h.run();
+        assert_ne!(h.state().show_problems, shown, "the Problems button takes its click");
+    }
+}
+
 #[test]
 fn with_no_port_nothing_can_be_written_or_saved() {
     let h = harness();

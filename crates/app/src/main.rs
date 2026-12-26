@@ -124,6 +124,9 @@ struct App {
 /// A read of the ID database that takes this many seconds or more is asked about, as in the web editor.
 const IDDB_ASK_SECS: u64 = 20;
 
+/// The room a file's name gets at most in the bottom bar.
+const BAR_NAME_WIDTH: f32 = 280.0;
+
 /// What replaces the open codeplug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Replace {
@@ -1246,32 +1249,42 @@ impl App {
         }
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(&self.status);
-                if let Some(d) = &mut self.doc {
+                let name = self.doc.as_ref().map_or_else(String::new, |d| {
+                    let name = std::path::Path::new(&d.source).file_name();
+                    name.map_or_else(|| d.source.clone(), |n| n.to_string_lossy().into_owned())
+                });
+                let unsaved = self.doc.as_mut().is_some_and(Doc::unsaved);
+                let saved = if unsaved { "Unsaved changes" } else { "No unsaved changes" };
+                let (e, w) = (
+                    problems::error_count(&self.problems),
+                    self.problems
+                        .iter()
+                        .filter(|p| p.level == Level::Warning)
+                        .count(),
+                );
+                let text = if e + w == 0 {
+                    "No problems".to_string()
+                } else {
+                    format!("{e} error(s), {w} warning(s)")
+                };
+                // The message gives way, not what stands after it: a long path is cut short (the pointer on it shows all)
+                let width = |t: &str| widgets::text_width(ui, t) + 2.0 * ui.spacing().item_spacing.x;
+                let name_width = width(&name).min(BAR_NAME_WIDTH);
+                let mut rest = width("Auto") + width("Dark") + width("Light") + 6.0 * ui.spacing().button_padding.x;
+                if self.doc.is_some() {
+                    rest += name_width + width(saved) + width(&text) + 4.0 * ui.spacing().button_padding.x;
+                }
+                let room = (ui.available_width() - rest).max(60.0);
+                widgets::cut_label(ui, &self.status, room);
+                if self.doc.is_some() {
                     ui.separator();
-                    ui.label(
-                        std::path::Path::new(&d.source)
-                            .file_name()
-                            .map_or_else(|| d.source.clone(), |n| n.to_string_lossy().into_owned()),
-                    );
-                    if d.unsaved() {
-                        ui.colored_label(theme::palette(ui).warn, "Unsaved changes");
-                    } else {
-                        ui.label(egui::RichText::new("No unsaved changes").color(theme::palette(ui).muted));
-                    }
-                    let (e, w) = (
-                        problems::error_count(&self.problems),
-                        self.problems
-                            .iter()
-                            .filter(|p| p.level == Level::Warning)
-                            .count(),
-                    );
+                    widgets::cut_label(ui, &name, name_width);
                     let p = theme::palette(ui);
-                    let text = if e + w == 0 {
-                        "No problems".to_string()
+                    if unsaved {
+                        ui.colored_label(p.warn, saved);
                     } else {
-                        format!("{e} error(s), {w} warning(s)")
-                    };
+                        ui.label(egui::RichText::new(saved).color(p.muted));
+                    }
                     let colour = if e > 0 {
                         p.bad
                     } else if w > 0 {
