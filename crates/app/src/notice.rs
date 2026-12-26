@@ -48,9 +48,13 @@ pub fn window(ctx: &egui::Context, id: &str) -> egui::Modal {
     egui::Modal::new(egui::Id::unique(id)).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(16.0))
 }
 
-/// "1 channel", "12 channels".
+/// "1 channel", "12 channels", "12 entries".
 pub fn many(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+    match one.strip_suffix("ry") {
+        _ if n == 1 => format!("1 {one}"),
+        Some(stem) => format!("{n} {stem}ries"),
+        None => format!("{n} {one}s"),
+    }
 }
 
 /// The title of a part, with a line under it.

@@ -6,6 +6,7 @@
 use crate::notice::many;
 use eframe::egui;
 use rfcps_core::image::SETTINGS_AREA;
+use rfcps_core::kv::{decode_sector, AreaState};
 use rfcps_core::records::Identity;
 use rfcps_core::{Codeplug, Image};
 use std::time::{Duration, Instant};
@@ -21,6 +22,22 @@ struct Snap {
     opened: Identity,
 }
 
+/// A codeplug as a copy of unsaved work keeps it: an image, and beside it what an image can't hold.
+pub struct Draft {
+    pub image: Image,
+    /// The settings area that was there, when the edits can't go into it. They are in an empty one then.
+    pub area: Option<Vec<u8>>,
+    /// The settings area the edits need, when it is longer than an image's.
+    pub long: Option<Vec<u8>>,
+}
+
+/// How an edited codeplug stands to its image, at one edit.
+struct Look {
+    generation: u64,
+    differs: bool,
+    left_out: Vec<String>,
+}
+
 pub struct Doc {
     pub source: String,
     pub base: Image,
@@ -34,7 +51,7 @@ pub struct Doc {
     /// The image last saved to a file (or written to the radio): what "unsaved changes" is measured against. The
     /// write to the radio is measured against `base` instead, so saving a file never switches the write off.
     saved: Image,
-    unsaved_at: Option<(u64, bool)>,
+    look: Option<Look>,
     /// Opened from a file and not yet written to a radio: the radio's own codeplug is unknown, so writing it is
     /// allowed even with no edits, and the write is measured against what the radio holds at that moment.
     pub from_file: bool,
@@ -69,7 +86,7 @@ impl Doc {
             generation: 0,
             dirty_at: None,
             saved: base_copy,
-            unsaved_at: None,
+            look: None,
             from_file: false,
             iddb_changed: false,
             synced,
@@ -184,7 +201,7 @@ impl Doc {
             s.cp.iddb.clone_from(&self.cp.iddb);
         }
         self.dirty_at = None;
-        self.unsaved_at = None;
+        self.look = None;
         self.generation += 1;
         true
     }
@@ -208,7 +225,40 @@ impl Doc {
 
     /// Whether the edits are not in a saved file (or the radio) yet.
     pub fn unsaved(&mut self) -> bool {
-        self.differs() || self.refused_by_area() || !self.cp.nameless().is_empty()
+        let at = self.look();
+        at.differs || !at.left_out.is_empty()
+    }
+
+    /// What a file of this codeplug doesn't have, because it can't: a sentence for each, with what to do. Such edits stay unsaved.
+    pub fn left_out(&mut self) -> Vec<String> {
+        self.look().left_out.clone()
+    }
+
+    /// Compares the codeplug with the image saved last, and with what its own image gives back (cached per edit).
+    fn look(&mut self) -> &Look {
+        if self.look.as_ref().is_none_or(|l| l.generation != self.generation) {
+            let image = self.encoded();
+            let differs = image.bytes() != self.saved.bytes();
+            self.look = Some(Look { generation: self.generation, differs, left_out: self.lacks(&image) });
+        }
+        self.look.as_ref().unwrap()
+    }
+
+    fn lacks(&self, image: &Image) -> Vec<String> {
+        let mut out = Vec::new();
+        let area = rfcps_core::problems::area_problems(&self.cp, &self.base);
+        let mut missing = self.cp.missing_in(&Codeplug::decode(image));
+        missing.retain(|m| area.is_empty() || !m.1.starts_with("system"));
+        if !missing.is_empty() {
+            let (total, list) = (missing.iter().map(|m| m.0).sum::<usize>(), missing.iter().map(|&(n, what)| many(n, what)).collect::<Vec<_>>());
+            out.push(format!("Not in the file: {}. Correct what the Problems list says about {} and save again.", list.join(", "), if total == 1 { "it" } else { "them" }));
+        }
+        if self.refused_by_area() {
+            out.push("Not in the file: systems, channel modes and other settings you added. This codeplug has a settings area from a newer RadioFoundry, which this editor can't change. A qdmr file (Export) can hold the systems and channel modes, without their keys.".into());
+        } else if !area.is_empty() {
+            out.push("Not in the file: your changes of systems, channel modes and other settings, because the settings area is full. Remove some and save again.".into());
+        }
+        out
     }
 
     /// Whether some edits belong in a settings area this editor can't change (`problems::area_refuses`).
@@ -216,49 +266,25 @@ impl Doc {
         rfcps_core::problems::area_refuses(&self.cp, &self.base)
     }
 
-    /// What a file of this codeplug doesn't have, because it can't: a sentence for each, with what to do. Such edits stay unsaved.
-    pub fn left_out(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let nameless = self.cp.nameless();
-        if !nameless.is_empty() {
-            let (one, list) = (nameless.iter().map(|n| n.0).sum::<usize>() == 1, nameless.iter().map(|&(n, what)| many(n, what)).collect::<Vec<_>>());
-            out.push(format!("{} without a name {} not in the file. Give {} a name and save again.", list.join(", "), if one { "is" } else { "are" }, if one { "it" } else { "each" }));
-        }
-        if self.refused_by_area() {
-            out.push("Systems, channel modes and other settings you added are not in the file: this codeplug has a settings area from a newer RadioFoundry, which this editor can't change. A qdmr file (Export) can hold the systems and channel modes, without their keys.".into());
-        }
-        out
-    }
-
-    /// Whether the image differs from the one saved last.
-    fn differs(&mut self) -> bool {
-        if let Some((g, d)) = self.unsaved_at {
-            if g == self.generation {
-                return d;
-            }
-        }
-        let d = self.encoded().bytes() != self.saved.bytes();
-        self.unsaved_at = Some((self.generation, d));
-        d
-    }
-
-    /// The codeplug for a draft, with what a file doesn't have (`left_out`). A record without a name gets one. Edits the settings
-    /// area can't take are written to an empty one, and the one that is there comes along, for `from_draft` to put back.
-    pub fn to_draft(&self) -> (Image, Option<Vec<u8>>) {
+    /// The codeplug for a draft, with what a file doesn't have (`left_out`). A record without a name gets one.
+    pub fn to_draft(&self) -> Draft {
         let cp = self.cp.named();
-        if !self.refused_by_area() {
-            return (cp.encode(&self.base), None);
-        }
         let mut base = self.base.clone();
-        let area = &mut base.bytes_mut()[SETTINGS_AREA.0..SETTINGS_AREA.1];
-        let was = area.to_vec();
-        area.fill(0xFF);
-        (cp.encode(&base), Some(was))
+        let area = self.refused_by_area().then(|| {
+            let area = &mut base.bytes_mut()[SETTINGS_AREA.0..SETTINGS_AREA.1];
+            let was = area.to_vec();
+            area.fill(0xFF);
+            was
+        });
+        Draft { image: cp.encode(&base), area, long: cp.long_area(&base) }
     }
 
-    pub fn from_draft(image: Image, area: Option<Vec<u8>>, source: String) -> Self {
-        let mut d = Self::from_file(image, source);
-        if let Some(area) = area.filter(|a| a.len() == SETTINGS_AREA.1 - SETTINGS_AREA.0) {
+    pub fn from_draft(draft: Draft, source: String) -> Self {
+        let mut d = Self::from_file(draft.image, source);
+        if let Some(long) = draft.long.map(|l| decode_sector(&l)).filter(|l| l.state == AreaState::Valid) {
+            d.cp = Codeplug::decode_with(&d.base, &long);
+        }
+        if let Some(area) = draft.area.filter(|a| a.len() == SETTINGS_AREA.1 - SETTINGS_AREA.0) {
             d.base.bytes_mut()[SETTINGS_AREA.0..SETTINGS_AREA.1].copy_from_slice(&area);
         }
         d.mark_unsaved();
@@ -268,7 +294,7 @@ impl Doc {
     /// For a codeplug restored from a draft: it is in no file and in no radio, whatever the edits after it.
     fn mark_unsaved(&mut self) {
         self.saved = Image::from_bytes(&[]);
-        self.unsaved_at = None;
+        self.look = None;
     }
 
     /// After the image was written to the radio: the edited image becomes the base, and counts as saved. `iddb`: the ID
@@ -282,7 +308,7 @@ impl Doc {
             self.iddb_changed = false;
         }
         self.dirty_at = None;
-        self.unsaved_at = None;
+        self.look = None;
         self.from_file = false;
     }
 
@@ -297,7 +323,7 @@ impl Doc {
     /// After the image was saved to a file. The radio still holds the old image, so the base stays as it is.
     pub fn mark_file_saved(&mut self) {
         self.saved = self.encoded();
-        self.unsaved_at = None;
+        self.look = None;
     }
 }
 

@@ -9,7 +9,8 @@
 //! and a draft whose lock is free belongs to a program that is gone. The copy is the whole codeplug with its secret keys, as
 //! the backups are, so only the person's own account may read it.
 
-use crate::doc::Doc;
+use crate::doc::{Doc, Draft};
+use crate::notice::many;
 use eframe::egui;
 use rfcps_core::Image;
 use std::fs::{File, OpenOptions};
@@ -159,10 +160,10 @@ impl Drafts {
             return Ok(());
         }
         let cp = &doc.cp;
-        let what = format!("{} channels, {} zones, {} contacts", cp.channels.len(), cp.zones.len(), cp.contacts.len());
-        let (image, area) = doc.to_draft();
+        let what = format!("{}, {}, {}", many(cp.channels.len(), "channel"), many(cp.zones.len(), "zone"), many(cp.contacts.len(), "contact"));
+        let Draft { image, area, long } = doc.to_draft();
         // with what the edits of the radio's name and IDs are counted from: they count after a restart too
-        let head = serde_json::json!({ "source": doc.source, "what": what, "at": now(), "opened": doc.opened.to_bytes(), "area": area }).to_string();
+        let head = serde_json::json!({ "source": doc.source, "what": what, "at": now(), "opened": doc.opened.to_bytes(), "area": area, "long": long }).to_string();
         let mut data = MAGIC.to_vec();
         data.extend_from_slice(&(head.len() as u32).to_le_bytes());
         data.extend_from_slice(head.as_bytes());
@@ -201,7 +202,7 @@ impl Found {
         let data = read(&self.path).ok_or_else(gone)?;
         let (head, image) = parse(&data).ok_or_else(gone)?;
         let bytes = |key: &str| -> Option<Vec<u8>> { head[key].as_array()?.iter().map(|x| x.as_u64()?.try_into().ok()).collect() };
-        let mut d = Doc::from_draft(Image::from_bytes(image), bytes("area"), self.source.clone());
+        let mut d = Doc::from_draft(Draft { image: Image::from_bytes(image), area: bytes("area"), long: bytes("long") }, self.source.clone());
         // a draft of an older version doesn't have it
         d.opened = bytes("opened").and_then(|b| rfcps_core::records::Identity::from_bytes(&b)).unwrap_or(d.opened);
         Ok(d)
@@ -233,6 +234,7 @@ fn ago(secs: u64) -> String {
 mod tests {
     use super::*;
     use rfcps_core::records::Channel;
+    use rfcps_core::Codeplug;
 
     pub fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rfcps-drafts-{name}-{}", std::process::id()));
@@ -289,7 +291,7 @@ mod tests {
         drop(a);
         let mut found = b.found();
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].source.as_str(), found[0].what.as_str()), ("club.bin", "1 channels, 0 zones, 0 contacts"));
+        assert_eq!((found[0].source.as_str(), found[0].what.as_str()), ("club.bin", "1 channel, 0 zones, 0 contacts"));
         assert_eq!(found[0].age(), "just now");
         // and a third doesn't offer what the second is offering
         assert!(Drafts::open(dir.clone()).unwrap().found().is_empty());
@@ -302,6 +304,42 @@ mod tests {
         assert!(b.found().is_empty());
         drop(b);
         assert!(files(&dir).is_empty(), "nothing is left behind");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// More systems than the settings area holds: a file has none of that edit, a restart keeps it.
+    #[test]
+    fn settings_too_many_for_a_file_are_restored() {
+        use rfcps_core::systems::{EntryBody, SysEntry, System, SYSTEM_P25_TRUNK};
+        let dir = dir("long");
+        let mut a = Drafts::open(dir.clone()).unwrap();
+        let mut doc = edited("Alpha");
+        let before = doc.cp.clone();
+        for n in 1..=3 {
+            let mut s = System::new(SYSTEM_P25_TRUNK, &format!("Sys {n}"));
+            s.number = n;
+            for k in 0..80u8 {
+                let body = EntryBody::P25Control { iden: 1, chan_no: u16::from(k), rx_hz: 851_000_000, tx_hz: 0 };
+                s.entries.push(SysEntry { cls: 0, group: 0, control: k == 0, flags: 0, body, raw: Vec::new() });
+            }
+            doc.cp.systems.push(s);
+        }
+        doc.note(before, None);
+        assert!(Codeplug::decode(&doc.encoded()).systems.is_empty());
+        assert!(doc.left_out()[0].contains("the settings area is full"), "{:?}", doc.left_out());
+        a.keep(&mut doc, 1).unwrap();
+        drop(a);
+        let mut back = Drafts::open(dir.clone()).unwrap().found()[0].restore().unwrap();
+        let sizes = |d: &Doc| d.cp.systems.iter().map(|s| (s.name.clone(), s.number, s.entries.len())).collect::<Vec<_>>();
+        assert_eq!((sizes(&back), back.cp.channels.len()), (sizes(&doc), 1));
+        assert!(back.unsaved() && !back.left_out().is_empty());
+        // with two of them gone it fits, and a file has the third
+        let before = back.cp.clone();
+        back.cp.systems.truncate(1);
+        back.cp.systems[0].entries.truncate(20);
+        back.note(before, None);
+        assert!(back.left_out().is_empty());
+        assert_eq!(Codeplug::decode(&back.encoded()).systems[0].entries.len(), 20);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -40,6 +40,11 @@ fn channel_used(b: &[u8], n: usize) -> bool {
 
 impl Codeplug {
     pub fn decode(image: &Image) -> Self {
+        Self::decode_with(image, &crate::kv::decode_area(image.bytes()))
+    }
+
+    /// With the settings area `area` in place of the image's own: one that is longer, say (`long_area`).
+    pub fn decode_with(image: &Image, area: &crate::kv::Area) -> Self {
         let b = image.bytes();
         let mut contacts = Vec::new();
         for n in 1..=MAX_CONTACTS {
@@ -103,12 +108,7 @@ impl Codeplug {
         }
         let vfo = [0, 1].map(|i| decode_channel(0, &b[VFO[i]..VFO[i] + CH_SIZE]));
         // The modes: the settings area's tags onto the channels, and the kinds' radio-wide records.
-        let area = crate::kv::decode_area(b);
-        let entries = if area.state == crate::kv::AreaState::Valid {
-            crate::kv::dedupe(&area.entries)
-        } else {
-            Vec::new()
-        };
+        let entries = crate::kv::dedupe(&area.entries);
         crate::modes::decode_tags(&mut channels, &entries);
         let mode_settings = crate::modes::decode_settings(&entries);
         let names: std::collections::HashMap<u16, String> =
@@ -121,13 +121,30 @@ impl Codeplug {
             systems,
             orphan_entries,
             iddb: crate::iddb::read_header(b),
-            general: decode_general(b),
+            general: General { keys: crate::kv::keys_of(area), ..decode_general(b) },
             channels,
             vfo,
             zones,
             contacts,
             rx_lists,
         }
+    }
+
+    /// The settings area this codeplug needs over `base`, when it is more than an image holds (`encode` then writes none of it):
+    /// as `kv::encode_any` makes it, for `decode_with`. `None` when it fits, when `base` has an area this editor can't change,
+    /// and when it is too much for that too.
+    pub fn long_area(&self, base: &Image) -> Option<Vec<u8>> {
+        use crate::{kv, modes, systems};
+        if self.settings_area_fits(base) {
+            return None;
+        }
+        let entries = kv::with_keys(&kv::decode_area(base.bytes()), &self.general.keys);
+        let mut systems = self.systems.clone();
+        systems::number_systems(&mut systems);
+        let m = modes::ModesIn { channels: &self.channels, settings: &self.mode_settings, systems: &systems, orphans: &self.orphan_entries };
+        let mut all = modes::mode_entries(&m, &entries, || modes::channel_names(base.bytes()));
+        all.retain(|e| e.key != systems::OVERFLOW_KEY);
+        kv::encode_any(&all, None).ok()
     }
 
     /// Whether the keys, modes and systems fit the settings area of `base` (4 KB, shared with every other key). An
@@ -154,19 +171,25 @@ impl Codeplug {
         keys_ok && modes_ok
     }
 
-    /// How many zones, contacts, DTMF contacts and APRS configurations have no name, and of what. An image can't hold them: the
-    /// first letter of the name says that the record is in use. (A channel, an RX group list and a system have their own mark.)
-    pub fn nameless(&self) -> Vec<(usize, &'static str)> {
+    /// How many records of this codeplug `stored`, which was read from its image, doesn't have, and of what. An image can't hold
+    /// every record: a contact needs a DMR ID, a channel frequencies below 1000 MHz, and of a zone, a contact, a DTMF contact
+    /// and an APRS configuration the first letter of the name says that it is there. And each table has its limit.
+    pub fn missing_in(&self, stored: &Self) -> Vec<(usize, &'static str)> {
+        let entries = |cp: &Self| cp.systems.iter().map(|s| s.entries.len()).sum::<usize>();
         let all = [
-            (self.zones.iter().filter(|z| z.name.is_empty()).count(), "zone"),
-            (self.contacts.iter().filter(|c| c.name.is_empty()).count(), "contact"),
-            (self.dtmf_contacts.iter().filter(|d| d.name.is_empty()).count(), "DTMF contact"),
-            (self.aprs.iter().filter(|a| a.name.is_empty()).count(), "APRS configuration"),
+            (self.channels.len(), stored.channels.len(), "channel"),
+            (self.zones.len(), stored.zones.len(), "zone"),
+            (self.contacts.len(), stored.contacts.len(), "contact"),
+            (self.rx_lists.len(), stored.rx_lists.len(), "RX group list"),
+            (self.dtmf_contacts.len(), stored.dtmf_contacts.len(), "DTMF contact"),
+            (self.aprs.len(), stored.aprs.len(), "APRS configuration"),
+            (self.systems.len(), stored.systems.len(), "system"),
+            (entries(self), entries(stored), "system entry"),
         ];
-        all.into_iter().filter(|n| n.0 > 0).collect()
+        all.into_iter().filter(|(have, there, _)| have > there).map(|(have, there, what)| (have - there, what)).collect()
     }
 
-    /// The codeplug with a name for each of those, the one a new record gets, so that an image holds it.
+    /// The codeplug with a name for each record that can't be stored without one, the name a new one gets.
     pub fn named(&self) -> Self {
         let mut cp = self.clone();
         let give = |name: &mut String, what: &str, n: usize| {
@@ -695,6 +718,105 @@ mod tests {
         assert_eq!(back.channel(2).unwrap().name, "Five");
         assert_eq!(back.channel(5).unwrap().name, "Two");
         assert_eq!(back.zones[0].channels, [5, 2]);
+    }
+
+    /// What an image can't hold isn't in it under another frequency or ID, is counted, and has an error in the problems list.
+    #[test]
+    fn what_an_image_cannot_hold_is_counted_and_has_a_problem() {
+        use crate::problems::{validate, Level, Table};
+        let good = {
+            let mut cp = Codeplug::decode(&Image::blank());
+            let mut c = Channel::new(1, 146_520_000, 146_520_000);
+            c.name = "Good".into();
+            cp.channels.push(c);
+            cp.zones.push(Zone { slot: 0, name: "Z".into(), channels: vec![1], last: 0 });
+            cp.contacts.push(Contact { number: 1, name: "TG 9".into(), id: 9, call_type: CallType::Group, timeslot: 0 });
+            cp.dtmf_contacts.push(DtmfContact { number: 1, name: "Gate".into(), code: "1".into() });
+            cp.aprs.push(Aprs::new(1, "Car"));
+            cp
+        };
+        let stored = |cp: &Codeplug| Codeplug::decode(&cp.encode(&Image::blank()));
+        assert!(good.missing_in(&stored(&good)).is_empty());
+        type Edit = fn(&mut Codeplug);
+        let cases: [(&str, Table, Edit); 9] = [
+            ("channel", Table::Channels, |cp| cp.channels.push(Channel::new(2, 1_296_000_000, 146_520_000))),
+            ("channel", Table::Channels, |cp| cp.channels.push(Channel::new(2, 446_000_000, 10_489_550_000))),
+            ("channel", Table::Channels, |cp| cp.channels.push(Channel::new(2, 1, 1))),
+            ("channel", Table::Channels, |cp| cp.channels.push(Channel::new(2, 0, u64::MAX))),
+            ("zone", Table::Zones, |cp| cp.zones[0].name.clear()),
+            ("contact", Table::Contacts, |cp| cp.contacts[0].name.clear()),
+            ("contact", Table::Contacts, |cp| cp.contacts[0].id = 0),
+            ("contact", Table::Contacts, |cp| cp.contacts[0].id = 16_777_216),
+            ("APRS configuration", Table::Aprs, |cp| cp.aprs[0].name.clear()),
+        ];
+        for (i, (what, table, edit)) in cases.into_iter().enumerate() {
+            let mut cp = good.clone();
+            edit(&mut cp);
+            let there = stored(&cp);
+            assert_eq!(cp.missing_in(&there), [(1, what)], "case {i}");
+            assert!(there.channels.iter().all(|c| c.rx_hz == 146_520_000), "case {i}");
+            assert!(validate(&cp, None).iter().any(|p| (p.level, p.table) == (Level::Error, table)), "case {i}");
+        }
+        // more sites than the settings area has numbers for, though all of them would fit
+        use crate::systems::{EntryBody, SysEntry, System, SYSTEM_P25_TRUNK};
+        let mut cp = good.clone();
+        let mut s = System::new(SYSTEM_P25_TRUNK, "Net");
+        let site = |i: u16| EntryBody::P25Site { rfss: Some((i >> 8) as u8), site: Some(i as u8) };
+        s.entries = (0..300).map(|i| SysEntry { cls: 1, group: 0, control: false, flags: 0, body: site(i), raw: Vec::new() }).collect();
+        cp.systems.push(s);
+        assert!(cp.settings_area_fits(&Image::blank()));
+        assert_eq!(cp.missing_in(&stored(&cp)), [(44, "system entry")]);
+        assert!(validate(&cp, None).iter().any(|p| (p.level, p.table) == (Level::Error, Table::Systems)));
+        // the record in use beside one that isn't there makes sense: the file opens again
+        let mut cp = good.clone();
+        cp.channels.push(Channel::new(2, 1_296_000_000, 1_296_000_000));
+        assert_eq!(crate::detect::classify(cp.encode(&Image::blank()).bytes()), crate::detect::classify(good.encode(&Image::blank()).bytes()));
+    }
+
+    /// More systems than the settings area holds: an image has none of the edit, a copy of unsaved work has all of it.
+    #[test]
+    fn a_settings_area_that_is_too_long_reads_back_whole() {
+        use crate::kv;
+        use crate::systems::{EntryBody, SysEntry, System, SYSTEM_P25_TRUNK};
+        let mut cp = Codeplug::decode(&Image::blank());
+        let mut c = Channel::new(1, 146_520_000, 146_520_000);
+        c.name = "P25".into();
+        crate::modes::set_kind(&mut c, crate::modes::KIND_P25, Mode::Dmr, &[]);
+        cp.channels.push(c);
+        cp.general.keys.ars_server = Some(200);
+        cp.systems.push(System::new(SYSTEM_P25_TRUNK, "Small"));
+        crate::systems::number_systems(&mut cp.systems);
+        let base = cp.encode(&Image::blank());
+        assert!(cp.long_area(&Image::blank()).is_none() && cp.long_area(&base).is_none(), "it fits");
+        for i in 0..3u16 {
+            let mut s = System::new(SYSTEM_P25_TRUNK, &format!("Sys {i}"));
+            s.number = i + 2;
+            for k in 0..80u8 {
+                let body = EntryBody::P25Control { iden: 1, chan_no: u16::from(k), rx_hz: 851_000_000 + 12_500 * u32::from(k), tx_hz: 0 };
+                s.entries.push(SysEntry { cls: 0, group: 0, control: k == 0, flags: 0, body, raw: Vec::new() });
+            }
+            cp.systems.push(s);
+        }
+        cp.general.keys.ip_gateway = Some(77);
+        for base in [&base, &Image::blank()] {
+            let img = cp.encode(base);
+            assert_ne!(Codeplug::decode(&img).systems.len(), 4);
+            let long = cp.long_area(base).unwrap();
+            assert!(long.len() > kv::KV_SIZE);
+            let area = kv::decode_sector(&long);
+            let back = Codeplug::decode_with(&img, &area);
+            let bare = |cp: &Codeplug| {
+                let mut cp = cp.clone();
+                for s in &mut cp.systems {
+                    s.raw.clear();
+                    s.entries.iter_mut().for_each(|e| e.raw.clear());
+                }
+                (cp.systems, cp.general.keys, cp.channels.iter().map(|c| c.tagged.is_some()).collect::<Vec<_>>())
+            };
+            assert_eq!(bare(&back), bare(&cp));
+            // cut short, or damaged: nothing is read from it
+            assert_eq!(kv::decode_sector(&long[..long.len() - 1]).state, kv::AreaState::Bad);
+        }
     }
 
     /// Bytes no field covers: a record's spare one, a zone's last used channel, and the parameters of a mode this program
