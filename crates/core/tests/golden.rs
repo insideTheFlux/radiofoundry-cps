@@ -366,7 +366,7 @@ fn text_in_any_encoding_is_read_as_in_the_web_editor() {
 
 /// A file is taken for what the web editor takes it for, and gives the same image, byte for byte (`RFCPS_DETECT_DIR`,
 /// `detect_js.mjs`): name fields one by one, then whole files with random edits and cuts. One difference is meant: a
-/// codeplug the web editor refuses only because of records without a name opens here.
+/// codeplug the web editor refuses only because of names, missing or in letters the radio doesn't know, opens here.
 #[test]
 fn a_file_is_recognized_as_in_the_web_editor() {
     use rfcps_core::detect::{self, Layout, Name, Opened, Refused};
@@ -387,7 +387,7 @@ fn a_file_is_recognized_as_in_the_web_editor() {
         names += 1;
     }
     let mut files = std::collections::HashMap::new();
-    let (mut cases, mut unnamed) = (0, 0);
+    let (mut cases, mut by_names) = (0, 0);
     for line in std::fs::read_to_string(format!("{dir}/cases.jsonl")).unwrap().lines() {
         let c: serde_json::Value = serde_json::from_str(line).unwrap();
         let base = c["base"].as_str().unwrap();
@@ -416,7 +416,7 @@ fn a_file_is_recognized_as_in_the_web_editor() {
                 // but for the radio's own settings, which stay behind
                 let at = |i: usize| if (0x11000..0x1B000).contains(&i) { 0xFF } else { b[i] };
                 assert!((0..b.len().min(image.len())).all(|i| image.bytes()[i] == at(i)), "{what}");
-                unnamed += 1;
+                by_names += 1;
             }
             Ok(Opened::Codeplug { image, .. }) => assert_eq!(("image", u64::from(sum(image.bytes()))), (kind, at), "{what}"),
             Ok(Opened::Converted(image, ..)) => assert_eq!(("converted", u64::from(sum(image.bytes()))), (kind, at), "{what}"),
@@ -429,7 +429,7 @@ fn a_file_is_recognized_as_in_the_web_editor() {
         cases += 1;
     }
     assert!(names > 10_000 && cases > 500, "{names} names, {cases} files");
-    eprintln!("{names} names and {cases} files recognized as in the web editor ({unnamed} opened here in spite of unnamed records)");
+    eprintln!("{names} names and {cases} files recognized as in the web editor ({by_names} opened here in spite of their names)");
 }
 
 fn unhex(h: &str) -> Vec<u8> {
@@ -490,7 +490,7 @@ fn a_memory_or_a_backup_opens_as_in_the_web_editor() {
             None => detect::open(&b),
         };
         let what = &line[..line.len().min(400)];
-        // not refused here for records without a name, which this editor saves
+        // not refused here for its names: this editor saves records without one, and backs up a radio whatever they are
         let w = if matches!(got, Ok(Opened::Codeplug { .. })) && !c["named"].is_null() { &c["named"] } else { &c };
         let (kind, want) = (w["kind"].as_str().unwrap(), w["sum"].as_u64().unwrap() as u32);
         match got {
@@ -510,7 +510,7 @@ fn a_memory_or_a_backup_opens_as_in_the_web_editor() {
             // one with records that make no sense, or a file too short to be a codeplug
             Err(e) => assert!(e == Refused::Unknown && kind == if b.len() < 0xAEE60 && backup.is_none() { "unknown_file" } else { "foreign" }, "{e:?} {what}"),
         }
-        *seen.entry((backup.is_some(), if w == &c { kind.to_string() } else { "image, with unnamed records".into() })).or_insert(0) += 1;
+        *seen.entry((backup.is_some(), if w == &c { kind.to_string() } else { "image, in spite of its names".into() })).or_insert(0) += 1;
     }
     assert!(seen.len() >= 8, "{seen:?}");
     eprintln!("{} radios, and memories and backups opened as in the web editor: {seen:?}", RADIOS.len());

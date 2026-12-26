@@ -10,9 +10,9 @@
 // OUT_DIR/NAME.bin     the files the cases start from
 // OUT_DIR/cases.jsonl  one case a line: {base, len, edits: [[offset, hex]], layout, good, bad, kind, sum, named}. kind is
 //                      what openFile returns, sum a checksum of the image it opens, named the layout once every record
-//                      in use has a name
+//                      in use has a name the firmware takes
 // OUT_DIR/chips.jsonl  one memory a line: {size, fill, parts: [[offset, NAME]], edits, kind, from, sum, cut} and, for a backup,
-//                      board, spi and rfoundry. named: kind and sum if the codeplug isn't refused for records without a name
+//                      board, spi and rfoundry. named: kind and sum if the codeplug isn't refused for its records' names
 // OUT_DIR/backup.zip   a backup as the web installer makes it, and backup.sum its image's checksum
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const R = process.env.RFOUNDRY_DIR || process.env.HOME + "/rfoundry";
@@ -146,12 +146,21 @@ function edit() {
 	return [at[0], Uint8Array.from(at[1])];
 }
 
-// The same file with a name in every record that lacks only that
+// The same file with a plain name in every record that has none, or one in other letters: anything without a control character up
+// to its end
 function named(b) {
 	const c = b.slice(), is = (a, len, v) => c.subarray(a, a + len).every((x) => v.includes(x));
-	const fill = (a, used) => { if (used && is(a, 16, [0x00, 0xFF])) c[a] = 0x58; };
+	const text = (a, len) => {
+		for (const x of c.subarray(a, a + len)) {
+			if (x === 0x00 || x === 0xFF) break;
+			if (x < 0x20 || x === 0x7F) return false;
+		}
+		return true;
+	};
+	const fill = (a, used, len = 16) => { if (used && text(a, len)) c.set([0x58, ...Array(len - 1).fill(0)], a); };
 	const written = (a, len) => !is(a, len, [0xFF]);
 	const bit = (a, k) => c[a + (k >> 3)] & (1 << (k & 7));
+	fill(Q.GENERAL, true, 8);
 	for (let n = 0; n < 1024; n++) {
 		const a = Q.channelAddr(n + 1);
 		fill(a, bit(Q.bankBitmap(n >> 7), n & 127) && written(a, Q.CH_SIZE) && Q.decodeChannel(c.subarray(a, a + Q.CH_SIZE)));
@@ -229,7 +238,7 @@ async function chip(size, fill, parts, edits, radio = null) {
 	const fits = edits.filter(([a, x]) => a + x.length <= size);
 	for (const [a, x] of fits) b.set(x, a);
 	const r = await opened(b, radio), base = parts.at(-1)?.[0] ?? 0;
-	// the same with a name in every record that lacks only that: this editor opens the codeplug then, as it is
+	// the same with plain names: this editor opens the codeplug then, as it is
 	const c = b.slice();
 	c.set(named(b.subarray(base, base + CODEPLUG_SPAN)), base);
 	const n = await opened(c, radio);

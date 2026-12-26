@@ -69,13 +69,14 @@ a mode this editor doesn't know, a zone's last used channel). So is sorting by a
 place while it is edited, the order Move to takes the rows in, and the codeplug's own order, which sorting leaves alone.
 
 What a file is when it is opened is covered in `detect.rs`: the firmware's rule for names, every layout, a radio put back on
-its original firmware, a file cut anywhere, a dump cut to its codeplug, and a codeplug saved with unnamed channels, which
-the web editor refuses and this one opens. So is a copy of a radio's memory, for every radio at the place where it keeps its
-codeplug: with its stock codeplug still at the start, with a second codeplug, with settings only, and with nothing in it. A
-radio's backup is covered in `backup.rs` (its copies, a folder in the `.zip`, a missing or a damaged part) and `exchange.rs`.
-`detect_js.mjs` compares the answers and the opened images with the web editor's on 20,000 names, 800 files, and 230 memories
-and backups. Through the app: a file that is no codeplug leaves the open one alone, a stock codeplug opens converted, and an
-empty one says so.
+its original firmware, a file cut anywhere, a dump cut to its codeplug, and a codeplug saved with unnamed channels or with
+names in letters the radio doesn't know, which the web editor refuses and this one opens (on 2026-12-26 that took no other
+file of a computer for a codeplug: 61,000 programs, libraries, firmware images and documents). So is a copy of a radio's
+memory, for every radio at the place where it keeps its codeplug: with its stock codeplug still at the start, with a second
+codeplug, with settings only, and with nothing in it. A radio's backup is covered in `backup.rs` (its copies, a folder in
+the `.zip`, a missing or a damaged part) and `exchange.rs`. `detect_js.mjs` compares the answers and the opened images with
+the web editor's on 20,000 names, 800 files, and 230 memories and backups. Through the app: a file that is no codeplug
+leaves the open one alone, a stock codeplug opens converted, and an empty one says so.
 
 A write that keeps the radio's own name, IDs and boot text is covered in `records.rs`, `doc.rs` and `writeflow.rs`: what was
 edited since the codeplug was opened or last written goes out as edited, also after a restart, an edit undone does not
