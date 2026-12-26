@@ -125,7 +125,9 @@ asks before it carries a secret key (a GUI test; the file dialog itself is not d
 for a made-up key in every place one can hide: behind the settings area's entries, in an area that can't be read, and in the
 radio's own settings in a dump of its memory. What else a file leaves out (`unused.rs`) is tested place by place, and on random
 images: the codeplug reads the same before and after, and a second time finds nothing. `saved_js.mjs` compares the files, with
-the keys and without, with the web editor's byte for byte.
+the keys and without, with the web editor's byte for byte. Edits that no file can hold (a zone or a contact without a name, a
+system beside a settings area of a later version) are followed through the window: said when the codeplug is saved, still
+unsaved, and there again after a restart.
 
 `crates/link/examples/sigtone_test.rs` is a write test of the three signaling tone records (steps `show`, `apply`, `defaults`, `remove`; the tones sound on the speaker only, nothing goes on air). On a DM-32UV (2026-11-22) the radio's Settings > Signaling tones menu showed the written values, and after `defaults` and `remove` the whole codeplug, settings area included, was identical to before.
 

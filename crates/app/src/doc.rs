@@ -3,7 +3,9 @@
 
 //! The open codeplug: the image it came from, the decoded model being edited, and the undo history.
 
+use crate::notice::many;
 use eframe::egui;
+use rfcps_core::image::SETTINGS_AREA;
 use rfcps_core::records::Identity;
 use rfcps_core::{Codeplug, Image};
 use std::time::{Duration, Instant};
@@ -201,6 +203,30 @@ impl Doc {
 
     /// Whether the edits are not in a saved file (or the radio) yet.
     pub fn unsaved(&mut self) -> bool {
+        self.differs() || self.refused_by_area() || !self.cp.nameless().is_empty()
+    }
+
+    /// Whether some edits belong in a settings area this editor can't change (`problems::area_refuses`).
+    fn refused_by_area(&self) -> bool {
+        rfcps_core::problems::area_refuses(&self.cp, &self.base)
+    }
+
+    /// What a file of this codeplug doesn't have, because it can't: a sentence for each, with what to do. Such edits stay unsaved.
+    pub fn left_out(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let nameless = self.cp.nameless();
+        if !nameless.is_empty() {
+            let (one, list) = (nameless.iter().map(|n| n.0).sum::<usize>() == 1, nameless.iter().map(|&(n, what)| many(n, what)).collect::<Vec<_>>());
+            out.push(format!("{} without a name {} not in the file. Give {} a name and save again.", list.join(", "), if one { "is" } else { "are" }, if one { "it" } else { "each" }));
+        }
+        if self.refused_by_area() {
+            out.push("Systems, channel modes and other settings you added are not in the file: this codeplug has a settings area from a newer RadioFoundry, which this editor can't change. A qdmr file (Export) can hold the systems and channel modes, without their keys.".into());
+        }
+        out
+    }
+
+    /// Whether the image differs from the one saved last.
+    fn differs(&mut self) -> bool {
         if let Some((g, d)) = self.unsaved_at {
             if g == self.generation {
                 return d;
@@ -211,8 +237,31 @@ impl Doc {
         d
     }
 
+    /// The codeplug for a draft, with what a file doesn't have (`left_out`). A record without a name gets one. Edits the settings
+    /// area can't take are written to an empty one, and the one that is there comes along, for `from_draft` to put back.
+    pub fn to_draft(&self) -> (Image, Option<Vec<u8>>) {
+        let cp = self.cp.named();
+        if !self.refused_by_area() {
+            return (cp.encode(&self.base), None);
+        }
+        let mut base = self.base.clone();
+        let area = &mut base.bytes_mut()[SETTINGS_AREA.0..SETTINGS_AREA.1];
+        let was = area.to_vec();
+        area.fill(0xFF);
+        (cp.encode(&base), Some(was))
+    }
+
+    pub fn from_draft(image: Image, area: Option<Vec<u8>>, source: String) -> Self {
+        let mut d = Self::from_file(image, source);
+        if let Some(area) = area.filter(|a| a.len() == SETTINGS_AREA.1 - SETTINGS_AREA.0) {
+            d.base.bytes_mut()[SETTINGS_AREA.0..SETTINGS_AREA.1].copy_from_slice(&area);
+        }
+        d.mark_unsaved();
+        d
+    }
+
     /// For a codeplug restored from a draft: it is in no file and in no radio, whatever the edits after it.
-    pub fn mark_unsaved(&mut self) {
+    fn mark_unsaved(&mut self) {
         self.saved = Image::from_bytes(&[]);
         self.unsaved_at = None;
     }

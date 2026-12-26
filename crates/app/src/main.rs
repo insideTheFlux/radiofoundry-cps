@@ -527,7 +527,10 @@ impl App {
             Choose::ExportTftp(keys) => {
                 let end = self.radio_facts.end.unwrap_or(usize::MAX);
                 let Some(doc) = &self.doc else { return };
-                let r = exchange::export_tftp_file(&doc.encoded(), keys, end, &first);
+                let r = exchange::export_tftp_file(&doc.encoded(), keys, end, &first).map(|mut told| {
+                    told.lines.splice(1..1, doc.left_out());
+                    told
+                });
                 self.finish_export("Export for USB network", r);
             }
             Choose::ImportChirp => self.run_import("Import CHIRP file", "CHIRP import", |cp| exchange::import_chirp_file(cp, &first)),
@@ -622,6 +625,12 @@ impl App {
                         d.mark_file_saved();
                     }
                     self.status = format!("Saved {}{without}.", path.display());
+                    let mut told = d.left_out();
+                    if !told.is_empty() {
+                        self.status = format!("Saved {} without some of your changes.", path.display());
+                        told.push("The codeplug still counts as unsaved.".into());
+                        self.notice = Some(("Saved without some of your changes".into(), told.into()));
+                    }
                 }
                 Err(e) => {
                     self.status = "Nothing was saved.".into();

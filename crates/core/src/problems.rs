@@ -715,19 +715,25 @@ pub fn radio_problems(cp: &Codeplug, features: Option<&[String]>) -> Vec<Problem
     out
 }
 
+/// Whether the codeplug has something for the settings area: systems, channel modes or keys.
+fn uses_area(cp: &Codeplug) -> bool {
+    !cp.systems.is_empty()
+        || cp.channels.iter().any(|c| c.tagged.is_some())
+        || cp.mode_settings != crate::modes::ModeSettings::default()
+        || cp.general.keys != crate::kv::Keys::default()
+}
+
+/// Whether some of it can't be stored: the area of `base` is of a version this editor doesn't know. It reads as empty and is
+/// never written, so what the codeplug has was set here, and is in no file and no radio.
+pub fn area_refuses(cp: &Codeplug, base: &crate::Image) -> bool {
+    uses_area(cp) && crate::kv::decode_area(base.bytes()).state == crate::kv::AreaState::Newer
+}
+
 /// Problems of the settings area (channel-modes.md 8): the radio's area is of a version this editor doesn't know, so
 /// modes and systems set here are not written, or what is to be written is more than the 4 KB area holds.
 pub fn area_problems(cp: &Codeplug, base: &crate::Image) -> Vec<Problem> {
-    use crate::kv::{self, AreaState};
     let mut out = Vec::new();
-    let any = !cp.systems.is_empty()
-        || cp.channels.iter().any(|c| c.tagged.is_some())
-        || cp.mode_settings != crate::modes::ModeSettings::default()
-        || cp.general.keys != kv::Keys::default();
-    if !any {
-        return out;
-    }
-    if kv::decode_area(base.bytes()).state == AreaState::Newer {
+    if area_refuses(cp, base) {
         out.push(Problem {
             level: Level::Warning,
             table: Table::General,
@@ -735,7 +741,7 @@ pub fn area_problems(cp: &Codeplug, base: &crate::Image) -> Vec<Problem> {
             item: String::new(),
             message: "The settings area is from a newer version of RadioFoundry: modes, systems and keys set here are not written.".into(),
         });
-    } else if !cp.settings_area_fits(base) {
+    } else if uses_area(cp) && !cp.settings_area_fits(base) {
         out.push(Problem {
             level: Level::Error,
             table: Table::Systems,
@@ -1004,6 +1010,7 @@ mod tests {
         newer.bytes_mut()[crate::kv::KV_ADDR + 4] = 2;
         let p = area_problems(&c, &newer);
         assert_eq!((p.len(), p[0].level), (1, Level::Warning));
+        assert!(area_refuses(&c, &newer) && !area_refuses(&c, &base) && !area_refuses(&Codeplug::decode(&newer), &newer));
     }
 
     #[test]

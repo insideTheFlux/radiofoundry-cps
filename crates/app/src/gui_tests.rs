@@ -1429,6 +1429,152 @@ fn no_key_gets_into_a_saved_file_unasked() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A settings area of a later version takes no edits: a system added beside it gets in no file, so the codeplug stays unsaved,
+/// and the copy of unsaved work has it at the next start.
+#[test]
+fn an_edit_no_file_can_hold_stays_unsaved_and_is_kept() {
+    use rfcps_core::kv::{self, Entry, KV_ADDR, KV_SIZE, KV_VERSION};
+    let dir = std::env::temp_dir().join(format!("rfcps-newer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cp = Codeplug::decode(&Image::blank());
+    let mut c = Channel::new(1, 146_520_000, 146_520_000);
+    c.name = "Simplex".into();
+    cp.channels.push(c);
+    let mut img = cp.encode(&Image::blank());
+    let mut area = kv::encode_area(&[Entry { key: 0x7001, value: b"of a later version".to_vec() }], None).unwrap();
+    area[4] = KV_VERSION + 1;
+    img.bytes_mut()[KV_ADDR..KV_ADDR + KV_SIZE].copy_from_slice(&area);
+    let (from, to) = (dir.join("from.bin"), dir.join("to.bin"));
+    std::fs::write(&from, img.bytes()).unwrap();
+    let start = || {
+        let mut app = App::with_ports(Vec::new());
+        app.use_drafts(dir.join("drafts"));
+        app
+    };
+    let mut h = harness_with(start());
+    h.state_mut().open_path(&from);
+    h.state_mut().tab = Tab::Systems;
+    h.run();
+    h.get_by_label("No unsaved changes");
+    click(&mut h, "Add P25 trunked system");
+    h.get_by_label("Unsaved changes");
+    // asked about before another codeplug takes its place
+    click(&mut h, "New");
+    h.get_by_label("Start a new codeplug?");
+    click(&mut h, "Cancel");
+    // a channel's name goes in the file, with the area or without; the system doesn't
+    let before = h.state().doc.as_ref().unwrap().cp.clone();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    d.cp.channels[0].name = "Edited".into();
+    d.note(before, None);
+    for (keys, held) in [(true, &area[..]), (false, &[0xFF; KV_SIZE][..])] {
+        h.state_mut().save_to(&to, keys);
+        h.run();
+        h.get_by_label("Saved without some of your changes");
+        h.get_by_label_contains("Systems, channel modes and other settings you added are not in the file");
+        h.get_by_label("The codeplug still counts as unsaved.");
+        click(&mut h, "OK");
+        h.get_by_label("Unsaved changes");
+        let file = Image::from_bytes(&std::fs::read(&to).unwrap());
+        assert_eq!(Codeplug::decode(&file).channels[0].name, "Edited");
+        assert!(file.bytes()[KV_ADDR..KV_ADDR + KV_SIZE] == *held);
+    }
+    // the file for a radio in USB network mode says it too
+    h.state_mut().chosen(Choose::ExportTftp(false), vec![dir.join("codeplug.bin")]);
+    h.run();
+    h.get_by_label_contains("Systems, channel modes and other settings you added are not in the file");
+    click(&mut h, "OK");
+    // closed and started again: the system is still there, and still unsaved
+    eframe::App::on_exit(h.state_mut(), None);
+    drop(h);
+    let mut h = harness_with(start());
+    click(&mut h, "Restore");
+    let d = h.state_mut().doc.as_mut().unwrap();
+    assert!(d.unsaved());
+    assert_eq!((d.cp.systems.len(), d.cp.channels[0].name.as_str()), (1, "Edited"));
+    assert!(d.encoded().bytes()[KV_ADDR..KV_ADDR + KV_SIZE] == area[..], "and the area is the radio's again");
+    h.state_mut().save_to(&to, true);
+    h.run();
+    click(&mut h, "OK");
+    // without the system, the file has everything
+    h.state_mut().doc.as_mut().unwrap().cp.systems.clear();
+    h.state_mut().doc.as_mut().unwrap().generation += 1;
+    h.run();
+    h.get_by_label("No unsaved changes");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A file can't hold a zone or a contact without a name: that is said when it is saved, the codeplug stays unsaved, and the copy
+/// of unsaved work has them under the name a new one gets.
+#[test]
+fn a_record_without_a_name_is_not_lost_without_a_word() {
+    use rfcps_core::records::{Aprs, CallType, Contact, DtmfContact, Zone};
+    let dir = std::env::temp_dir().join(format!("rfcps-nameless-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join("to.bin");
+    let start = || {
+        let mut app = App::with_ports(Vec::new());
+        app.use_drafts(dir.join("drafts"));
+        app
+    };
+    let mut app = start();
+    app.new_codeplug();
+    let mut h = harness_with(app);
+    let edit = |h: &mut H, f: &dyn Fn(&mut Codeplug)| {
+        let d = h.state_mut().doc.as_mut().unwrap();
+        let before = d.cp.clone();
+        f(&mut d.cp);
+        d.note(before, None);
+        h.run();
+    };
+    edit(&mut h, &|cp| {
+        cp.channels.push(Channel::new(1, 146_520_000, 146_520_000));
+        cp.zones.push(Zone { slot: 0, name: "Home".into(), channels: vec![1], last: 0 });
+        cp.zones.push(Zone { slot: 1, name: String::new(), channels: vec![1], last: 0 });
+    });
+    h.state_mut().save_to(&to, true);
+    h.run();
+    h.get_by_label("Saved without some of your changes");
+    h.get_by_label("1 zone without a name is not in the file. Give it a name and save again.");
+    h.get_by_label("The codeplug still counts as unsaved.");
+    click(&mut h, "OK");
+    h.get_by_label("Unsaved changes");
+    // the channel, which has no name either, is in the file
+    let file = Codeplug::decode(&Image::from_bytes(&std::fs::read(&to).unwrap()));
+    assert_eq!((file.channels.len(), file.zones.len()), (1, 1));
+    edit(&mut h, &|cp| {
+        cp.zones[0].name.clear();
+        for n in [1, 2] {
+            cp.contacts.push(Contact { number: n, name: String::new(), id: 9 + u32::from(n), call_type: CallType::Group, timeslot: 0 });
+        }
+        cp.dtmf_contacts.push(DtmfContact { number: 3, name: String::new(), code: "1".into() });
+        cp.aprs.push(Aprs::new(1, ""));
+    });
+    h.state_mut().save_to(&to, true);
+    h.run();
+    h.get_by_label("2 zones, 2 contacts, 1 DTMF contact, 1 APRS configuration without a name are not in the file. Give each a name and save again.");
+    click(&mut h, "OK");
+    // closed and started again
+    eframe::App::on_exit(h.state_mut(), None);
+    drop(h);
+    let mut h = harness_with(start());
+    click(&mut h, "Restore");
+    let cp = &h.state().doc.as_ref().unwrap().cp;
+    let names: Vec<&str> = cp.zones.iter().map(|z| &z.name).chain(cp.contacts.iter().map(|c| &c.name)).map(String::as_str).collect();
+    assert_eq!(names, ["Zone 1", "Zone 2", "Contact 1", "Contact 2"]);
+    assert_eq!((cp.zones[1].channels.as_slice(), cp.dtmf_contacts[0].name.as_str(), cp.aprs[0].name.as_str()), (&[1][..], "DTMF 3", "APRS 1"));
+    // with the names, all of it is in the file
+    h.state_mut().save_to(&to, true);
+    h.run();
+    h.get_by_label("No unsaved changes");
+    assert!(h.state().notice.is_none());
+    let file = Codeplug::decode(&Image::from_bytes(&std::fs::read(&to).unwrap()));
+    assert_eq!((file.zones.len(), file.contacts.len(), file.dtmf_contacts.len(), file.aprs.len()), (2, 2, 1, 1));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What other firmware or a deleted record left in the codeplug is in no saved file, and saving it is no edit.
 #[test]
 fn a_saved_file_has_the_codeplug_and_nothing_else() {

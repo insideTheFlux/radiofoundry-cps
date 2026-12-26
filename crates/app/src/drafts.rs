@@ -160,12 +160,13 @@ impl Drafts {
         }
         let cp = &doc.cp;
         let what = format!("{} channels, {} zones, {} contacts", cp.channels.len(), cp.zones.len(), cp.contacts.len());
+        let (image, area) = doc.to_draft();
         // with what the edits of the radio's name and IDs are counted from: they count after a restart too
-        let head = serde_json::json!({ "source": doc.source, "what": what, "at": now(), "opened": doc.opened.to_bytes() }).to_string();
+        let head = serde_json::json!({ "source": doc.source, "what": what, "at": now(), "opened": doc.opened.to_bytes(), "area": area }).to_string();
         let mut data = MAGIC.to_vec();
         data.extend_from_slice(&(head.len() as u32).to_le_bytes());
         data.extend_from_slice(head.as_bytes());
-        data.extend_from_slice(doc.encoded().bytes());
+        data.extend_from_slice(image.bytes());
         data.extend_from_slice(&rfcps_core::kv::crc32(&data).to_le_bytes());
         // never half written: made beside the copy, then put in its place
         let (path, tmp) = (self.path(), self.path().with_extension("tmp"));
@@ -199,11 +200,10 @@ impl Found {
         let gone = || format!("The unsaved work in {} can't be read.", self.path.display());
         let data = read(&self.path).ok_or_else(gone)?;
         let (head, image) = parse(&data).ok_or_else(gone)?;
-        let mut d = Doc::from_file(Image::from_bytes(image), self.source.clone());
+        let bytes = |key: &str| -> Option<Vec<u8>> { head[key].as_array()?.iter().map(|x| x.as_u64()?.try_into().ok()).collect() };
+        let mut d = Doc::from_draft(Image::from_bytes(image), bytes("area"), self.source.clone());
         // a draft of an older version doesn't have it
-        let opened: Option<Vec<u8>> = head["opened"].as_array().and_then(|a| a.iter().map(|x| x.as_u64()?.try_into().ok()).collect());
-        d.opened = opened.and_then(|b| rfcps_core::records::Identity::from_bytes(&b)).unwrap_or(d.opened);
-        d.mark_unsaved();
+        d.opened = bytes("opened").and_then(|b| rfcps_core::records::Identity::from_bytes(&b)).unwrap_or(d.opened);
         Ok(d)
     }
 
