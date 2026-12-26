@@ -2,6 +2,98 @@
 
 This is an unofficial, independent editor. It is not made or released by the RadioFoundry project.
 
+## 0.8.0
+
+**Please update.** Earlier versions could change or lose something without a word: a frequency you typed or imported, an
+encryption key in the radio, an edit that no file can hold (see Fixed).
+
+This version follows the web Codeplug Editor as of RadioFoundry `9fe59ad11` (2026-12-26). The comparison tests (41 tests,
+3 x 100 random-edit cases, 0 mismatches) pass against it. The web editor can also:
+
+- read and write a radio whose firmware is from before October 18, 2026, and has no fast codeplug protocol.
+- prepare the storage of a radio that comes straight from its original firmware. This editor now says when a radio needs it.
+- switch a radio from USB network mode to its serial port.
+- offer newer firmware.
+- show itself in Spanish, Italian or Chinese.
+
+The numbers link to the RadioFoundry pull requests that brought the same thing to the web editor or the website. Entries
+without a number are this editor's own, or older than those numbers.
+
+### Fixed
+
+- **Typing a frequency from 650 to 999 MHz** left the channel receive only, without its TX frequency, in all versions up to
+  0.7.0: 902.5 begins with 90, which is broadcast FM, and every key was taken at once. Also, a field that can't take what
+  you typed gets its old value back. Before, it kept a part of the text.
+- **1296 MHz became 296 MHz** in a CHIRP or qdmr import, in all versions up to 0.7.0. A codeplug has no room for 1000 MHz
+  or more: such channels are left out now, and the import says how many.
+- **A write could take encryption keys from the radio** when the codeplug came from a file saved without them. The radio now
+  keeps its keys for every system both have, and you are asked before a key would go or be replaced.
+- **A file saved without keys could still hold some:** a deleted one, or one in a settings area that can't be read
+  ([#2285]).
+- **Edits that no file can hold** were left out of it without a word: a zone or a contact without a name, a contact without
+  a DMR ID, more systems than there is room for, or settings beside those of a newer RadioFoundry ([#2285]). A window says so
+  now, and the codeplug stays unsaved.
+- **The DMR ID database of a file** goes to the radio with the first write. It took a second one ([#280]).
+- **A lost or damaged message** between the computer and the radio no longer ends a read or a write ([#2244]). A write that
+  stops halfway says that the radio may hold only a part of it, and can be done again.
+- **Saving on a full disk** cut off the file that was there. A file is now saved whole or not at all, and a backup is on the
+  disk before the radio is written.
+- **Copy and paste** work with other programs. In all versions up to 0.7.0 they worked only inside this one.
+- **A trunked channel's frequencies** are its system's. Copy, Swap and the table changed them on the screen only; they are
+  locked now.
+- **A moved channel or zone** takes along what the editor doesn't show, such as the settings of a mode it doesn't know
+  ([#2244]).
+- **Three faults of 0.7.0** ([#2244]): with "Keep this radio's name, IDs and boot text", a name or ID you had edited was not
+  written. Move to put the rows at the next number in use, not at the free one you typed. A CSV file in UTF-8 could be read
+  as Windows-1252.
+- **Smaller things:** a long message or file name no longer pushes buttons out of the window, and a contact or list without a
+  name shows as its number where you choose one.
+
+### Added
+
+- **Satellites:** sends the orbit data and frequencies of up to 10 FM satellites to a radio that tracks them, from AMSAT's
+  daily bulletin or a TLE file ([#657]).
+- **Open image looks at what a file is.** A stock codeplug of the DM-32UV or the TYT families is converted ([#333]), an empty
+  codeplug says that it is one, and firmware or any other file is refused.
+- **Radio backups** (`.zip`) of the web installer and copies of a radio's memory open, with the codeplug the radio uses
+  ([#2245]). A backup of the AT-D578UV can't be opened: its codeplug is in NAND memory.
+- **Trunked systems:** the fallback channel, and what goes along when a zone or channel is shared over the air ([#605]).
+- **Report a problem:** a text with the program's last steps, for you to read, change and paste into an issue. File names,
+  call signs and IDs are taken out, and the program sends nothing ([#216]).
+- **A radio that isn't prepared for RadioFoundry** is told before a write, with what to do.
+
+### Changed
+
+- **Messages are shorter:** counts side by side, one line for each note, and what to do at the end.
+- **A saved file has only the codeplug in it.** Remains of deleted records and data of other firmware stay out ([#2285]). So
+  do a boot PIN, a programming password and DTMF kill and wake codes, which only other firmware uses: set them again if you
+  go back to it. The backup made before a write still has everything.
+- **Backups** can be read by your account only: they hold the codeplug's keys.
+- **Frequencies below 30 MHz** can be typed.
+
+### What was tested
+
+- **Windows 11, by hand, with a DM-32UV and an AT-D578UV III PLUS:** read, change, write and read again; saving and opening,
+  a protected file, a zone without a name, copy and paste, Satellites, Report a problem and typing frequencies. On two test
+  builds made just before this version.
+- **An Intel Mac (macOS 12.7.6), by hand, with the DM-32UV:** the same, on the last test build.
+- **Linux, with both radios, a day earlier:** a trunked system, an AES key and a new channel written and read back, keys kept,
+  an ID database of 1,500 and of 25,000 made-up names, and the cable dead for 40 seconds in the middle of a write. Both radios
+  were then restored, block for block. Satellites were sent to the DM-32UV. One radio of each, one tester.
+- **By machine:** 650,000 random clicks and keys and 370,000 broken files and radio answers never stopped the program, and
+  what the window showed was what the saved file held.
+- **Apple Silicon:** built, and the tests pass on an Apple Silicon runner. Nobody has tried this version on one yet.
+- **After these tests** only the version number changed in the program.
+
+[#216]: https://github.com/RadioFoundry/RadioFoundry/pull/216
+[#280]: https://github.com/RadioFoundry/RadioFoundry/pull/280
+[#333]: https://github.com/RadioFoundry/RadioFoundry/pull/333
+[#605]: https://github.com/RadioFoundry/RadioFoundry/pull/605
+[#657]: https://github.com/RadioFoundry/RadioFoundry/pull/657
+[#2244]: https://github.com/RadioFoundry/RadioFoundry/pull/2244
+[#2245]: https://github.com/RadioFoundry/RadioFoundry/pull/2245
+[#2285]: https://github.com/RadioFoundry/RadioFoundry/pull/2285
+
 ## 0.7.0
 
 **Please update if your radio holds a DMR ID database.** Versions 0.5.6 to 0.6.0 can erase its names (see Fixed).
