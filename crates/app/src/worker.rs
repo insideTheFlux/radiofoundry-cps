@@ -240,7 +240,6 @@ pub fn backup_dir() -> std::path::PathBuf {
 /// Saves a backup as `<name>.bin` in `dir`, or `<name>-2.bin` and so on when that is taken: a backup never replaces
 /// another one, also with two writes in the same second. Returns the file it made.
 fn save_backup(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
-    use std::io::Write;
     let mut n = 1;
     loop {
         let path = dir.join(if n == 1 { format!("{name}.bin") } else { format!("{name}-{n}.bin") });
@@ -250,7 +249,7 @@ fn save_backup(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<std::p
         o.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        let mut f = match o.open(&path) {
+        let f = match o.open(&path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 n += 1;
@@ -259,12 +258,9 @@ fn save_backup(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<std::p
             Err(e) => return Err(format!("could not save the backup {}: {e}", path.display())),
         };
         // on the disk before the radio is written. Half a backup is none, and doesn't stay.
-        return match f.write_all(bytes).and_then(|()| f.sync_all()) {
+        return match crate::files::fill(f, &path, bytes) {
             Ok(()) => Ok(path),
-            Err(e) => {
-                let _ = std::fs::remove_file(&path);
-                Err(format!("could not save the backup {}: {e}", path.display()))
-            }
+            Err(e) => Err(format!("could not save the backup {}: {e}", path.display())),
         };
     }
 }
