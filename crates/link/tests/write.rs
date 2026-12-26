@@ -94,6 +94,20 @@ fn the_radios_own_bytes_outside_the_regions_are_kept() {
     assert_eq!(now.general.radio_name, "NEWNAME");
 }
 
+/// INFO says how much of a block a request may carry. A radio that says none, or more than a request holds, gets the block
+/// in pieces that fit, and the write doesn't stop halfway.
+#[test]
+fn a_radio_that_says_an_impossible_piece_size_is_written_all_the_same() {
+    for per in [0, 1, 61, 62, 255] {
+        let (mut radio, base, mut cp) = setup();
+        fake(&mut radio).data_per_write = per;
+        cp.channels[0].name = "Pieces".into();
+        let edited = cp.encode(&base);
+        assert_eq!(radio.write_image(&base, &edited, &mut |_, _| {}).unwrap().blocks, 1, "{per}");
+        assert!(radio.verify(&edited).unwrap().is_empty(), "{per}");
+    }
+}
+
 #[test]
 fn a_block_refused_once_is_sent_again() {
     let (mut radio, base, mut cp) = setup();

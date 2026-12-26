@@ -53,6 +53,8 @@ pub struct FakeRadio {
     pub serve_iddb: bool,
     /// The blocks written so far, in order.
     pub written_blocks: Vec<usize>,
+    /// How many bytes of a block INFO says a request may carry.
+    pub data_per_write: u8,
     /// Take patch blocks (INFO flag bit 2); a radio without it refuses format 3 as a bad argument.
     pub patch_blocks: bool,
     /// The blocks that arrived as patches, in order.
@@ -108,6 +110,7 @@ impl FakeRadio {
             features: "FM,DMR,CPS_FAST".into(),
             serve_iddb: false,
             written_blocks: Vec::new(),
+            data_per_write: 61,
             patch_blocks: false,
             patched_blocks: Vec::new(),
             change_before_end: None,
@@ -214,7 +217,7 @@ impl FakeRadio {
                         .unwrap_or((1, 0x10000, 0x20000, self.image.len() as u32));
                 let mut r = vec![0, ver, (u8::from(self.region == 1) << 1) | u8::from(self.stage_max > 0) | (u8::from(self.patch_blocks) << 2)];
                 r.extend_from_slice(&(BLOCK as u16).to_le_bytes());
-                r.extend_from_slice(&[16, 61]);
+                r.extend_from_slice(&[16, self.data_per_write]);
                 r.extend_from_slice(&1000u16.to_le_bytes());
                 for v in [ee, fl, end, 0x700000] {
                     r.extend_from_slice(&v.to_le_bytes());
