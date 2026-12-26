@@ -135,6 +135,15 @@ pub fn done(w: &WriteDone) -> Outcome {
             o.notes.push("This radio transmits as NXDN unit 1, like every other radio set up this way.\nIt has no NXDN unit ID of its own, and no DMR ID short enough to use as one. To tell such radios apart on NXDN, give each its own NXDN unit ID.".into());
         }
     }
+    match w.keys {
+        (0, 0) => {}
+        (1, 0) => o.facts.push(fact("Keys", "The radio kept its encryption key".into())),
+        (kept, 0) => o.facts.push(fact("Keys", format!("The radio kept its {}", many(kept, "encryption key")))),
+        (kept, gone) => {
+            let kept = if kept > 0 { format!("{kept} kept, ") } else { String::new() };
+            o.facts.push(Fact { what: "Keys", value: format!("{kept}{gone} removed from the radio"), more: "Still in the backup.".into() });
+        }
+    }
     o.facts.extend(o.backup.as_deref().map(|b| backup_fact(b, home().as_deref())));
     o.notes.extend(w.iddb_note.clone());
     o
@@ -168,7 +177,7 @@ mod tests {
     const BACKUP: &str = "/home/u/RadioFoundry-CPS/backups/codeplug-20261212-012848-ttyUSB0.bin";
 
     fn write(blocks: usize) -> WriteDone {
-        WriteDone { blocks, iddb_blocks: None, iddb_note: None, kept: None, backup: BACKUP.into() }
+        WriteDone { blocks, iddb_blocks: None, iddb_note: None, kept: None, keys: (0, 0), backup: BACKUP.into() }
     }
 
     /// The table, a line for each.
@@ -217,6 +226,20 @@ mod tests {
     }
 
     #[test]
+    fn the_radios_keys_are_told_of() {
+        let told = |keys| {
+            let mut w = write(3);
+            w.keys = keys;
+            table(&done(&w)).into_iter().find(|l| l.starts_with("Keys: "))
+        };
+        assert_eq!(told((0, 0)), None);
+        assert_eq!(told((1, 0)).unwrap(), "Keys: The radio kept its encryption key");
+        assert_eq!(told((3, 0)).unwrap(), "Keys: The radio kept its 3 encryption keys");
+        assert_eq!(told((0, 2)).unwrap(), "Keys: 2 removed from the radio");
+        assert_eq!(told((1, 2)).unwrap(), "Keys: 1 kept, 2 removed from the radio");
+    }
+
+    #[test]
     fn what_was_kept_and_what_was_edited_are_told_apart() {
         let kept = |name: &str, dmr_id, units| Kept { name: name.into(), dmr_id, units, edited: Edited::default(), units_full: false };
         let told = |k| {
@@ -251,7 +274,7 @@ mod tests {
 
     #[test]
     fn a_failed_write_says_what_the_radio_holds_and_what_to_do() {
-        let fail = |text: &str, left| failed(&WriteFailed { text: text.into(), left, backup: Some(BACKUP.into()) });
+        let fail = |text: &str, left| failed(&WriteFailed { left, backup: Some(BACKUP.into()), ..String::from(text).into() });
         let o = fail("the radio did not answer", Left::Part);
         assert_eq!((o.ok, o.head.as_str()), (false, "The radio did not answer."));
         assert_eq!(o.then, ["The radio may hold only part of this codeplug.", "Check that it is on and its cable is in, then write again."]);

@@ -25,6 +25,8 @@ pub enum State {
         phase: String,
         progress: (usize, usize),
     },
+    /// Asking whether these keys may go from the radio, by the name of their system.
+    Keys(Vec<(String, usize)>),
     Done(Outcome),
 }
 
@@ -79,10 +81,12 @@ impl Flow {
         &mut self,
         ctx: &egui::Context,
         port: &str,
-        doc: Option<&mut Doc>,
+        mut doc: Option<&mut Doc>,
     ) -> Option<Bar> {
         let mut status = None;
         let mut next: Option<State> = None;
+        // starts the write; the second time with the person's word on the keys
+        let mut start = None;
         let iddb = self.iddb;
         let keep = &mut self.keep_identity;
         let send = &mut self.send_iddb;
@@ -178,23 +182,33 @@ impl Flow {
                 if cancel || m.should_close() {
                     next = Some(State::Idle);
                 } else if go {
-                    if let Some(d) = doc {
-                        let rx = worker::write_radio(
-                            port.to_string(),
-                            if d.from_file { None } else { Some(d.base.clone()) },
-                            d.encoded(),
-                            iddb.is_some_and(|n| *send || !d.from_file || n == 0),
-                            (d.from_file && *keep).then_some(d.opened),
-                            ctx.clone(),
-                        );
-                        next = Some(State::Running {
-                            rx,
-                            phase: "Starting…".into(),
-                            progress: (0, 0),
-                        });
-                    } else {
-                        next = Some(State::Idle);
+                    start = Some(false);
+                }
+            }
+            State::Keys(gone) => {
+                let (mut go, mut cancel) = (false, false);
+                let m = notice::window(ctx, "write_keys").show(ctx, |ui| {
+                    ui.set_width(480.0);
+                    let n: usize = gone.iter().map(|(_, n)| n).sum();
+                    ui.heading("Remove keys from the radio?");
+                    ui.add_space(6.0);
+                    ui.label(format!("The radio has {} for systems this codeplug doesn't have:", notice::many(n, "encryption key")));
+                    ui.add_space(4.0);
+                    for (system, n) in gone.iter() {
+                        notice::note(ui, &format!("{system}: {}", notice::many(*n, "key")));
                     }
+                    ui.add_space(4.0);
+                    notice::small(ui, &format!("Nothing is written yet. After the write only the backup has the key{}.", if n == 1 { "" } else { "s" }));
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        cancel = ui.add(theme::primary(ui, "Cancel", 15.0)).clicked();
+                        go = ui.button("Write anyway").clicked();
+                    });
+                });
+                if go {
+                    start = Some(true);
+                } else if cancel || m.should_close() {
+                    next = Some(State::Idle);
                 }
             }
             State::Running {
@@ -237,7 +251,7 @@ impl Flow {
                 if let Some(r) = done {
                     next = Some(match r {
                         Ok(w) => {
-                            if let Some(d) = doc {
+                            if let Some(d) = doc.as_deref_mut() {
                                 d.mark_written(w.iddb_blocks.is_some());
                                 // so the same codeplug can go to the next radio without closing the editor
                                 d.offer_next_radio();
@@ -246,10 +260,11 @@ impl Flow {
                             status = Some(o.bar());
                             State::Done(o)
                         }
+                        Err(e) if !e.keys.is_empty() => State::Keys(e.keys),
                         Err(e) => {
                             // what the radio holds now is no longer what was read from it: the next write is measured
                             // against what it finds there, else it would be refused and the edits had nowhere to go
-                            if let Some(d) = doc.filter(|_| e.left != Left::AsItWas) {
+                            if let Some(d) = doc.as_deref_mut().filter(|_| e.left != Left::AsItWas) {
                                 d.offer_next_radio();
                             }
                             let o = outcome::failed(&e);
@@ -271,6 +286,18 @@ impl Flow {
                     next = Some(State::Idle);
                 }
             }
+        }
+        if let (Some(drop_keys), Some(d)) = (start, doc) {
+            let write = worker::Write {
+                port: port.to_string(),
+                base: d.base.clone(),
+                from_radio: !d.from_file,
+                image: d.encoded(),
+                iddb: iddb.is_some_and(|n| *send || !d.from_file || n == 0),
+                keep: (d.from_file && *keep).then_some(d.opened),
+                drop_keys,
+            };
+            next = Some(State::Running { rx: worker::write_radio(write, ctx.clone()), phase: "Starting…".into(), progress: (0, 0) });
         }
         if let Some(n) = next {
             self.state = n;
@@ -377,7 +404,7 @@ mod tests {
             let (tx, rx) = std::sync::mpsc::channel();
             let mut f = Flow::new();
             f.state = State::Running { rx, phase: "Writing to the radio…".into(), progress: (3, 9) };
-            tx.send(WriteMsg::Done(Err(worker::WriteFailed { text: "the radio did not answer".into(), left, backup: None }))).unwrap();
+            tx.send(WriteMsg::Done(Err(worker::WriteFailed { left, ..String::from("the radio did not answer").into() }))).unwrap();
             let mut h = egui_kittest::Harness::new_ui_state(|ui, (f, doc): &mut (Flow, Doc)| { f.show(&ui.ctx().clone(), "test port", Some(doc)); }, (f, d));
             h.run();
             h.get_by_label("The write did not complete");
@@ -393,6 +420,37 @@ mod tests {
             assert_eq!(h.query_by_label("This replaces the codeplug on the radio.").is_some(), replaces);
             assert_eq!(h.query_by_label("1 change").is_some(), !replaces);
         }
+    }
+
+    /// A write that would take keys from the radio stops and names them. Cancel is the button at hand.
+    #[test]
+    fn keys_go_from_the_radio_only_after_a_question() {
+        use egui_kittest::kittest::Queryable;
+        let flow = || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut f = Flow::new();
+            f.state = State::Running { rx, phase: String::new(), progress: (0, 0) };
+            let keys = vec![("Home".to_string(), 2), ("Club".to_string(), 1)];
+            tx.send(WriteMsg::Done(Err(worker::WriteFailed { keys, ..String::from("asks").into() }))).unwrap();
+            let mut d = Doc::from_image(Image::blank(), "club.bin".into());
+            d.from_file = true;
+            let mut h = egui_kittest::Harness::new_ui_state(|ui, (f, doc): &mut (Flow, Doc)| { f.show(&ui.ctx().clone(), "/dev/no-such-port", Some(doc)); }, (f, d));
+            h.run();
+            h
+        };
+        let mut h = flow();
+        h.get_by_label("Remove keys from the radio?");
+        h.get_by_label("The radio has 3 encryption keys for systems this codeplug doesn't have:");
+        h.get_by_label("Home: 2 keys");
+        h.get_by_label("Club: 1 key");
+        h.get_by_label("Cancel").click();
+        h.run();
+        assert!(matches!(h.state().0.state, State::Idle), "nothing is written");
+        // the other button starts the write again, which goes on this time
+        let mut h = flow();
+        h.get_by_label("Write anyway").click();
+        h.step();
+        assert!(!matches!(h.state().0.state, State::Idle | State::Keys(_)));
     }
 
     /// With the box ticked, the dialog says before the write what it won't keep.

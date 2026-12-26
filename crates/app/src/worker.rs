@@ -148,6 +148,8 @@ pub struct WriteDone {
     pub iddb_note: Option<String>,
     /// The name and IDs the radio kept, when the write left it its identity.
     pub kept: Option<Kept>,
+    /// The encryption keys the codeplug doesn't have: how many the radio kept, and how many went.
+    pub keys: (usize, usize),
     pub backup: std::path::PathBuf,
 }
 
@@ -171,12 +173,30 @@ pub struct WriteFailed {
     pub left: Left,
     /// The codeplug the radio had, when it was saved.
     pub backup: Option<std::path::PathBuf>,
+    /// It only stopped to ask: these keys of the radio would go, by the name of their system.
+    pub keys: Vec<(String, usize)>,
 }
 
 impl From<String> for WriteFailed {
     fn from(text: String) -> Self {
-        Self { text, left: Left::AsItWas, backup: None }
+        Self { text, left: Left::AsItWas, backup: None, keys: Vec::new() }
     }
+}
+
+/// A write to a radio.
+pub struct Write {
+    pub port: String,
+    /// The codeplug the edits started from: read from the radio, opened from a file, or as it was last written.
+    pub base: Image,
+    /// `base` is what this radio held when it was read. Otherwise what it holds is unknown.
+    pub from_radio: bool,
+    pub image: Image,
+    /// Its ID database goes along.
+    pub iddb: bool,
+    /// Leaves the radio its own name, IDs and boot text, but for what was edited in `image` since it had this identity.
+    pub keep: Option<rfcps_core::records::Identity>,
+    /// Takes keys from the radio whose systems the codeplug doesn't have: the person said so.
+    pub drop_keys: bool,
 }
 
 pub enum SatMsg {
@@ -224,8 +244,13 @@ fn save_backup(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<std::p
     let mut n = 1;
     loop {
         let path = dir.join(if n == 1 { format!("{name}.bin") } else { format!("{name}-{n}.bin") });
-        // create_new fails on a file that exists, so two running copies of the program can't pick the same name
-        match std::fs::File::create_new(&path).and_then(|mut f| f.write_all(bytes)) {
+        // create_new fails on a file that exists, so two running copies of the program can't pick the same name. It can
+        // hold keys, so only the person's account may read it (on Windows the home folder sees to that).
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        match o.open(&path).and_then(|mut f| f.write_all(bytes)) {
             Ok(()) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
             Err(e) => return Err(format!("could not save the backup {}: {e}", path.display())),
@@ -343,7 +368,7 @@ fn send_iddb<P: std::io::Read + std::io::Write>(
     };
     let report = radio
         .write_iddb_with(&image, &known, &mut |d, t| say(WriteMsg::Progress(d, t)))
-        .map_err(|e| format!("{e}. The codeplug itself was written before the ID database."))?;
+        .map_err(|e| e.to_string())?;
     // the radio holds this database now (the write was read back): keep it for the next refresh. A failure to keep it
     // costs only the saving.
     if let (Some(dir), Some(end)) = (cache, end) {
@@ -353,16 +378,8 @@ fn send_iddb<P: std::io::Read + std::io::Write>(
 }
 
 /// Writes a codeplug to a radio on a new thread: the radio's current codeplug is read and saved first (and the write
-/// does not start if that fails), then the changed blocks are written and the radio is read back. `keep` leaves the radio
-/// its own name, IDs and boot text, but for what was edited in `image` since it had the identity given.
-pub fn write_radio(
-    port: String,
-    base: Option<Image>,
-    image: Image,
-    iddb: bool,
-    keep: Option<rfcps_core::records::Identity>,
-    ctx: egui::Context,
-) -> Receiver<WriteMsg> {
+/// does not start if that fails), then the changed blocks are written and the radio is read back.
+pub fn write_radio(write: Write, ctx: egui::Context) -> Receiver<WriteMsg> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let say = |m: WriteMsg| {
@@ -373,7 +390,8 @@ pub fn write_radio(
             ctx.request_repaint();
         };
         let result: Result<WriteDone, WriteFailed> = (|| {
-            let from = if base.is_some() { "read from the radio" } else { "from a file, new or for the next radio" };
+            let Write { port, base, from_radio, image, iddb, keep, drop_keys } = write;
+            let from = if from_radio { "read from the radio" } else { "from a file, new or for the next radio" };
             report::note(&format!("writing a codeplug {from}; ID database too: {iddb}; keep the radio's identity: {}", keep.is_some()));
             let mut radio = open(&port).map_err(|e| e.to_string())?;
             radio.ping().map_err(|e| {
@@ -383,7 +401,7 @@ pub fn write_radio(
             // a radio that can't store a codeplug: told before a backup is made
             let info = radio.writable_info().map_err(|e| e.to_string())?;
             if iddb {
-                iddb_fits(&mut radio, &image, info.image_end as usize, base.is_none(), &say)?;
+                iddb_fits(&mut radio, &image, info.image_end as usize, !from_radio, &say)?;
             }
             // What the radio holds now, which is also the backup. The image to send keeps the radio's settings area
             // unless the edit changed a key (codeplug-settings.md 6), so a key changed from the radio's own menu does
@@ -412,6 +430,16 @@ pub fn write_radio(
             } else {
                 (image, None)
             };
+            // A codeplug from a file mostly has no keys: the radio keeps its own, and none goes without a word. One read
+            // from this radio changes only the keys that were edited.
+            let mut image = image;
+            let keys = if from_radio { Default::default() } else { rfcps_core::radio_keys::keep(image.bytes_mut(), current.bytes(), base.bytes()) };
+            let gone: usize = keys.gone.iter().map(|(_, n)| n).sum();
+            report::note(&format!("keys the codeplug doesn't have: {} kept, {gone} would go", keys.kept));
+            if gone > 0 && !drop_keys {
+                return Err(WriteFailed { keys: keys.gone, ..String::from("Keys of the radio would go. Nothing was written.").into() });
+            }
+            let (image, keys) = (image, (keys.kept, gone));
             // The blocks of the ID database sent, when it goes along, and something to tell about it.
             let send_db = |radio: &mut rfcps_link::Radio<_>, backup: Option<&std::path::PathBuf>| {
                 if !iddb {
@@ -422,10 +450,10 @@ pub fn write_radio(
                         report::note(&format!("of the ID database: {blocks} blocks, {patched} of them as patches"));
                         Ok((Some(blocks), note))
                     }
-                    Err(text) => Err(WriteFailed { text, left: Left::NoDatabase, backup: backup.cloned() }),
+                    Err(text) => Err(WriteFailed { left: Left::NoDatabase, backup: backup.cloned(), ..text.into() }),
                 }
             };
-            let basis = base.as_ref().unwrap_or(&current);
+            let basis = if from_radio { &base } else { &current };
             let sent = radio.image_for_write(basis, &image).map_err(|e| e.to_string())?;
             // Nothing differs: no backup and no write. (The blocks' checksums are compared, which is quick.)
             let differs = radio.verify(&sent).map_err(|e| e.to_string())?;
@@ -438,6 +466,7 @@ pub fn write_radio(
                     iddb_blocks,
                     iddb_note,
                     kept,
+                    keys,
                     backup: std::path::PathBuf::new(),
                 });
             }
@@ -461,7 +490,7 @@ pub fn write_radio(
                         rfcps_link::LinkError::Incomplete(why) => (why.to_string(), Left::Part),
                         e => (e.to_string(), Left::AsItWas),
                     };
-                    WriteFailed { text, left, backup: Some(backup.clone()) }
+                    WriteFailed { left, backup: Some(backup.clone()), ..text.into() }
                 })?;
             report::note(&format!("written: {} blocks", report.blocks));
             let (iddb_blocks, iddb_note) = send_db(&mut radio, Some(&backup))?;
@@ -470,6 +499,7 @@ pub fn write_radio(
                 iddb_blocks,
                 iddb_note,
                 kept,
+                keys,
                 backup,
             })
         })();
@@ -513,6 +543,12 @@ mod tests {
         assert_eq!(std::fs::read(dir.join(format!("{name}.bin"))).unwrap(), b"one");
         assert_eq!(std::fs::read(dir.join(format!("{name}-2.bin"))).unwrap(), b"two");
         // a folder that isn't there is an error, not another try
+        // it can hold keys
+        #[cfg(unix)]
+        for f in std::fs::read_dir(&dir).unwrap() {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(f.unwrap().metadata().unwrap().permissions().mode() & 0o077, 0, "only the person's account reads it");
+        }
         assert!(super::save_backup(&dir.join("gone"), name, b"x").unwrap_err().contains("could not save the backup"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
