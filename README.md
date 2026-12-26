@@ -182,14 +182,14 @@ RadioFoundry's satellite page can also save its data as a bundle for the command
 
 ## Screenshots
 
-All use an invented codeplug (no real radio, call signs, names or keys). The last six (systems, AES and the tone list) are from
-earlier versions, before the filter box and the sorting.
+All use an invented codeplug (no real radio, call signs, names or keys), which `tools/webcompare/demo-codeplug.mjs` makes. Only the
+satellites are real: their orbit data come from AMSAT.
 
-![The Channels tab in the dark theme: a table of 23 channels with name, RX and TX frequency, mode, power, tones and TX contact, and on the right the form of channel 5, "County DMR TG9".](docs/images/channels.png)
+![The Channels tab in the dark theme: a table of 26 channels with name, RX and TX frequency, mode, power, tones and TX contact, and on the right the form of channel 5, "County DMR TG9".](docs/images/channels.png)
 
 ![The same Channels tab in the light theme.](docs/images/channels-light.png)
 
-![The Channels tab with "dmr" in the filter box and the rows sorted by name: four DMR channels are left.](docs/images/filter-sort.png)
+![The Channels tab with "dmr" in the filter box and the rows sorted by name: six channels are left.](docs/images/filter-sort.png)
 
 ![The whole form of a DMR channel: its basic settings, then color code, timeslot, TX contact, RX group list, talker alias and beeps, and the single frequency repeater settings with role, framing, inbound timeslot, hang time and color code.](docs/images/dmr-channel.png)
 
@@ -201,21 +201,23 @@ earlier versions, before the filter box and the sorting.
 
 ![The signaling tones on the General tab: the start of a transmission with a Play button, its length of 280 ms, a picture of its three rising steps and the table of their frequencies and lengths.](docs/images/signaling-tones.png)
 
-![The Write to radio window: it says that a backup is saved first and that the radio's codeplug will be replaced, with the box "Keep this radio's name, IDs and boot text".](docs/images/write.png)
+![The Write to radio window: "This replaces the codeplug on the radio", with a box to keep this radio's name, IDs and boot text and a ticked box to send the codeplug's DMR ID database of 1,800 names too.](docs/images/write.png)
 
-![The window at the next start, "Unsaved work was found": the codeplug test-county.bin with 23 channels, and the buttons Restore, Delete and Not now.](docs/images/restore.png)
+![The window at the next start, "Unsaved work was found": the codeplug test-county.bin with 26 channels, 6 zones and 10 contacts, and the buttons Restore, Delete and Not now.](docs/images/restore.png)
 
-![The Systems tab with an NXDN conventional system selected: its name, transmit side and radio ID, and a Traffic keys table of two scrambler keys whose seeds are hidden and shown as "Set".](docs/images/nxdn-keys.png)
+![The Satellites window after a download from AMSAT: a table of FM satellites with their frequencies, tone and the age of their orbit data. ISS, SO-50 and AO-91 are ticked; the data of IO-86 are 161 days old, too old to send.](docs/images/satellites.png)
 
-![The Systems tab showing a recommended ham Tier III system added from a site's control channel: network model Huge, NET 1, category A, color code 1, registration with the talkgroups on.](docs/images/ham-system.png)
+![The Report a problem window: a box for what happened, and below it what the program knows, with its version, the system, counts of the open codeplug and the last steps. File names are taken out. The buttons are Copy the report, Open the GitHub page and Close.](docs/images/report.png)
 
-![The Channels tab with channel 5, "Fire AES 1", in AES mode: its DMR fields and, at the bottom of the form, the DMR AES-256 section with the system "County Fire AES" and a PI key ID.](https://github.com/user-attachments/assets/4ad1e23f-756b-469a-9311-f0703473c63d)
+![The Systems tab with a recommended ham Tier III system: network model Huge, NET 1, category A, color code 1, registration with the talkgroups on, and channel 1, "County Repeater", as its fallback channel.](docs/images/ham-system.png)
 
-![The Systems tab with a DMR AES-256 system "County Fire AES" selected: transmit side, Network ID 7 and a Traffic keys table where PI key ID 9 shows its key as "Set", with Generate and Remove buttons and the Show AES keys box unticked.](https://github.com/user-attachments/assets/28ac6928-876c-497e-967b-e76cbfc1b83d)
+![The Systems tab with the NXDN conventional system "County NXDN": its name, transmit side and radio ID, and a table of two scrambler keys whose seeds are hidden and shown as "Set".](docs/images/nxdn-keys.png)
 
-![The same AES system with Show AES keys ticked: the key for PI key ID 9 is shown whole, all 64 hexadecimal digits.](https://github.com/user-attachments/assets/a138e765-0678-49fb-9820-2d1b8472f3b4)
+![The form of channel 26, "Fire AES 1", in AES mode: its DMR fields and, below them, the DMR AES-256 section with the system "County Fire AES" and key 9.](docs/images/aes-channel.png)
 
-![The Channels tab with the searchable list of CTCSS tones and DCS codes open beside the RX Tone field.](https://github.com/user-attachments/assets/a33fa358-5422-4cdb-892a-0e419c9252d4)
+![The Systems tab with the DMR AES-256 system "County Fire AES": network ID 7 and a table where PI key ID 9 shows its key as "Set", with the buttons Generate and Remove and the box Show AES keys unticked.](docs/images/aes-system.png)
+
+![The searchable list of CTCSS tones and DCS codes, open beside the RX Tone field of an FM channel.](docs/images/tone-list.png)
 
 ## Screen readers
 
