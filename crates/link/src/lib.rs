@@ -12,6 +12,6 @@ pub mod satellites;
 pub mod write;
 
 pub use fast::{Block, Info, Status, Sums};
-pub use radio::{open, port_names, ports, IddbAnswer, LinkError, PortInfo, Radio, Version};
+pub use radio::{open, open_watched, port_names, ports, Exchange, IddbAnswer, LinkError, Outcome, PortInfo, Radio, Version, Watch};
 pub use satellites::{SatError, SatStep};
 pub use write::{IddbSeen, WriteReport};

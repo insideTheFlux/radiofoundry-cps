@@ -261,3 +261,39 @@ fn a_read_stopped_before_it_starts_reads_no_block() {
     assert!(matches!(r, Err(LinkError::Stopped)));
     assert_eq!(steps, 0);
 }
+
+/// A log hears what became of every request, and nothing of what was in it.
+#[test]
+fn what_became_of_each_request_can_be_watched() {
+    use rfcps_link::{Exchange, Outcome};
+    use std::sync::{Arc, Mutex};
+    let mut fake = FakeRadio::new(rfcps_core::Image::blank().bytes());
+    fake.drop_reply_to = Some(2);
+    let mut radio = Radio::new(fake);
+    radio.timeout = std::time::Duration::from_millis(20);
+    let seen = Arc::new(Mutex::new(Vec::<Exchange>::new()));
+    let log = seen.clone();
+    radio.watch(Box::new(move |e| log.lock().unwrap().push(e)));
+    radio.ping().unwrap();
+    radio.checked_info().unwrap(); // its answer gets lost once
+    assert!(radio.request(0x1C, &[0x55]).is_err());
+    assert!(radio.request(0x77, &[1, 2, 3]).is_err());
+    radio.iddb_lookup(3_100_123).unwrap();
+    let got: Vec<_> = seen.lock().unwrap().iter().map(|e| (e.cmd, e.op, e.outcome)).collect();
+    assert_eq!(
+        got,
+        [
+            (0x01, None, Outcome::Ok(5)),
+            (0x1C, Some(0), Outcome::Lost),
+            (0x1C, Some(0), Outcome::Ok(got_len(&got, 2))),
+            (0x1C, Some(0x55), Outcome::Status(2, None)),
+            (0x77, None, Outcome::Status(1, None)),
+            // the ID that was asked for is not in it
+            (0x1F, None, Outcome::Ok(6)),
+        ]
+    );
+}
+
+fn got_len(got: &[(u8, Option<u8>, rfcps_link::Outcome)], i: usize) -> usize {
+    if let rfcps_link::Outcome::Ok(n) = got[i].2 { n } else { panic!("{got:?}") }
+}

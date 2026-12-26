@@ -128,6 +128,16 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
 - Needs a radio with both 2 m and 70 cm and a display, and firmware that tracks satellites: RadioFoundry's builds do, but for
   the AT-D578UV's. A radio that can't is told apart before anything is sent.
 
+**When something goes wrong** **(next)**
+
+- **Report a problem**, in the toolbar and beside a failed read or write, opens a text with what the program did last: its version,
+  the system, the ports, the radio's firmware, the last steps and what became of the requests to the radio. You say what
+  happened, copy it and paste it into an issue here. Nothing is sent by the program.
+- File names, call signs, IDs and mail addresses are taken out of it, and it never holds the codeplug or its keys. You can
+  read and change all of it before you copy it.
+- If the program ever stops by itself, the next start says so and the report has the details
+  (`~/RadioFoundry-CPS/last-crash.txt`).
+
 **Import and export**
 
 | Format | Import | Export |
@@ -152,7 +162,7 @@ The web editor can also:
 - prepare the storage of a radio that comes straight from its original firmware. This editor says when a radio needs that,
   and what to do **(next)**.
 - switch a radio from USB network mode to its serial port.
-- offer newer firmware, and make a bug report when something fails.
+- offer newer firmware.
 - show itself in Spanish, Italian or Chinese.
 
 RadioFoundry's satellite page can also save its data as a bundle for the command line tool; this editor only sends it.

@@ -100,6 +100,12 @@ A codeplug from a file offers its ID database with the write, and one without le
 was built and undone (`doc.rs`, `drafts.rs`, `writeflow.rs`); one without room in the radio is refused before the codeplug
 goes (`worker.rs`). It was also run once, by hand, through the window against RadioFoundry's `cpsSim`, where the firmware's
 own code then looked the names up: sent, kept when the box is cleared, and nothing to do the second time.
+The problem report (`report.rs`) is covered by what it must not hold: a GUI test gives the program a name, a call sign, an ID and
+telling file names, lets it save, open, fail and write, and searches the finished report for any of them. Others cover the
+texts that must stay as they are (ports, versions, status numbers), the requests counted between two steps, a crash told once
+at the next start, and the copy as GitHub gets it. A link test watches every request's outcome and finds no data in it. For
+more than the report has, `RFCPS_TRACE=FILE rfcps` writes the link's traffic to a file, with the first bytes of each request.
+
 Satellites are covered in three places. In `rfcps-core` (`satellites.rs`): what is read in a bulletin, each way orbit data can be
 wrong, its age, and the bytes the radio stores. In `crates/link/tests/satellites.rs`, against the software radio: older firmware,
 a radio with one band or without the function, a refusal at each step, a cable pulled at each step, and every single request
