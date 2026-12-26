@@ -10,6 +10,10 @@ They click buttons, tabs and menus by their labels and check the app's state: th
 tab, the Import and Export menus, the confirm and notice dialogs, the theme buttons, the Problems button and the
 write-failed banner.
 
+One test goes through every kind of field in the window, with a record of every kind in the codeplug, and types into it key by
+key, as a person does, then puts the same text in at once: both must leave the same codeplug. Up to 0.7.0 the tests only did
+the second, and no test saw that 90, on the way to 902.5, left a channel receive only.
+
 The harness also fails a test when a widget has no accessible name, which is how the port chooser and the General tab's
 fields were found. Every tab now passes it, including the Channels, Contacts, DTMF and Systems tables (each cell is named
 "column, row", for example "RX MHz, channel 5"), and the walk-through of a full image runs with the check on.
