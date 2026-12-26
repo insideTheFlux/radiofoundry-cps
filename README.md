@@ -66,6 +66,10 @@ Items marked **(new)** came with 0.7.0. Items marked **(next)** are in the code 
 - Leaves encryption keys out of a saved file unless you include them, and never leaves an old one behind unnoticed: not one
   that was deleted earlier, not one in a damaged settings area, and none of the radio's own from a dump of its memory
   **(next)**.
+- Takes no encryption key from a radio without a word. A codeplug from a file, which mostly has none, leaves the radio's own
+  in place for every system both have, and asks before one would go or be replaced. The backup made before a write has them,
+  and only your account can read it **(next)**.
+- Saves a file whole or not at all: on a full disk the file that was there stays as it was **(next)**.
 - Proposes file names with the date and time, and exports CSV tables into a new folder each time, so nothing is overwritten
   **(new)**.
 - Keeps unsaved edits when the window is closed or the program or computer stops, and offers them at the next start

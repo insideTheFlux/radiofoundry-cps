@@ -24,6 +24,7 @@ pub mod order;
 pub mod problems;
 pub mod qdmr;
 mod qdmr_modes;
+pub mod radio_keys;
 pub mod radioid;
 pub mod regions;
 pub mod records;

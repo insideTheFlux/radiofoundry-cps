@@ -99,7 +99,7 @@ pub fn import_qdmr_file(cp: &mut Codeplug, path: &Path) -> Result<Told, String> 
 
 pub fn export_qdmr_file(cp: &Codeplug, path: &Path) -> Result<Told, String> {
     let (text, notes) = qdmr::export_qdmr(cp);
-    std::fs::write(path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    crate::files::save(path, text.as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(Told {
         notes: notes.iter().map(|(n, c)| n.text(*c)).collect(),
         ..format!("Wrote the qdmr codeplug to {}.", path.display()).into()
@@ -281,7 +281,7 @@ pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &
     let secrets = rfcps_core::kv::secrets(img.bytes());
     rfcps_core::kv::for_file(img.bytes_mut(), keys);
     let (file, dropped) = rfcps_core::iddb::tftp_file(&img, end);
-    std::fs::write(path, file).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    crate::files::save(path, &file).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     let mut out = vec![format!("Wrote {}.", path.display())];
     match secrets {
         Secrets::Keys(1) if !keys => out.push("Its secret key is left out.".into()),
@@ -303,7 +303,7 @@ pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &
 
 /// Writes one table as a CSV file.
 pub fn export_csv_table(cp: &Codeplug, table: TableKind, path: &Path) -> Result<Told, String> {
-    std::fs::write(path, csv::export_table(cp, table)).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    crate::files::save(path, csv::export_table(cp, table).as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(format!("Wrote the table {} to {}.", table.name(), path.display()).into())
 }
 
@@ -320,13 +320,13 @@ pub fn export_csv_zip(cp: &Codeplug, path: &Path) -> Result<Told, String> {
         Ok::<_, zip::result::ZipError>(z.finish()?.into_inner())
     })();
     let bytes = made.map_err(|e| format!("Could not make the zip file: {e}"))?;
-    std::fs::write(path, bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    crate::files::save(path, &bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(vec![format!("Wrote {} CSV files to {}:", names.len(), path.display()), format!("  {}", names.join(", "))].into())
 }
 
 pub fn export_chirp_file(cp: &Codeplug, path: &Path) -> Result<Told, String> {
     let (text, dmr) = chirp::export_chirp(cp);
-    std::fs::write(path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    crate::files::save(path, text.as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(Told {
         notes: if dmr > 0 { vec![chirp::Note::Dmr.text(dmr)] } else { Vec::new() },
         ..format!("Wrote the FM channels to {}.", path.display()).into()
