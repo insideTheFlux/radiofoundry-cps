@@ -418,8 +418,14 @@ pub fn secrets(bytes: &[u8]) -> Secrets {
 }
 
 /// Makes an image's bytes fit for a file: with `keys`, all the codeplug holds; without, no secret key, and no settings
-/// area that can't be read. In both, the bytes behind the area's entries go: an earlier key can be left there.
+/// area that can't be read. In both, what is no part of the codeplug goes (`unused`): another key can be left there.
 pub fn for_file(bytes: &mut [u8], keys: bool) {
+    area_for_file(bytes, keys);
+    crate::unused::clear(bytes);
+}
+
+/// The settings area of a file. The bytes behind its entries go in any case: an earlier key can be left there.
+fn area_for_file(bytes: &mut [u8], keys: bool) {
     let area = decode_area(bytes);
     match area.state {
         AreaState::Valid => {
@@ -850,17 +856,17 @@ mod tests {
         assert_eq!(count_secrets(&b), 2);
         assert!(is_secret(0x03FF) && is_secret(0x1CFF) && !is_secret(0x0100) && !is_secret(0x1D00));
         assert_eq!(secrets(&b), Secrets::Keys(2));
-        for_file(&mut b, false);
+        area_for_file(&mut b, false);
         assert_eq!(secrets(&b), Secrets::None);
         let keys: Vec<u16> = decode_area(&b).entries.iter().map(|x| x.key).collect();
         assert_eq!(keys, vec![0x0100, 0x0001, 0x0400]);
         // No secrets: nothing changes. Not a valid area: nothing changes.
         let again = b.clone();
         for keys in [false, true] {
-            for_file(&mut b, keys);
+            area_for_file(&mut b, keys);
             assert_eq!(b, again);
             let mut erased = blank();
-            for_file(&mut erased, keys);
+            area_for_file(&mut erased, keys);
             assert_eq!(erased, blank());
         }
     }
@@ -877,7 +883,7 @@ mod tests {
             assert!(holds(&b) && count_secrets(&b) == keys);
             for include in [true, false] {
                 let mut file = b.clone();
-                for_file(&mut file, include);
+                area_for_file(&mut file, include);
                 assert!(!holds(&file), "{keys} {include}");
                 assert_eq!(count_secrets(&file), if include { keys } else { 0 });
                 assert_eq!(decode_area(&file).entries[0], entries[0]);
@@ -889,9 +895,9 @@ mod tests {
             b[KV_ADDR + at] = v;
             assert_eq!((secrets(&b), count_secrets(&b)), (Secrets::Unread, 0));
             let mut file = b.clone();
-            for_file(&mut file, true);
+            area_for_file(&mut file, true);
             assert_eq!(file, b, "included: as it is");
-            for_file(&mut file, false);
+            area_for_file(&mut file, false);
             assert!(!holds(&file));
             assert_eq!(decode_area(&file).state, AreaState::Empty);
             // and nothing else of the image changed

@@ -32,6 +32,7 @@ pub mod satellites;
 pub mod stock_dm32;
 pub mod stock_tyt;
 pub mod systems;
+pub mod unused;
 pub mod yaml;
 
 pub use image::Image;

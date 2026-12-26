@@ -37,6 +37,7 @@ mod gui_tests;
 
 use doc::Doc;
 use eframe::egui;
+use rfcps_core::detect;
 use rfcps_core::freqs;
 use rfcps_core::kv::{self, Secrets};
 use rfcps_core::modes;
@@ -608,7 +609,7 @@ impl App {
             let mut img = d.encoded();
             let secrets = kv::secrets(img.bytes());
             kv::for_file(img.bytes_mut(), include_keys);
-            match files::save(path, img.bytes()) {
+            match files::save(path, detect::saved(img.bytes())) {
                 Ok(()) => {
                     let without = match secrets {
                         Secrets::Keys(1) if !include_keys => " without its secret key".into(),

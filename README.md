@@ -69,6 +69,9 @@ Items marked **(new)** came with 0.7.0. Items marked **(next)** are in the code 
 - Leaves encryption keys out of a saved file unless you include them, and never leaves an old one behind unnoticed: not one
   that was deleted earlier, not one in a damaged settings area, and none of the radio's own from a dump of its memory
   **(next)**.
+- Leaves out of a saved file what is no part of the codeplug: remains of deleted records, and data and keys other firmware left
+  behind. A boot PIN, a programming password and DTMF kill and wake codes, which only other firmware uses, are not in it
+  either: set them again if you go back to that firmware. The backup made before a write has everything **(next)**.
 - Takes no encryption key from a radio without a word. A codeplug from a file, which mostly has none, leaves the radio's own
   in place for every system both have, and asks before one would go or be replaced. The backup made before a write has them,
   and only your account can read it **(next)**.

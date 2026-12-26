@@ -516,6 +516,34 @@ fn a_memory_or_a_backup_opens_as_in_the_web_editor() {
     eprintln!("{} radios, and memories and backups opened as in the web editor: {seen:?}", RADIOS.len());
 }
 
+/// A saved file, and `codeplug.bin`, of a codeplug with leftovers of every kind is the web editor's byte for byte, with the
+/// secret keys and without (`saved_js.mjs`; `RFCPS_SAVED_DIR`).
+#[test]
+fn a_saved_file_leaves_out_what_the_web_editors_does() {
+    use rfcps_core::{detect, iddb, kv};
+    let Ok(dir) = std::env::var("RFCPS_SAVED_DIR") else {
+        eprintln!("RFCPS_SAVED_DIR not set: skipped");
+        return;
+    };
+    let mut bases = std::collections::HashMap::new();
+    let mut n = 0;
+    for line in std::fs::read_to_string(format!("{dir}/cases.jsonl")).unwrap().lines() {
+        let c: serde_json::Value = serde_json::from_str(line).unwrap();
+        let name = c["base"].as_str().unwrap();
+        let base = bases.entry(name.to_string()).or_insert_with(|| std::fs::read(format!("{dir}/{name}.bin")).unwrap());
+        let b = patched(base.clone(), &c["edits"]);
+        for f in c["files"].as_array().unwrap() {
+            let mut img = Image::from_bytes(&b);
+            kv::for_file(img.bytes_mut(), f[0].as_bool().unwrap());
+            let file = if f[1].as_bool().unwrap() { iddb::tftp_file(&img, usize::MAX).0 } else { detect::saved(img.bytes()).to_vec() };
+            assert_eq!((file.len() as u64, u64::from(sum(&file))), (f[2].as_u64().unwrap(), f[3].as_u64().unwrap()), "{f} {}", &line[..line.len().min(300)]);
+            n += 1;
+        }
+    }
+    assert!(n > 1000, "{n}");
+    eprintln!("{n} files with what the web editor's have in them");
+}
+
 /// The CHIRP export of a real image is, byte for byte, the web editor's (`RFCPS_CHIRP_CSV`).
 #[test]
 fn the_chirp_export_matches_the_web_editor() {

@@ -1429,6 +1429,43 @@ fn no_key_gets_into_a_saved_file_unasked() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What other firmware or a deleted record left in the codeplug is in no saved file, and saving it is no edit.
+#[test]
+fn a_saved_file_has_the_codeplug_and_nothing_else() {
+    const LEFT: [u8; 16] = *b"LEFT-BY-ANOTHER!";
+    let dir = std::env::temp_dir().join(format!("rfcps-leftovers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join("to.bin");
+    let mut cp = Codeplug::decode(&Image::blank());
+    let mut c = Channel::new(1, 146_520_000, 146_520_000);
+    c.name = "Simplex".into();
+    cp.channels.push(c);
+    let clean = cp.encode(&Image::blank());
+    let mut img = clean.clone();
+    let recs: Vec<_> = (0..60_000).map(|i| rfcps_core::iddb::Record { id: 9_990_000 + i, text: format!("N0{i:06}") }).collect();
+    rfcps_core::iddb::write(&mut img, &recs, Default::default()).unwrap();
+    // a gap, a channel's slot that is not in use, a password's place
+    for at in [0x5800, 0x4000, 0x1408] {
+        img.bytes_mut()[at..at + 16].copy_from_slice(&LEFT);
+    }
+    let holds = |b: &[u8]| b.windows(16).any(|w| w == LEFT);
+    let mut app = App::with_ports(Vec::new());
+    app.open_image(img.bytes(), "radio".into());
+    app.save_to(&to, true);
+    let file = std::fs::read(&to).unwrap();
+    assert!(!holds(&file) && app.status.ends_with("to.bin."), "{}", app.status);
+    assert_eq!((Codeplug::decode(&Image::from_bytes(&file)).channels, rfcps_core::iddb::read(&file)), (cp.channels.clone(), recs));
+    let d = app.doc.as_mut().unwrap();
+    assert!(!d.unsaved() && !d.dirty() && holds(d.encoded().bytes()), "the open codeplug stays as the radio has it");
+    app.chosen(Choose::ExportTftp(true), vec![to.clone()]);
+    assert!(!holds(&std::fs::read(&to).unwrap()));
+    // the names of a database that was removed don't stay either
+    app.doc.as_mut().unwrap().change_iddb(rfcps_core::iddb::erase);
+    app.save_to(&to, true);
+    assert!(std::fs::read(&to).unwrap() == clean.bytes());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // --- DMR Tier III ---
 
 fn t3_system_with_channel() -> System {
