@@ -93,6 +93,31 @@ pub struct Version {
     /// The commit its firmware was built from.
     pub git: String,
     pub features: Vec<String>,
+    /// The whole answer.
+    pub text: String,
+}
+
+/// One request and what became of it, for a log: never the data in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Exchange {
+    pub cmd: u8,
+    /// Which of a command's operations, for the commands that have several.
+    pub op: Option<u8>,
+    pub outcome: Outcome,
+    pub ms: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// An answer of this many bytes.
+    Ok(usize),
+    Status(u8, Option<u8>),
+    /// The radio is there, but the answer or the request got lost.
+    Lost,
+    /// The radio said nothing at all.
+    Silent,
+    /// The port failed, or the answer made no sense.
+    Failed,
 }
 
 pub struct Radio<P> {
@@ -105,7 +130,11 @@ pub struct Radio<P> {
     trace: Option<(std::fs::File, Instant)>,
     /// Ping once when a reply is late (`request`); off while `settle` sends its own pings.
     nudge: bool,
+    watch: Option<Watch>,
 }
+
+/// Hears every request on the link when it is over.
+pub type Watch = Box<dyn FnMut(Exchange) + Send>;
 
 impl<P: Read + Write> Radio<P> {
     pub fn new(port: P) -> Self {
@@ -116,7 +145,13 @@ impl<P: Read + Write> Radio<P> {
             timeout: Duration::from_secs(2),
             trace: None,
             nudge: true,
+            watch: None,
         }
+    }
+
+    /// Tells `f` what became of every request from now on.
+    pub fn watch(&mut self, f: Watch) {
+        self.watch = Some(f);
     }
 
     /// Logs the link's traffic to `path` (appended): each frame sent and each run of bytes received, with the time
@@ -167,6 +202,24 @@ impl<P: Read + Write> Radio<P> {
     /// Sends one command and waits `wait` for its answer. `None`: the radio is there, but the answer (or the command) got
     /// lost. A radio that says nothing at all is `LinkError::Timeout`.
     pub(crate) fn request_once(&mut self, cmd: u8, payload: &[u8], wait: Duration) -> Result<Option<Vec<u8>>> {
+        let start = Instant::now();
+        let result = self.exchange(cmd, payload, wait);
+        if let Some(f) = &mut self.watch {
+            // the storage, codeplug and satellite commands start with an operation; another's first byte is data
+            let op = payload.first().copied().filter(|_| matches!(cmd, 0x0F | 0x1C | 0x26));
+            let outcome = match &result {
+                Ok(Some(answer)) => Outcome::Ok(answer.len()),
+                Ok(None) => Outcome::Lost,
+                Err(LinkError::Status { status, reason }) => Outcome::Status(*status, *reason),
+                Err(LinkError::Timeout) => Outcome::Silent,
+                Err(_) => Outcome::Failed,
+            };
+            f(Exchange { cmd, op, outcome, ms: start.elapsed().as_millis() as u32 });
+        }
+        result
+    }
+
+    fn exchange(&mut self, cmd: u8, payload: &[u8], wait: Duration) -> Result<Option<Vec<u8>>> {
         if payload.len() > frame::MAX_REQUEST {
             return Err(LinkError::Protocol(format!(
                 "request of {} bytes",
@@ -274,6 +327,7 @@ impl<P: Read + Write> Radio<P> {
             board: line("board="),
             git: line("git="),
             features: line("features=").split(',').filter(|s| !s.is_empty()).map(String::from).collect(),
+            text: text.to_string(),
         })
     }
 
@@ -420,6 +474,11 @@ const SETTLE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Opens a serial port at the debug link's 115200 baud, 8N1, DTR on, and settles the link (`Radio::settle`).
 pub fn open(name: &str) -> Result<Radio<Box<dyn serialport::SerialPort>>> {
+    open_watched(name, None)
+}
+
+/// `open`, with every request told to `watch` from the first on (`Radio::watch`).
+pub fn open_watched(name: &str, watch: Option<Watch>) -> Result<Radio<Box<dyn serialport::SerialPort>>> {
     // DTR on, as Linux sets it anyway: RadioFoundry's USB serial port (TinyUSB) counts a host without DTR as gone,
     // and stops a reply when its 512-byte transmit buffer fills. On Windows, where DTR stays off unless asked, every
     // reply longer than about 576 bytes was cut there and the read stopped at the first full block.
@@ -429,6 +488,7 @@ pub fn open(name: &str) -> Result<Radio<Box<dyn serialport::SerialPort>>> {
         .open()
         .map_err(|e| LinkError::Io(io::Error::other(e.to_string())))?;
     let mut radio = Radio::new(port);
+    radio.watch = watch;
     if let Some(path) = std::env::var_os("RFCPS_TRACE") {
         let _ = radio.trace_to(std::path::Path::new(&path));
     }

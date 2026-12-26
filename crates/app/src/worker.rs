@@ -3,6 +3,7 @@
 
 //! Serial work on a thread of its own, so the window stays alive while a radio is read.
 
+use crate::report;
 use eframe::egui;
 use rfcps_core::Image;
 use std::sync::atomic::AtomicBool;
@@ -33,12 +34,25 @@ pub enum IddbMsg {
     Done(Result<Option<Image>, String>),
 }
 
+/// Opens the radio on `port`; its requests go in the problem report's log.
+fn open(port: &str) -> Result<rfcps_link::Radio<impl std::io::Read + std::io::Write>, rfcps_link::LinkError> {
+    report::note(&format!("opening {port}"));
+    rfcps_link::open_watched(port, Some(report::watch()))
+}
+
+/// What the radio says it is, for the problem report too; `None` when it doesn't.
+fn version<P: std::io::Read + std::io::Write>(radio: &mut rfcps_link::Radio<P>) -> Option<rfcps_link::Version> {
+    let v = radio.version().ok()?;
+    report::radio(&v);
+    Some(v)
+}
+
 /// Reads the ID database of the radio on `port`, if it is the one that holds the codeplug `base`, on a new thread.
 pub fn read_iddb(port: String, base: Image, ctx: egui::Context, stop: Arc<AtomicBool>) -> Receiver<IddbMsg> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let result = (|| {
-            let mut radio = rfcps_link::open(&port).map_err(|e| e.to_string())?;
+            let mut radio = open(&port).map_err(|e| e.to_string())?;
             radio.ping().map_err(|e| e.to_string())?;
             if !radio.holds(&base).map_err(|e| e.to_string())? {
                 return Err("the radio's codeplug is not the one that was read (another radio, or changed on the radio since). Read from the radio again first".to_string());
@@ -66,10 +80,12 @@ pub fn read_radio(port: String, ctx: egui::Context, stop: Arc<AtomicBool>) -> Re
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let result: Result<(), String> = (|| {
-            let mut radio = rfcps_link::open(&port).map_err(|e| e.to_string())?;
+            let mut radio = open(&port).map_err(|e| e.to_string())?;
             radio.ping().map_err(|e| {
                 format!("{e} (is it a RadioFoundry radio, switched on, on this port?)")
             })?;
+            // the ID database format, the modes the radio runs and what it is: first, so a report has it if the read fails
+            let version = version(&mut radio);
             let img = radio
                 .read_image_until(
                     &mut |done, total| {
@@ -79,12 +95,11 @@ pub fn read_radio(port: String, ctx: egui::Context, stop: Arc<AtomicBool>) -> Re
                     &stop,
                 )
                 .map_err(|e| e.to_string())?;
-            // one VERSION request gives the ID database format, the modes the radio runs and what it is
-            let version = radio.version().ok();
             let facts = RadioFacts {
                 compact: version.as_ref().map(|v| v.features.iter().any(|x| x == "IDDB_COMPACT")),
                 end: radio.checked_info().ok().map(|i| i.image_end as usize),
             };
+            report::note(&format!("read; the radio's image ends at {:#x}", facts.end.unwrap_or(0)));
             let _ = tx.send(Msg::Facts(facts));
             let _ = tx.send(Msg::Version(version));
             // the codeplug is shown at once; a radio that can't say what database it holds is read without it
@@ -153,8 +168,9 @@ pub fn send_satellites(port: String, set: Vec<rfcps_core::satellites::Entry>, ct
             ctx.request_repaint();
         };
         let result = (|| {
-            let mut radio = rfcps_link::open(&port).map_err(|e| format!("Not sent: {e}."))?;
+            let mut radio = open(&port).map_err(|e| format!("Not sent: {e}."))?;
             radio.ping().map_err(|e| format!("Not sent: {e}. Is it a RadioFoundry radio, switched on, on this port?"))?;
+            version(&mut radio);
             radio.write_satellites(&set, &mut |s| say(SatMsg::Step(s))).map_err(|e| e.to_string())
         })();
         say(SatMsg::Done(result));
@@ -323,14 +339,20 @@ pub fn write_radio(
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let say = |m: WriteMsg| {
+            if let WriteMsg::Phase(p) = &m {
+                report::note(p);
+            }
             let _ = tx.send(m);
             ctx.request_repaint();
         };
         let result = (|| {
-            let mut radio = rfcps_link::open(&port).map_err(|e| e.to_string())?;
+            let from = if base.is_some() { "read from the radio" } else { "from a file, new or for the next radio" };
+            report::note(&format!("writing a codeplug {from}; ID database too: {iddb}; keep the radio's identity: {}", keep.is_some()));
+            let mut radio = open(&port).map_err(|e| e.to_string())?;
             radio.ping().map_err(|e| {
                 format!("{e} (is it a RadioFoundry radio, switched on, on this port?)")
             })?;
+            version(&mut radio);
             // a radio that can't store a codeplug: told before a backup is made
             let info = radio.writable_info().map_err(|e| e.to_string())?;
             if iddb {

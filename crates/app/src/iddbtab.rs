@@ -249,6 +249,11 @@ fn number(s: &str, default: u32) -> u32 {
 }
 
 impl IdDbUi {
+    /// The last result, for the problem report's log.
+    pub fn told(&self) -> Option<String> {
+        self.message.as_ref().map(|m| m.0.clone())
+    }
+
     /// Asks whether to remove the ID database, as its button does.
     pub fn ask_remove(&mut self) {
         self.confirm = Some(Confirm::Remove);

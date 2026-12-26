@@ -67,6 +67,11 @@ fn read_choice(text: &str) -> Option<BTreeSet<u32>> {
 }
 
 impl Satellites {
+    /// The last result, for the problem report's log.
+    pub fn told(&self) -> Option<String> {
+        self.said.as_ref().map(|s| s.1.clone())
+    }
+
     /// Takes the choice kept in `path` (if it is there), and keeps it there from now on.
     pub fn keep_choice_in(&mut self, path: PathBuf) {
         if let Some(c) = std::fs::read_to_string(&path).ok().and_then(|t| read_choice(&t)) {

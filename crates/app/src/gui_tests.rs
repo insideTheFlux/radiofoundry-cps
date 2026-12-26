@@ -124,6 +124,78 @@ fn the_satellites_window_opens_without_a_codeplug() {
     assert!(!h.state_mut().doc.as_mut().unwrap().unsaved(), "no part of the codeplug");
 }
 
+/// The program's part of the report, in its window.
+fn report_text(h: &H) -> String {
+    h.get_by_role_and_label(Role::MultilineTextInput, "What the program knows").value().unwrap()
+}
+
+#[test]
+fn a_problem_report_can_be_read_changed_and_copied() {
+    let mut h = harness();
+    click(&mut h, "Report a problem…");
+    let t = report_text(&h);
+    for part in ["RadioFoundry CPS", "Codeplug: none open", "Ports: none", "Open an image file, or read from a radio."] {
+        assert!(t.contains(part), "{part}: {t}");
+    }
+    // the first box has the keyboard
+    const SAID: &str = "What were you doing, and what happened?";
+    let question = h.get_by_role_and_label(Role::MultilineTextInput, SAID);
+    assert!(question.is_focused());
+    question.type_text("It stopped at 40%.");
+    h.run();
+    h.get_by_label("Copy the report").click();
+    h.step();
+    let copied: Vec<String> = h.output().platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).collect();
+    assert_eq!(copied.len(), 1);
+    assert!(copied[0].starts_with("It stopped at 40%.\n\n```text\nRadioFoundry CPS ") && copied[0].ends_with("\n```\n"), "{copied:?}");
+    h.run();
+    h.get_by_label("Copied. Paste it on the GitHub page.");
+    click(&mut h, "Close");
+    assert!(h.query_by_label(SAID).is_none());
+}
+
+/// Whatever the program was told or told the person: no name, call sign, ID or file name gets into a report.
+#[test]
+fn a_problem_report_names_nobody() {
+    let dir = std::env::temp_dir().join(format!("rfcps-Ann Example-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = App::with_ports(Vec::new());
+    app.new_codeplug();
+    let d = app.doc.as_mut().unwrap();
+    (d.cp.general.radio_name, d.cp.general.dmr_id, d.cp.general.boot_line1) = ("Q0ANN".into(), 9_991_234, "Annies radio".into());
+    let mut c = Channel::new(1, 146_520_000, 146_520_000);
+    c.name = "Q0ANN home".into();
+    d.cp.channels.push(c);
+    d.generation += 1;
+    let mut h = harness_with(app);
+    let file = dir.join("Q0ANN Annies codeplug.bin");
+    h.state_mut().save_to(&file, true);
+    h.run();
+    h.state_mut().open_path(&file);
+    h.run();
+    h.state_mut().open_path(&dir.join("Annies notes.txt"));
+    h.run();
+    h.state_mut().notice = None;
+    // a write to a radio that failed, and one that went well and names what the radio kept
+    h.state_mut().banner = Some((false, format!("Write failed: the radio refused (status 7, reason 6). The radio's codeplug was saved first as {}.", file.display())));
+    h.run();
+    h.get_by_label("Report…");
+    h.state_mut().banner = Some((true, "The radio now holds this codeplug (3 block(s) written and read back to verify).\nThe radio kept its own name (Annie), DMR ID (9991234) and boot text.".into()));
+    h.run();
+    assert!(h.query_by_label("Report…").is_none(), "only under a failure");
+    click(&mut h, "Report a problem…");
+    let t = report_text(&h);
+    for part in ["Saved [file].bin.", "[file].txt was not opened.", "status 7, reason 6", "The radio now holds this codeplug (3 block(s)", "from a file, or new; 1 channels"] {
+        assert!(t.contains(part), "{part}: {t}");
+    }
+    let mine = t.to_lowercase();
+    let user = std::env::var("USER").unwrap_or_else(|_| "nobody-at-all".into()).to_lowercase();
+    for name in ["annie", "ann example", "q0ann", "9991234", "home/", &user] {
+        assert!(!mine.contains(name), "{name}: {t}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn the_import_and_export_menus_list_their_formats() {
     let mut h = harness_with_doc();
@@ -190,7 +262,7 @@ fn a_signaling_tone_can_be_heard_before_it_is_written() {
 fn the_general_tab_shows_the_radio_last_read() {
     let mut h = harness_on_general();
     assert!(h.query_by_label("Radio last read").is_none());
-    let v = rfcps_link::Version { board: "DM-32UV".into(), git: "120f0e72".into(), features: vec![] };
+    let v = rfcps_link::Version { board: "DM-32UV".into(), git: "120f0e72".into(), ..Default::default() };
     h.state_mut().last_radio = Some(("/dev/ttyUSB0".into(), v));
     h.run();
     for l in ["Radio last read", "DM-32UV", "120f0e72", "/dev/ttyUSB0"] {
@@ -1290,12 +1362,12 @@ fn no_key_gets_into_a_saved_file_unasked() {
         (file.windows(KEY.len()).any(|w| w == KEY), app.status.clone(), !app.doc.as_mut().unwrap().unsaved())
     };
     // an earlier key behind the entries: nothing is asked, and it is gone
-    let mut old = with(&[plain.clone()]);
+    let mut old = with(std::slice::from_ref(&plain));
     old[KV_ADDR + 900..KV_ADDR + 919].copy_from_slice(&KEY);
     let (held, status, saved) = save(&old, true);
     assert!(!held && saved && status.ends_with("to.bin."), "{status}");
     // a dump of the radio's memory with its own keys
-    let mut dump = with(&[plain.clone()]);
+    let mut dump = with(std::slice::from_ref(&plain));
     dump.resize(0x100_0000, 0xFF);
     dump[0x12345..0x12358].copy_from_slice(&KEY);
     assert!(!save(&dump, true).0);

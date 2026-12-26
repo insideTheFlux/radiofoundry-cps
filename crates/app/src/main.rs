@@ -15,6 +15,7 @@ mod exchange;
 mod general;
 mod iddbtab;
 mod lists;
+mod report;
 mod satellites;
 mod aprs;
 mod dtmf;
@@ -44,7 +45,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use worker::Msg;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
     Channels,
     Zones,
@@ -80,6 +81,10 @@ struct App {
     contact: Option<u16>,
     iddb: iddbtab::IdDbUi,
     satellites: satellites::Satellites,
+    report: report::Report,
+    /// What the person was told last (the bottom bar, a write's result, a notice, the two tabs' messages), as the problem
+    /// report's log has it.
+    told: [Option<String>; 5],
     /// What the last read learned about the radio (for the ID database).
     radio_facts: worker::RadioFacts,
     /// What the radio of the running read is, until its codeplug becomes the document.
@@ -108,7 +113,7 @@ struct App {
     /// Asking whether a saved image may carry the codeplug's secret keys: what it holds, and whether the file is a
     /// `codeplug.bin` for USB network mode.
     confirm_keys: Option<(Secrets, bool)>,
-    /// The green or red bar under the toolbar after a write; the x closes it.
+    /// The green or red bar under the toolbar after a write or a failed read; the x closes it.
     banner: Option<(bool, String)>,
     /// A file chooser that is open (on its own thread, so the window stays alive) and what to do with its answer.
     chooser: Option<(Choose, Receiver<Vec<PathBuf>>)>,
@@ -176,6 +181,8 @@ impl App {
             contact: None,
             iddb: iddbtab::IdDbUi::default(),
             satellites: satellites::Satellites::default(),
+            report: report::Report::default(),
+            told: Default::default(),
             radio_facts: worker::RadioFacts::default(),
             pending_version: None,
             last_radio: None,
@@ -245,7 +252,10 @@ impl App {
                 Err(e) if e == rfcps_link::LinkError::Stopped.to_string() => {
                     self.status = "Reading stopped. Nothing was read.".to_string();
                 }
-                Err(e) => self.status = format!("Reading failed: {e}"),
+                Err(e) => {
+                    self.status = "Nothing was read.".into();
+                    self.banner = Some((false, format!("Reading failed: {e}")));
+                }
             }
         }
         if let Some(s) = seen {
@@ -368,6 +378,7 @@ impl App {
             self.read_stop.clone(),
         ));
         self.status = format!("Reading {}…", self.port);
+        self.banner = None;
     }
 
     /// An empty codeplug to fill in. It did not come from the radio, so writing it replaces what the radio holds.
@@ -737,6 +748,53 @@ impl App {
         }
     }
 
+    /// Puts what the person was told since the last frame in the problem report's log.
+    fn log_told(&mut self) {
+        let now = [
+            Some(self.status.clone()).filter(|s| !s.is_empty()),
+            // a write that went well names the radio after its first line
+            self.banner.as_ref().and_then(|(ok, t)| if *ok { t.lines().next().map(String::from) } else { Some(t.clone()) }),
+            self.notice.as_ref().map(|(title, lines)| format!("{title}: {}", lines.first().map_or("", String::as_str))),
+            self.iddb.told(),
+            self.satellites.told(),
+        ];
+        for (new, old) in now.into_iter().zip(&mut self.told) {
+            if new != *old {
+                if let Some(t) = &new {
+                    report::note(t);
+                }
+                *old = new;
+            }
+        }
+    }
+
+    /// What a problem report says of this window: counts, no names.
+    fn facts(&self) -> Vec<String> {
+        let codeplug = self.doc.as_ref().map_or("none open".to_string(), |d| {
+            let (cp, errors) = (&d.cp, problems::error_count(&self.problems));
+            let from = if d.from_file { "from a file, or new" } else { "read from the radio" };
+            format!(
+                "{from}; {} channels, {} zones, {} contacts, {} RX group lists, {} DTMF, {} APRS, {} systems, {} names in the ID database; {errors} errors, {} warnings; the {:?} tab is open",
+                cp.channels.len(),
+                cp.zones.len(),
+                cp.contacts.len(),
+                cp.rx_lists.len(),
+                cp.dtmf_contacts.len(),
+                cp.aprs.len(),
+                cp.systems.len(),
+                cp.iddb.as_ref().map_or(0, |h| h.count),
+                self.problems.len() - errors,
+                self.tab
+            )
+        });
+        vec![report::ports(&self.ports, &self.port), format!("Codeplug: {codeplug}")]
+    }
+
+    fn open_report(&mut self) {
+        self.log_told();
+        self.report.open(&self.facts(), &worker::data_dir());
+    }
+
     /// A read is running.
     fn busy(&self) -> bool {
         self.reading.is_some() || self.reading_iddb.is_some()
@@ -912,6 +970,11 @@ impl App {
             {
                 self.satellites.open = true;
             }
+            ui.separator();
+            let r = ui.button("Report a problem…").on_hover_text("A text about what happened, to copy into an issue on GitHub. Nothing is sent.");
+            if r.clicked() {
+                self.open_report();
+            }
         });
         if busy {
             let (d, t) = self.progress;
@@ -994,6 +1057,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
         self.keep_draft(&ui.ctx().clone());
+        self.log_told();
     }
 }
 
@@ -1126,6 +1190,7 @@ impl App {
             self.radio_facts = f;
         }
         self.satellites.show(&ctx, &port, &self.port_label());
+        self.report.show(&ctx);
         // Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) outside a text field
         let (z, y, shift) = ui.input(|i| {
             (
@@ -1152,7 +1217,7 @@ impl App {
         if let Some((ok, text)) = self.banner.clone() {
             let p = theme::palette(ui);
             let colour = if ok { p.ok } else { p.bad };
-            let mut close = false;
+            let (mut close, mut report) = (false, false);
             egui::Panel::top("banner").show(ui, |ui| {
                 egui::Frame::new()
                     .fill(colour.gamma_multiply(0.16))
@@ -1165,12 +1230,18 @@ impl App {
                             if ui.small_button("x").on_hover_text("Close").clicked() {
                                 close = true;
                             }
+                            if !ok && ui.small_button("Report…").clicked() {
+                                report = true;
+                            }
                             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.label(text.as_str()));
                         });
                     });
             });
             if close {
                 self.banner = None;
+            }
+            if report {
+                self.open_report();
             }
         }
         egui::Panel::bottom("status").show(ui, |ui| {
@@ -1463,9 +1534,13 @@ fn main() -> eframe::Result<()> {
     // process. RFCPS_WAYLAND=1 keeps Wayland.
     #[cfg(target_os = "linux")]
     if prefer_x11(|k| std::env::var_os(k)) {
+        if let Some(w) = std::env::var_os("WAYLAND_DISPLAY") {
+            let _ = report::WAYLAND.set(w);
+        }
         std::env::remove_var("WAYLAND_DISPLAY");
         std::env::remove_var("WAYLAND_SOCKET");
     }
+    report::catch_crashes(worker::data_dir());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1240.0, 680.0])
@@ -1487,6 +1562,9 @@ fn main() -> eframe::Result<()> {
             app.iddb.keep_choices_in(worker::data_dir().join("id-database-settings.json"));
             app.satellites.keep_choice_in(worker::data_dir().join("satellites.json"));
             app.use_drafts(worker::data_dir().join("drafts"));
+            if report::crashed(&worker::data_dir()) {
+                app.status = "The program stopped by itself last time. Report a problem, at the top, has the details.".into();
+            }
             // `rfcps file.bin` opens that image at start.
             if let Some(path) = std::env::args_os().nth(1) {
                 app.open_path(std::path::Path::new(&path));
