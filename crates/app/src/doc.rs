@@ -83,6 +83,11 @@ impl Doc {
         if self.cp == before {
             return;
         }
+        // so the window shows what a file and a radio get
+        rfcps_core::modes::sync(&mut self.cp);
+        if self.cp == before {
+            return;
+        }
         let now = Instant::now();
         let same = matches!(self.last_push, Some((t, f)) if now.duration_since(t) < COALESCE && f == focus && focus.is_some());
         if !same {

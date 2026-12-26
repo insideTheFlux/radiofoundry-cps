@@ -565,6 +565,14 @@ pub fn stand_in(c: &mut Channel, systems: &[System]) {
     }
 }
 
+/// Every channel of a kind brought to the record it is stored as: an edit of its system can have changed that, and one of
+/// its own frequencies, where it has none, doesn't count.
+pub fn sync(cp: &mut crate::model::Codeplug) {
+    for c in cp.channels.iter_mut().filter(|c| c.tagged.is_some()) {
+        stand_in(c, &cp.systems);
+    }
+}
+
 /// Whether a kind keeps its own frequencies in the record: the conventional kinds do; one that follows a system
 /// takes the system's control channel's.
 pub fn own_freqs(kind: u8) -> bool {
@@ -1096,6 +1104,32 @@ mod tests {
         // Back to plain: transmit allowed returns as the receive-only bit.
         set_kind(&mut c, 0, Mode::Fm, &[]);
         assert_eq!((c.kind(), c.mode, c.rx_only), (0, Mode::Fm, false));
+    }
+
+    /// A trunked channel shows its system's control channel, as the file has it, whatever was edited.
+    #[test]
+    fn a_trunked_channel_follows_its_system() {
+        use crate::systems::{SysEntry, System, SYSTEM_T3};
+        let mut cp = plan();
+        let mut s = System::new(SYSTEM_T3, "Net");
+        s.number = 1;
+        let body = EntryBody::T3Channel { lcn: 1, rx_hz: 438_100_000, tx_hz: 443_100_000, cc: None };
+        s.entries.push(SysEntry { cls: 0, group: 0xFF, control: true, flags: 0, body, raw: Vec::new() });
+        cp.systems.push(s);
+        cp.channels = vec![ch(1, "Trunked"), tagged_p25(2, "P25"), ch(3, "Plain")];
+        set_kind(&mut cp.channels[0], KIND_T3, Mode::Dmr, &cp.systems);
+        for c in &mut cp.channels {
+            (c.rx_hz, c.tx_hz) = (446_000_000, 441_000_000);
+        }
+        if let EntryBody::T3Channel { rx_hz, .. } = &mut cp.systems[0].entries[0].body {
+            *rx_hz = 439_000_000;
+        }
+        let stored = crate::model::Codeplug::decode(&cp.encode(&crate::Image::blank()));
+        assert_ne!(cp.channels, stored.channels);
+        sync(&mut cp);
+        let freqs = |cp: &crate::model::Codeplug| cp.channels.iter().map(|c| (c.rx_hz, c.tx_hz)).collect::<Vec<_>>();
+        assert_eq!(freqs(&cp), [(439_000_000, 443_100_000), (446_000_000, 441_000_000), (446_000_000, 441_000_000)]);
+        assert_eq!(freqs(&cp), freqs(&stored));
     }
 
     #[test]

@@ -123,7 +123,8 @@ pub fn fallback_combo(ui: &mut Ui, salt: (&str, u16), width: f32, value: &mut Fa
 }
 
 /// A text field that applies its text only when `accept` gives a value for it; while it is being typed the text
-/// stays as typed, and a rejected text is outlined in red.
+/// stays as typed, and a rejected text is outlined in red. A text that ends up rejected gives the value back that was there
+/// before: of 1296, which no channel holds, the 129 on the way doesn't stay.
 pub fn checked_text<T: Clone>(
     ui: &mut Ui,
     id: egui::Id,
@@ -133,9 +134,9 @@ pub fn checked_text<T: Clone>(
 ) -> (Response, Option<T>) {
     let focused = ui.memory(|m| m.has_focus(id));
     let mut text: String = if focused {
-        ui.data_mut(|d| d.get_temp(id)).unwrap_or(shown)
+        ui.data_mut(|d| d.get_temp(id)).unwrap_or_else(|| shown.clone())
     } else {
-        shown
+        shown.clone()
     };
     let bad = accept(&text).is_none();
     if bad {
@@ -148,9 +149,17 @@ pub fn checked_text<T: Clone>(
             .desired_width(width),
     );
     let mut out = None;
+    let before = id.with("before");
+    if r.gained_focus() {
+        // what was typed here an earlier time is over
+        ui.data_mut(|d| {
+            d.insert_temp(id, shown.clone());
+            d.insert_temp(before, shown);
+        });
+    }
     if r.changed() {
         ui.data_mut(|d| d.insert_temp(id, text.clone()));
-        out = accept(&text);
+        out = accept(&text).or_else(|| accept(&ui.data(|d| d.get_temp::<String>(before))?));
     }
     (r, out)
 }
