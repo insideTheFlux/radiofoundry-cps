@@ -102,7 +102,7 @@ fn read_inner(port: &str, out: &str) -> Result<(), String> {
     if rfcps_core::iddb::drop_hollow(&mut image) {
         eprintln!("the radio's DMR ID database is not in the file");
     }
-    std::fs::write(out, image.bytes()).map_err(|e| format!("{out}: {e}"))?;
+    crate::files::save(std::path::Path::new(out), image.bytes()).map_err(|e| format!("{out}: {e}"))?;
     println!("read {} bytes in {:.1} s to {out}", image.len(), t.elapsed().as_secs_f32());
     Ok(())
 }

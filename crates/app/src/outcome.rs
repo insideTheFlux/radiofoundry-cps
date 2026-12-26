@@ -141,7 +141,7 @@ pub fn done(w: &WriteDone) -> Outcome {
         (kept, 0) => o.facts.push(fact("Keys", format!("The radio kept its {}", many(kept, "encryption key")))),
         (kept, gone) => {
             let kept = if kept > 0 { format!("{kept} kept, ") } else { String::new() };
-            o.facts.push(Fact { what: "Keys", value: format!("{kept}{gone} removed from the radio"), more: "Still in the backup.".into() });
+            o.facts.push(Fact { what: "Keys", value: format!("{kept}{gone} taken from the radio"), more: "Still in the backup.".into() });
         }
     }
     o.facts.extend(o.backup.as_deref().map(|b| backup_fact(b, home().as_deref())));
@@ -235,8 +235,8 @@ mod tests {
         assert_eq!(told((0, 0)), None);
         assert_eq!(told((1, 0)).unwrap(), "Keys: The radio kept its encryption key");
         assert_eq!(told((3, 0)).unwrap(), "Keys: The radio kept its 3 encryption keys");
-        assert_eq!(told((0, 2)).unwrap(), "Keys: 2 removed from the radio");
-        assert_eq!(told((1, 2)).unwrap(), "Keys: 1 kept, 2 removed from the radio");
+        assert_eq!(told((0, 2)).unwrap(), "Keys: 2 taken from the radio");
+        assert_eq!(told((1, 2)).unwrap(), "Keys: 1 kept, 2 taken from the radio");
     }
 
     #[test]

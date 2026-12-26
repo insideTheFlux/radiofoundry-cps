@@ -190,15 +190,15 @@ impl Flow {
                 let m = notice::window(ctx, "write_keys").show(ctx, |ui| {
                     ui.set_width(480.0);
                     let n: usize = gone.iter().map(|(_, n)| n).sum();
-                    ui.heading("Remove keys from the radio?");
+                    ui.heading("Take keys from the radio?");
                     ui.add_space(6.0);
-                    ui.label(format!("The radio has {} for systems this codeplug doesn't have:", notice::many(n, "encryption key")));
+                    ui.label(format!("This codeplug would remove or replace {} on the radio:", notice::many(n, "encryption key")));
                     ui.add_space(4.0);
                     for (system, n) in gone.iter() {
                         notice::note(ui, &format!("{system}: {}", notice::many(*n, "key")));
                     }
                     ui.add_space(4.0);
-                    notice::small(ui, &format!("Nothing is written yet. After the write only the backup has the key{}.", if n == 1 { "" } else { "s" }));
+                    notice::small(ui, &format!("Nothing is written yet. After the write only the backup has {}.", if n == 1 { "it" } else { "them" }));
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         cancel = ui.add(theme::primary(ui, "Cancel", 15.0)).clicked();
@@ -439,8 +439,8 @@ mod tests {
             h
         };
         let mut h = flow();
-        h.get_by_label("Remove keys from the radio?");
-        h.get_by_label("The radio has 3 encryption keys for systems this codeplug doesn't have:");
+        h.get_by_label("Take keys from the radio?");
+        h.get_by_label("This codeplug would remove or replace 3 encryption keys on the radio:");
         h.get_by_label("Home: 2 keys");
         h.get_by_label("Club: 1 key");
         h.get_by_label("Cancel").click();

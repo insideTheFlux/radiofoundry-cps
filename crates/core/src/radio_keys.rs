@@ -5,7 +5,8 @@
 //!
 //! A saved file has no keys unless the person asked for them (channel-modes.md 8), and such a write replaces the radio's
 //! settings area (codeplug-settings.md 7): the keys went from the radio without a word. Here the radio's stay for every
-//! system the codeplug has too, and those that would still go are named, for a question before the write.
+//! system the codeplug has too, and those that would still go are named, for a question before the write. Only a key that
+//! was itself changed or removed in the editor goes without one.
 
 use crate::fields::get_name;
 use crate::kv::{self, AreaState, Entry};
@@ -16,7 +17,7 @@ use crate::systems::{MAX_TRAFFIC, SECRET_KEY, SYSTEM_KEY, TRAFFIC_KEY};
 pub struct RadioKeys {
     /// How many the codeplug doesn't have and the radio keeps.
     pub kept: usize,
-    /// How many go, by the name of their system: the codeplug has no such system.
+    /// How many go, by the name of their system: the codeplug has no such system, or another key in its place.
     pub gone: Vec<(String, usize)>,
 }
 
@@ -34,6 +35,11 @@ fn which(e: &Entry) -> &[u8] {
     if is_traffic(e) { e.value.get(1..4).unwrap_or_default() } else { &[] }
 }
 
+/// The secret itself, without the number of its system.
+fn content(e: &Entry) -> &[u8] {
+    if is_traffic(e) { e.value.get(1..).unwrap_or_default() } else { &e.value }
+}
+
 /// A system's type and name; `None` without such a system.
 fn system(entries: &[Entry], n: u8) -> Option<(u8, String)> {
     let v = kv::get_value(entries, SYSTEM_KEY + u16::from(n)).filter(|v| v.len() >= 28 && v[0] != 0 && v[0] != 0xFF)?;
@@ -46,15 +52,18 @@ fn entries(bytes: &[u8]) -> Option<Vec<Entry>> {
 }
 
 /// Puts the keys the radio holds (`have`, its image) into `want`, the codeplug on its way to it, for every system both have:
-/// one of the same type and name, under any number. The codeplug's own keys go before the radio's, and a key that was
-/// removed since the codeplug was `opened` stays removed. A codeplug without a settings area leaves the radio's as it is.
+/// one of the same type and name, under any number. The codeplug's own key goes before the radio's in the same place. A key
+/// that was changed or removed since the codeplug was `opened` is as edited, when it is the one the radio holds. A codeplug
+/// without a settings area leaves the radio's as it is.
 pub fn keep(want: &mut [u8], have: &[u8], opened: &[u8]) -> RadioKeys {
     let mut told = RadioKeys::default();
     let (Some(radio), Some(before)) = (entries(have), entries(want)) else { return told };
     let was = entries(opened).unwrap_or_default();
     let secrets = |list: &[Entry]| list.iter().filter(|e| kv::is_secret(e.key)).cloned().collect::<Vec<_>>();
-    let has = |list: &[Entry], n: u8, secret: &Entry| {
-        list.iter().any(|e| kv::is_secret(e.key) && is_traffic(e) == is_traffic(secret) && owner(e) == Some(n) && which(e) == which(secret))
+    // what a list has in the place of `secret`, for its system `n`
+    let there = |list: &[Entry], n: u8, secret: &Entry| {
+        let same = |e: &&Entry| kv::is_secret(e.key) && is_traffic(e) == is_traffic(secret) && owner(e) == Some(n) && which(e) == which(secret);
+        list.iter().find(same).map(|e| content(e) == content(secret))
     };
     let mut goes = |name: String| match told.gone.iter_mut().find(|(n, _)| *n == name) {
         Some((_, count)) => *count += 1,
@@ -70,8 +79,19 @@ pub fn keep(want: &mut [u8], have: &[u8], opened: &[u8]) -> RadioKeys {
             goes(ours.map_or_else(|| format!("system {}", u16::from(n) + 1), |s| s.1));
             continue;
         };
-        if has(&before, m, &secret) || has(&was, m, &secret) {
-            continue;
+        let edited = there(&was, m, &secret) == Some(true);
+        match there(&before, m, &secret) {
+            // the codeplug has this very key
+            Some(true) => continue,
+            // another one in its place: the person's edit of this key, or one the radio would lose
+            Some(false) => {
+                if !edited {
+                    goes(system(&before, m).map_or_else(String::new, |s| s.1));
+                }
+                continue;
+            }
+            None if edited => continue,
+            None => {}
         }
         let mut value = secret.value.clone();
         let key = if is_traffic(&secret) {
@@ -162,22 +182,37 @@ mod tests {
         }
     }
 
+    /// The codeplug's own key goes before the radio's under the same ID, and the radio's is named: it would be lost.
     #[test]
-    fn the_codeplugs_own_key_goes_before_the_radios() {
-        let radio = image(&[sys(0, SYSTEM_AES, "Home"), aes(0, 0, 7, 0xA1), aes(1, 0, 8, 0xA2)]);
-        let mut file = image(&[sys(0, SYSTEM_AES, "Home"), aes(0, 0, 7, 0xC1)]);
+    fn a_key_the_codeplug_has_another_for_is_named() {
+        let radio = image(&[sys(0, SYSTEM_AES, "Home"), sys(1, SYSTEM_T3, "County"), aes(0, 0, 7, 0xA1), aes(1, 0, 8, 0xA2), own(1, 0xB1)]);
+        let mut file = image(&[sys(0, SYSTEM_AES, "Home"), sys(1, SYSTEM_T3, "County"), aes(0, 0, 7, 0xC1), own(1, 0xB2)]);
         let opened = file.clone();
-        assert_eq!(keep(&mut file, &radio, &opened), RadioKeys { kept: 1, gone: vec![] });
+        assert_eq!(keep(&mut file, &radio, &opened), RadioKeys { kept: 1, gone: vec![("Home".into(), 1), ("County".into(), 1)] });
         assert_eq!((get(&file, TRAFFIC_KEY).unwrap()[5], get(&file, TRAFFIC_KEY + 1).unwrap()[5]), (0xC1, 0xA2));
+        // the very same keys, under whatever number: nothing to say
+        let mut same = image(&[sys(4, SYSTEM_AES, "Home"), sys(6, SYSTEM_T3, "County"), aes(0, 4, 7, 0xA1), aes(1, 4, 8, 0xA2), own(6, 0xB1)]);
+        let opened = same.clone();
+        assert_eq!(keep(&mut same, &radio, &opened), RadioKeys::default());
     }
 
+    /// An edit of the key the radio holds is meant. When the radio holds another one, it is not the one that was edited.
     #[test]
-    fn a_key_removed_in_the_editor_stays_removed() {
-        let radio = image(&[sys(0, SYSTEM_AES, "Home"), aes(0, 0, 7, 0xA1), aes(1, 0, 8, 0xA2)]);
-        let opened = radio.clone();
-        let mut file = image(&[sys(0, SYSTEM_AES, "Home"), aes(1, 0, 8, 0xA2)]);
-        assert_eq!(keep(&mut file, &radio, &opened), RadioKeys::default());
-        assert_eq!(get(&file, TRAFFIC_KEY), None);
+    fn a_key_changed_or_removed_in_the_editor_is_as_edited() {
+        let opened = image(&[sys(0, SYSTEM_AES, "Home"), aes(0, 0, 7, 0xA1), aes(1, 0, 8, 0xA2)]);
+        let removed = image(&[sys(0, SYSTEM_AES, "Home"), aes(1, 0, 8, 0xA2)]);
+        let changed = image(&[sys(0, SYSTEM_AES, "Home"), aes(0, 0, 7, 0xD1), aes(1, 0, 8, 0xA2)]);
+        for edit in [&removed, &changed] {
+            let mut file = edit.clone();
+            assert_eq!(keep(&mut file, &opened, &opened), RadioKeys::default());
+            assert!(&file == edit);
+        }
+        let other = image(&[sys(0, SYSTEM_AES, "Home"), aes(0, 0, 7, 0xEE), aes(1, 0, 8, 0xA2)]);
+        let mut file = removed.clone();
+        assert_eq!(keep(&mut file, &other, &opened), RadioKeys { kept: 1, gone: vec![] });
+        assert_eq!(get(&file, TRAFFIC_KEY).unwrap()[5], 0xEE);
+        let mut file = changed.clone();
+        assert_eq!(keep(&mut file, &other, &opened), RadioKeys { kept: 0, gone: vec![("Home".into(), 1)] });
     }
 
     /// The codeplug has the system under another number, and its own key where the radio's stood.

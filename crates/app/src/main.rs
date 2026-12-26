@@ -12,6 +12,7 @@ mod download;
 mod drafts;
 mod radioid_api;
 mod exchange;
+mod files;
 mod general;
 mod iddbtab;
 mod lists;
@@ -606,7 +607,7 @@ impl App {
             let mut img = d.encoded();
             let secrets = kv::secrets(img.bytes());
             kv::for_file(img.bytes_mut(), include_keys);
-            match std::fs::write(path, img.bytes()) {
+            match files::save(path, img.bytes()) {
                 Ok(()) => {
                     let without = match secrets {
                         Secrets::Keys(1) if !include_keys => " without its secret key".into(),
@@ -620,7 +621,11 @@ impl App {
                     }
                     self.status = format!("Saved {}{without}.", path.display());
                 }
-                Err(e) => self.status = format!("Could not save {}: {e}", path.display()),
+                Err(e) => {
+                    self.status = "Nothing was saved.".into();
+                    let told = vec![format!("Could not save {}.", path.display()), format!("{e}."), "The edits are still here. Save them somewhere else.".into()];
+                    self.notice = Some(("Nothing was saved".into(), told.into()));
+                }
             }
         }
     }
