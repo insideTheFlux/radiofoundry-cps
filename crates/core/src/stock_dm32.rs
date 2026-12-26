@@ -7,6 +7,7 @@
 // and fills a codeplug from them. Ported from `site/static/js/codeplug/stock_baofeng.js`, with the DCS tone word read
 // as BCD digits (checked against a stock radio's own settings).
 
+use crate::counted::counted;
 use crate::fields::{bcd, get_freq, u16le};
 use crate::model::Codeplug;
 use crate::records::{
@@ -335,22 +336,31 @@ pub enum Note {
 
 impl Note {
     pub fn text(self, n: usize) -> String {
-        match self {
-            Note::Shortened => format!("{n} name(s) were longer than the radio allows and were shortened."),
-            Note::TooManyChannels => format!("{n} channel(s) did not fit and were left out."),
-            Note::BadFrequency => format!("{n} channel(s) had no usable frequency and were left out."),
-            Note::ScanLists => format!("{n} channel(s) were in a scan list; scan lists are not imported."),
-            Note::TooManyRxLists => format!("{n} RX group list(s) did not fit and were left out."),
-            Note::TooManyContacts => format!("{n} contact(s) did not fit and were left out."),
-            Note::ListCut => format!("{n} RX group list(s) had more than 32 members and were cut."),
-            Note::BadTone => format!("{n} tone(s) the radio can't hold were left out."),
-            Note::DcsPolarity => format!("{n} DCS tone(s) were set to normal polarity (N): the stock polarity isn't read yet. Check any that should be inverted."),
-            Note::ZoneCut => format!("{n} zone(s) had more than 80 channels and were cut."),
-            Note::TooManyZones => format!("{n} zone(s) did not fit and were left out."),
-            Note::TotOff => format!("{n} channel(s) had no TX timeout (off). A channel can't turn it off in RadioFoundry, so they use the radio's TX timeout (Settings > Talk & listen > TX timeout, which can be Off)."),
-            Note::SettingsArea => "Zones and RX group lists the original firmware kept where RadioFoundry now keeps its settings; they are gone from the radio. The backup made when RadioFoundry was installed still has them.".to_string(),
-        }
+        counted(n, match self {
+            Note::Shortened => "name(s) were too long and were shortened.",
+            Note::TooManyChannels => "channel(s) did not fit and were left out.",
+            Note::BadFrequency => "channel(s) had no usable frequency and were left out.",
+            Note::ScanLists => "channel(s) were in a scan list. Scan lists are not imported.",
+            Note::TooManyRxLists => "RX group list(s) did not fit and were left out.",
+            Note::TooManyContacts => "contact(s) did not fit and were left out.",
+            Note::ListCut => "RX group list(s) had more than 32 members and were cut.",
+            Note::BadTone => "tone(s) the radio can't hold were left out.",
+            Note::DcsPolarity => "DCS tone(s) were set to normal polarity (N).\nThe original polarity isn't read yet. Check any that should be inverted.",
+            Note::ZoneCut => "zone(s) had more than 80 channels and were cut.",
+            Note::TooManyZones => "zone(s) did not fit and were left out.",
+            Note::TotOff => "channel(s) had no TX timeout. The radio's own is used now.\nOn the radio: Settings > Talk & listen > TX timeout. It can be Off there.",
+            Note::SettingsArea => return "Some zones and RX group lists are gone from the radio.\nThe original firmware kept them where RadioFoundry keeps its settings. The backup made when RadioFoundry was installed still has them.".into(),
+        })
     }
+}
+
+#[cfg(test)]
+impl Note {
+    pub(crate) const ALL: &[Note] = &[
+        Note::Shortened, Note::TooManyChannels, Note::BadFrequency, Note::ScanLists, Note::TooManyRxLists,
+        Note::TooManyContacts, Note::ListCut, Note::BadTone, Note::DcsPolarity, Note::ZoneCut, Note::TooManyZones,
+        Note::TotOff, Note::SettingsArea,
+    ];
 }
 
 #[derive(Clone, Debug, Default)]

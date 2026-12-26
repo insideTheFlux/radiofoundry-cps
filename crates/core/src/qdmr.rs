@@ -9,6 +9,7 @@
 // writes and reads, never from its source. APRS configurations and DTMF contacts are not part of this editor's model
 // yet, so an import counts them in the notes and an export leaves them out.
 
+use crate::counted::counted;
 use crate::fields::parse_tone;
 use crate::model::Codeplug;
 use crate::records::{
@@ -167,40 +168,52 @@ pub enum Note {
 
 impl Note {
     pub fn text(self, n: usize) -> String {
-        match self {
-            Note::Shortened => format!("{n} name(s) were too long and were shortened."),
-            Note::RadioIdType => format!("{n} radio ID(s) of an unknown type were left out."),
-            Note::ContactType => format!("{n} contact(s) of an unknown type were left out."),
-            Note::ListCut => format!("{n} RX group list(s) held more than {RX_LIST_CONTACTS} contacts; the rest were left out."),
-            Note::DmrPositioning => format!("{n} DMR position reporting setting(s) were left out."),
-            Note::PathCut => format!("{n} APRS configurations have more than two path entries; the first two were kept."),
-            Note::IconUnknown => format!("{n} APRS icons have no counterpart; the car icon is used instead."),
-            Note::AprsPeriod => format!("{n} APRS beacon periods: the radio sets the period in its own menu."),
-            Note::ChannelType => format!("{n} channel(s) of an unknown type were left out."),
-            Note::BadFrequency => format!("{n} channel(s) had no usable frequency and were left out."),
-            Note::TotOff => format!("{n} channel(s) had the TX timeout off; they use the radio's own."),
-            Note::ScanLists => format!("{n} scan list(s) were left out."),
-            Note::BadTone => format!("{n} tone(s) the radio can't hold were left out."),
-            Note::ZoneCut => format!("{n} zone(s) held more than {ZONE_CHANNELS} channels; the rest were left out."),
-            Note::Roaming => "Roaming settings were left out.".into(),
-            Note::Encryption => "Encryption keys were left out.".into(),
-            Note::TooManyChannels => format!("{n} channel(s) did not fit and were left out."),
-            Note::TooManyContacts => format!("{n} contact(s) did not fit and were left out."),
-            Note::TooManyLists => format!("{n} RX group list(s) did not fit and were left out."),
-            Note::TooManyDtmf => format!("{n} DTMF contacts beyond the 63 the radio holds."),
-            Note::TooManyAprs => format!("{n} APRS configurations beyond the 8 the radio holds."),
-            Note::TooManyZones => format!("{n} zone(s) did not fit and were left out."),
-            Note::LocationRounded => format!("{n} channel location(s) were rounded to a six-character locator."),
-            Note::AprsNoChannel => format!("{n} APRS frequencies with no FM channel on that frequency to name as the APRS channel."),
-            Note::IconExport => format!("{n} APRS symbols that qdmr has no icon for; they were saved without an icon."),
-            Note::AprsFlags => format!("{n} APRS configurations' silent beacon and position ambiguity settings."),
-            Note::Sfr => format!("{n} channel(s) have SFR settings, which a qdmr file can't hold."),
-            Note::ToneBurst => format!("{n} channel(s) have a 1750 Hz tone burst, which a qdmr file can't hold."),
-            Note::PowerLevel => format!("{n} channel(s) have a power level qdmr has no name for; they were written as the radio's default."),
-            Note::ModeKeys => format!("{n} system(s) have keys; keys are never written to a file."),
-            Note::ModeUnknown => format!("{n} system, entry or channel mode this editor does not know was left out of the radioFoundry block."),
-        }
+        counted(n, match self {
+            Note::Shortened => "name(s) were too long and were shortened.",
+            Note::RadioIdType => "radio ID(s) of an unknown type were left out.",
+            Note::ContactType => "contact(s) of an unknown type were left out.",
+            Note::ListCut => return counted(n, &format!("RX group list(s) had more than {RX_LIST_CONTACTS} contacts and were cut.")),
+            Note::DmrPositioning => "DMR position reporting setting(s) were left out.",
+            Note::PathCut => "APRS configuration(s) had more than two path entries. The first two are kept.",
+            Note::IconUnknown => "APRS icon(s) have no counterpart. The car icon is used instead.",
+            Note::AprsPeriod => "APRS beacon period(s) were left out.\nThe radio sets the period in its own menu.",
+            Note::ChannelType => "channel(s) of an unknown type were left out.",
+            Note::BadFrequency => "channel(s) had no usable frequency and were left out.",
+            Note::TotOff => "channel(s) had no TX timeout. The radio's own is used now.",
+            Note::ScanLists => "scan list(s) were left out.",
+            Note::BadTone => "tone(s) the radio can't hold were left out.",
+            Note::ZoneCut => return counted(n, &format!("zone(s) had more than {ZONE_CHANNELS} channels and were cut.")),
+            Note::Roaming => return "Roaming settings were left out.".into(),
+            Note::Encryption => return "Encryption keys were left out.".into(),
+            Note::TooManyChannels => "channel(s) did not fit and were left out.",
+            Note::TooManyContacts => "contact(s) did not fit and were left out.",
+            Note::TooManyLists => "RX group list(s) did not fit and were left out.",
+            Note::TooManyDtmf => "DTMF contact(s) did not fit and were left out.\nThe radio holds 63.",
+            Note::TooManyAprs => "APRS configuration(s) did not fit and were left out.\nThe radio holds 8.",
+            Note::TooManyZones => "zone(s) did not fit and were left out.",
+            Note::LocationRounded => "channel location(s) were rounded to a six-character locator.",
+            Note::AprsNoChannel => "APRS configuration(s) were saved without a channel.\nNo FM channel has their frequency.",
+            Note::IconExport => "APRS symbol(s) were saved without an icon.\nqdmr has none for them.",
+            Note::AprsFlags => "APRS configuration(s) lost their silent beacon and position ambiguity settings.\nA qdmr file can't hold them.",
+            Note::Sfr => "channel(s) have SFR settings, which a qdmr file can't hold.",
+            Note::ToneBurst => "channel(s) have a 1750 Hz tone burst, which a qdmr file can't hold.",
+            Note::PowerLevel => "channel(s) have a power level qdmr has no name for.\nThe file has the radio's default instead.",
+            Note::ModeKeys => "system(s) have keys. Keys are never written to a file.",
+            Note::ModeUnknown => "mode setting(s) this editor does not know were left out.\nThey are systems, entries or channel modes of the file's radioFoundry block.",
+        })
     }
+}
+
+#[cfg(test)]
+impl Note {
+    pub(crate) const ALL: &[Note] = &[
+        Note::Shortened, Note::RadioIdType, Note::ContactType, Note::ListCut, Note::DmrPositioning, Note::PathCut,
+        Note::IconUnknown, Note::AprsPeriod, Note::ChannelType, Note::BadFrequency, Note::TotOff, Note::ScanLists,
+        Note::BadTone, Note::ZoneCut, Note::Roaming, Note::Encryption, Note::TooManyChannels, Note::TooManyContacts,
+        Note::TooManyLists, Note::TooManyDtmf, Note::TooManyAprs, Note::TooManyZones, Note::LocationRounded,
+        Note::AprsNoChannel, Note::IconExport, Note::AprsFlags, Note::Sfr, Note::ToneBurst, Note::PowerLevel,
+        Note::ModeKeys, Note::ModeUnknown,
+    ];
 }
 
 pub(crate) type Notes = Vec<(Note, usize)>;

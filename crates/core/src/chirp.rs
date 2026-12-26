@@ -7,6 +7,7 @@
 // in the notes. The column layout is the one CHIRP's documentation shows for its CSV files, not CHIRP's source.
 // Ported from RadioFoundry's `site/static/js/codeplug/chirp.js`.
 
+use crate::counted::counted;
 use crate::csv::parse;
 use crate::fields::parse_tone;
 use crate::model::Codeplug;
@@ -154,19 +155,25 @@ pub enum Note {
 
 impl Note {
     pub fn text(self, n: usize) -> String {
-        match self {
-            Note::Unreadable => format!("{n} row(s) were unreadable and were left out."),
-            Note::Mode => format!("{n} row(s) were not FM, NFM or airband AM (108 to 137 MHz) and were left out."),
-            Note::BadFrequency => format!("{n} row(s) had a frequency that could not be used."),
-            Note::BadTone => format!("{n} tone(s) the radio can't hold were left out."),
-            Note::Shortened => {
-                format!("{n} name(s) were longer than 16 characters and were shortened.")
-            }
-            Note::TooManyChannels => format!("{n} channel(s) did not fit and were left out."),
-            Note::TooManyZones => format!("{n} zone(s) did not fit and were left out."),
-            Note::Dmr => format!("{n} DMR channel(s) were left out: a CHIRP file has no DMR."),
-        }
+        counted(n, match self {
+            Note::Unreadable => "row(s) were unreadable and were left out.",
+            Note::Mode => "row(s) were not FM, NFM or airband AM and were left out.\nThe airband is 108 to 137 MHz.",
+            Note::BadFrequency => "row(s) had a frequency that could not be used.",
+            Note::BadTone => "tone(s) the radio can't hold were left out.",
+            Note::Shortened => "name(s) were longer than 16 characters and were shortened.",
+            Note::TooManyChannels => "channel(s) did not fit and were left out.",
+            Note::TooManyZones => "zone(s) did not fit and were left out.",
+            Note::Dmr => "DMR channel(s) were left out. A CHIRP file has no DMR.",
+        })
     }
+}
+
+#[cfg(test)]
+impl Note {
+    pub(crate) const ALL: &[Note] = &[
+        Note::Unreadable, Note::Mode, Note::BadFrequency, Note::BadTone, Note::Shortened, Note::TooManyChannels,
+        Note::TooManyZones, Note::Dmr,
+    ];
 }
 
 #[derive(Clone, Debug, Default)]

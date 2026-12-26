@@ -15,6 +15,8 @@ mod exchange;
 mod general;
 mod iddbtab;
 mod lists;
+mod notice;
+mod outcome;
 mod report;
 mod satellites;
 mod aprs;
@@ -101,7 +103,7 @@ struct App {
     problems_key: (u64, u64),
     doc_serial: u64,
     show_problems: bool,
-    notice: Option<(String, Vec<String>)>,
+    notice: Option<(String, notice::Told)>,
     /// Asking whether to throw away unsaved edits for a new codeplug.
     /// What was asked for that would replace unsaved edits, while the person is asked about it.
     confirm_replace: Option<Replace>,
@@ -114,7 +116,7 @@ struct App {
     /// `codeplug.bin` for USB network mode.
     confirm_keys: Option<(Secrets, bool)>,
     /// The green or red bar under the toolbar after a write or a failed read; the x closes it.
-    banner: Option<(bool, String)>,
+    banner: Option<outcome::Bar>,
     /// A file chooser that is open (on its own thread, so the window stays alive) and what to do with its answer.
     chooser: Option<(Choose, Receiver<Vec<PathBuf>>)>,
     /// The window's context, for the chooser's thread to repaint it.
@@ -123,6 +125,9 @@ struct App {
 
 /// A read of the ID database that takes this many seconds or more is asked about, as in the web editor.
 const IDDB_ASK_SECS: u64 = 20;
+
+/// The room a file's name gets at most in the bottom bar.
+const BAR_NAME_WIDTH: f32 = 280.0;
 
 /// What replaces the open codeplug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,7 +259,7 @@ impl App {
                 }
                 Err(e) => {
                     self.status = "Nothing was read.".into();
-                    self.banner = Some((false, format!("Reading failed: {e}")));
+                    self.banner = Some(outcome::Bar::failed(format!("Reading failed: {e}")));
                 }
             }
         }
@@ -321,7 +326,7 @@ impl App {
     fn iddb_dialog(&mut self, ui: &mut egui::Ui) {
         let Some((seen, _, true)) = &self.iddb_on_radio else { return };
         let (mut read, mut skip) = (false, false);
-        let m = egui::Modal::new(egui::Id::unique("read_iddb")).show(ui.ctx(), |ui| {
+        let m = notice::window(ui.ctx(), "read_iddb").show(ui.ctx(), |ui| {
             ui.set_width(480.0);
             ui.heading("Read the DMR ID database too?");
             ui.add_space(6.0);
@@ -438,7 +443,7 @@ impl App {
             return;
         }
         let (mut restore, mut delete, mut later) = (None, None, false);
-        let m = egui::Modal::new(egui::Id::unique("found_drafts")).show(ui.ctx(), |ui| {
+        let m = notice::window(ui.ctx(), "found_drafts").show(ui.ctx(), |ui| {
             ui.set_width(520.0);
             ui.heading("Unsaved work was found");
             ui.add_space(6.0);
@@ -559,7 +564,7 @@ impl App {
             }
             Err(e) => {
                 self.status = format!("{} was not opened.", path.display());
-                self.notice = Some(("Nothing was opened".into(), vec![e]));
+                self.notice = Some(("Nothing was opened".into(), e.into()));
             }
         }
     }
@@ -604,7 +609,8 @@ impl App {
             match std::fs::write(path, img.bytes()) {
                 Ok(()) => {
                     let without = match secrets {
-                        Secrets::Keys(n) if !include_keys => format!(" without its {n} secret key(s)"),
+                        Secrets::Keys(1) if !include_keys => " without its secret key".into(),
+                        Secrets::Keys(n) if !include_keys => format!(" without its {n} secret keys"),
                         Secrets::Unread if !include_keys => " without its settings area, which this editor can't read".into(),
                         _ => String::new(),
                     };
@@ -625,7 +631,7 @@ impl App {
         &mut self,
         title: &str,
         source: &str,
-        f: impl FnOnce(&mut rfcps_core::Codeplug) -> Result<Vec<String>, String>,
+        f: impl FnOnce(&mut rfcps_core::Codeplug) -> Result<notice::Told, String>,
     ) {
         if self.doc.is_none() {
             // it did not come from a radio, so a write replaces what the radio holds (as for a new codeplug)
@@ -635,15 +641,15 @@ impl App {
         let Some(doc) = &mut self.doc else { return };
         let before = doc.cp.clone();
         match f(&mut doc.cp) {
-            Ok(lines) => {
+            Ok(told) => {
                 doc.note(before, None);
                 self.status = format!("{title}: done.");
-                self.notice = Some((title.to_string(), lines));
+                self.notice = Some((title.to_string(), told));
             }
             Err(e) => {
                 doc.cp = before;
                 self.status = format!("{title}: {e}");
-                self.notice = Some((format!("{title}: nothing was imported"), vec![e]));
+                self.notice = Some((format!("{title}: nothing was imported"), e.into()));
             }
         }
     }
@@ -735,15 +741,15 @@ impl App {
         });
     }
 
-    fn finish_export(&mut self, title: &str, r: Result<Vec<String>, String>) {
+    fn finish_export(&mut self, title: &str, r: Result<notice::Told, String>) {
         match r {
-            Ok(lines) => {
+            Ok(told) => {
                 self.status = format!("{title}: done.");
-                self.notice = Some((title.to_string(), lines));
+                self.notice = Some((title.to_string(), told));
             }
             Err(e) => {
                 self.status = format!("{title}: {e}");
-                self.notice = Some((format!("{title}: failed"), vec![e]));
+                self.notice = Some((format!("{title}: failed"), e.into()));
             }
         }
     }
@@ -752,9 +758,8 @@ impl App {
     fn log_told(&mut self) {
         let now = [
             Some(self.status.clone()).filter(|s| !s.is_empty()),
-            // a write that went well names the radio after its first line
-            self.banner.as_ref().and_then(|(ok, t)| if *ok { t.lines().next().map(String::from) } else { Some(t.clone()) }),
-            self.notice.as_ref().map(|(title, lines)| format!("{title}: {}", lines.first().map_or("", String::as_str))),
+            self.banner.as_ref().map(|b| b.text.clone()),
+            self.notice.as_ref().map(|(title, told)| format!("{title}: {}", told.short())),
             self.iddb.told(),
             self.satellites.told(),
         ];
@@ -1084,27 +1089,8 @@ impl App {
         if let Some(d) = &self.doc {
             widgets::publish_offered(ui.ctx(), &d.cp, d.radio_features.as_deref());
         }
-        if let Some((title, lines)) = self.notice.clone() {
-            let mut close = false;
-            let m = egui::Modal::new(egui::Id::unique("notice")).show(ui.ctx(), |ui| {
-                ui.set_width(560.0);
-                ui.heading(&title);
-                ui.add_space(6.0);
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        for l in &lines {
-                            ui.label(l);
-                        }
-                    });
-                ui.add_space(10.0);
-                if ui.add(theme::primary(ui, "OK", 15.0)).clicked() {
-                    close = true;
-                }
-            });
-            if close || m.should_close() {
-                self.notice = None;
-            }
+        if self.notice.as_ref().is_some_and(|(title, told)| notice::show(ui.ctx(), title, told)) {
+            self.notice = None;
         }
         if let Some((secrets, tftp)) = self.confirm_keys {
             let (mut without, mut with, mut cancel) = (false, false, false);
@@ -1117,12 +1103,12 @@ impl App {
                 ),
                 s => (
                     "Save the secret keys too?",
-                    format!("This codeplug holds {} secret key(s). A saved file can be copied or shared, so by default it leaves them out.", if let Secrets::Keys(n) = s { n } else { 0 }),
+                    format!("This codeplug holds {}. A saved file can be copied or shared, so by default it leaves the keys out.", notice::many(if let Secrets::Keys(n) = s { n } else { 0 }, "secret key")),
                     "Save without keys",
                     "Include the keys",
                 ),
             };
-            let m = egui::Modal::new(egui::Id::unique("confirm_keys")).show(ui.ctx(), |ui| {
+            let m = notice::window(ui.ctx(), "confirm_keys").show(ui.ctx(), |ui| {
                 ui.set_width(480.0);
                 ui.heading(title);
                 ui.add_space(6.0);
@@ -1154,7 +1140,7 @@ impl App {
                 Replace::Open => ("Open another codeplug?", "The file you open replaces it.", "Open another"),
                 Replace::Read => ("Read from the radio?", "The radio's codeplug replaces it.", "Read"),
             };
-            let m = egui::Modal::new(egui::Id::unique("confirm_replace")).show(ui.ctx(), |ui| {
+            let m = notice::window(ui.ctx(), "confirm_replace").show(ui.ctx(), |ui| {
                 ui.set_width(440.0);
                 ui.heading(title);
                 ui.add_space(6.0);
@@ -1180,10 +1166,9 @@ impl App {
         self.iddb_dialog(ui);
         let ctx = ui.ctx().clone();
         let port = self.port.clone();
-        if let Some(msg) = self.flow.show(&ctx, &port, self.doc.as_mut()) {
-            // The green bar carries the whole result; the bottom bar would only repeat it (and its path forces the
-            // window wide), so it drops what it said before.
-            self.banner = Some((!msg.starts_with("Write failed"), msg));
+        if let Some(bar) = self.flow.show(&ctx, &port, self.doc.as_mut()) {
+            // The bar says it; the bottom bar would only repeat it, so it drops what it said before.
+            self.banner = Some(bar);
             self.status.clear();
         }
         if let Some(f) = self.flow.facts.take() {
@@ -1214,7 +1199,7 @@ impl App {
             self.top_bar(ui);
             ui.add_space(4.0);
         });
-        if let Some((ok, text)) = self.banner.clone() {
+        if let Some(outcome::Bar { ok, text, all, backup }) = self.banner.clone() {
             let p = theme::palette(ui);
             let colour = if ok { p.ok } else { p.bad };
             let (mut close, mut report) = (false, false);
@@ -1233,7 +1218,17 @@ impl App {
                             if !ok && ui.small_button("Report…").clicked() {
                                 report = true;
                             }
-                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.label(text.as_str()));
+                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                let l = ui.label(text.as_str());
+                                if !all.is_empty() {
+                                    l.on_hover_text(all);
+                                }
+                                if let Some(b) = &backup {
+                                    let name = egui::RichText::new(format!("Backup: {}", outcome::file_name(b))).small().color(p.muted);
+                                    ui.label(name).on_hover_text(b.display().to_string());
+                                }
+                            });
                         });
                     });
             });
@@ -1246,32 +1241,42 @@ impl App {
         }
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(&self.status);
-                if let Some(d) = &mut self.doc {
+                let name = self.doc.as_ref().map_or_else(String::new, |d| {
+                    let name = std::path::Path::new(&d.source).file_name();
+                    name.map_or_else(|| d.source.clone(), |n| n.to_string_lossy().into_owned())
+                });
+                let unsaved = self.doc.as_mut().is_some_and(Doc::unsaved);
+                let saved = if unsaved { "Unsaved changes" } else { "No unsaved changes" };
+                let (e, w) = (
+                    problems::error_count(&self.problems),
+                    self.problems
+                        .iter()
+                        .filter(|p| p.level == Level::Warning)
+                        .count(),
+                );
+                let text = if e + w == 0 {
+                    "No problems".to_string()
+                } else {
+                    format!("{}, {}", notice::many(e, "error"), notice::many(w, "warning"))
+                };
+                // The message gives way, not what stands after it: a long path is cut short (the pointer on it shows all)
+                let width = |t: &str| widgets::text_width(ui, t) + 2.0 * ui.spacing().item_spacing.x;
+                let name_width = width(&name).min(BAR_NAME_WIDTH);
+                let mut rest = width("Auto") + width("Dark") + width("Light") + 6.0 * ui.spacing().button_padding.x;
+                if self.doc.is_some() {
+                    rest += name_width + width(saved) + width(&text) + 4.0 * ui.spacing().button_padding.x;
+                }
+                let room = (ui.available_width() - rest).max(60.0);
+                widgets::cut_label(ui, &self.status, room);
+                if self.doc.is_some() {
                     ui.separator();
-                    ui.label(
-                        std::path::Path::new(&d.source)
-                            .file_name()
-                            .map_or_else(|| d.source.clone(), |n| n.to_string_lossy().into_owned()),
-                    );
-                    if d.unsaved() {
-                        ui.colored_label(theme::palette(ui).warn, "Unsaved changes");
-                    } else {
-                        ui.label(egui::RichText::new("No unsaved changes").color(theme::palette(ui).muted));
-                    }
-                    let (e, w) = (
-                        problems::error_count(&self.problems),
-                        self.problems
-                            .iter()
-                            .filter(|p| p.level == Level::Warning)
-                            .count(),
-                    );
+                    widgets::cut_label(ui, &name, name_width);
                     let p = theme::palette(ui);
-                    let text = if e + w == 0 {
-                        "No problems".to_string()
+                    if unsaved {
+                        ui.colored_label(p.warn, saved);
                     } else {
-                        format!("{e} error(s), {w} warning(s)")
-                    };
+                        ui.label(egui::RichText::new(saved).color(p.muted));
+                    }
                     let colour = if e > 0 {
                         p.bad
                     } else if w > 0 {
@@ -1318,7 +1323,7 @@ impl App {
                         ui.label(egui::RichText::new("Problems").strong().color(p.accent));
                         if weather > 0
                             && ui
-                                .button(format!("Set RX only on {weather} weather channel(s)"))
+                                .button(format!("Set RX only on {}", notice::many(weather, "weather channel")))
                                 .on_hover_text("North American weather frequencies: the channel keeps its frequencies and can no longer transmit")
                                 .clicked()
                         {
@@ -1361,7 +1366,7 @@ impl App {
                     let before = d.cp.clone();
                     let n = freqs::set_weather_rx_only(&mut d.cp);
                     d.note(before, None);
-                    self.status = format!("Set RX only on {n} weather channel(s).");
+                    self.status = format!("Set RX only on {}.", notice::many(n, "weather channel"));
                     // The toolbar was drawn before this edit: draw again so Write to radio lights up at once.
                     ui.ctx().request_repaint();
                 }

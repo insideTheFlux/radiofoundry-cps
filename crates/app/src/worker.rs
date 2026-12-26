@@ -125,7 +125,7 @@ pub enum WriteMsg {
     Progress(usize, usize),
     /// What the radio says of its room for an ID database, before one is sent.
     Facts(RadioFacts),
-    Done(Result<WriteDone, String>),
+    Done(Result<WriteDone, WriteFailed>),
 }
 
 /// The identity a radio has after a write that kept its own, 0 or empty for none.
@@ -144,13 +144,39 @@ pub struct WriteDone {
     pub blocks: usize,
     /// Blocks of the ID database sent (the header's counts twice); `None` when it was not part of the write.
     pub iddb_blocks: Option<usize>,
-    /// Of those, how many went as patches of the copy kept from the last write (cps-fast.md 3.7).
-    pub iddb_patched: usize,
     /// Something to tell about how the database was written.
     pub iddb_note: Option<String>,
     /// The name and IDs the radio kept, when the write left it its identity.
     pub kept: Option<Kept>,
     pub backup: std::path::PathBuf,
+}
+
+/// What a failed write left on the radio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Left {
+    /// What it held before.
+    AsItWas,
+    /// Some of the codeplug, perhaps.
+    Part,
+    /// The codeplug, but not its ID database.
+    NoDatabase,
+}
+
+/// Why a write failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WriteFailed {
+    /// The error. What follows its first line is more about it.
+    pub text: String,
+    /// Unless it is as it was, the next write can't ask for the codeplug that was read from the radio.
+    pub left: Left,
+    /// The codeplug the radio had, when it was saved.
+    pub backup: Option<std::path::PathBuf>,
+}
+
+impl From<String> for WriteFailed {
+    fn from(text: String) -> Self {
+        Self { text, left: Left::AsItWas, backup: None }
+    }
 }
 
 pub enum SatMsg {
@@ -269,7 +295,7 @@ fn iddb_fits<P: std::io::Read + std::io::Write>(
     let converted = compact == Some(false) && h.as_ref().is_some_and(|h| h.format == b'C');
     match h {
         Some(h) if !converted && iddb::overflow(image.bytes(), end).is_some() => Err(format!(
-            "This codeplug's DMR ID database ({} names) is too big for this radio. Nothing was written.\n\n{}{}",
+            "This codeplug's DMR ID database ({} names) is too big for this radio. Nothing was written.\n{}{}",
             h.count,
             if matches!(h.format, b'N' | b'C') { "On the ID Database tab, Cut to fit now keeps the names that fit." } else { "In its format it can only be removed, on the ID Database tab." },
             if from_file { " Or untick the ID database in the write window: the radio then keeps its own." } else { "" }
@@ -299,8 +325,9 @@ fn send_iddb<P: std::io::Read + std::io::Write>(
         if let Some(w) = iddb::convert(&mut n, b'N', end) {
             note = Some(if w.dropped > 0 {
                 format!(
-                    "This radio's firmware reads only the older ID database format, so it was written in that format; {} name(s) did not fit and were left out. A firmware update makes room.",
-                    w.dropped
+                    "This radio's firmware reads only the older ID database format, so it was written in that format.\n{} did not fit and {} left out. A firmware update makes room.",
+                    crate::notice::many(w.dropped, "name"),
+                    if w.dropped == 1 { "was" } else { "were" }
                 )
             } else {
                 "This radio's firmware reads only the older ID database format, so it was written in that format.".to_string()
@@ -345,7 +372,7 @@ pub fn write_radio(
             let _ = tx.send(m);
             ctx.request_repaint();
         };
-        let result = (|| {
+        let result: Result<WriteDone, WriteFailed> = (|| {
             let from = if base.is_some() { "read from the radio" } else { "from a file, new or for the next radio" };
             report::note(&format!("writing a codeplug {from}; ID database too: {iddb}; keep the radio's identity: {}", keep.is_some()));
             let mut radio = open(&port).map_err(|e| e.to_string())?;
@@ -385,6 +412,19 @@ pub fn write_radio(
             } else {
                 (image, None)
             };
+            // The blocks of the ID database sent, when it goes along, and something to tell about it.
+            let send_db = |radio: &mut rfcps_link::Radio<_>, backup: Option<&std::path::PathBuf>| {
+                if !iddb {
+                    return Ok((None, None));
+                }
+                match send_iddb(radio, &image, &say, Some(&data_dir())) {
+                    Ok((blocks, patched, note)) => {
+                        report::note(&format!("of the ID database: {blocks} blocks, {patched} of them as patches"));
+                        Ok((Some(blocks), note))
+                    }
+                    Err(text) => Err(WriteFailed { text, left: Left::NoDatabase, backup: backup.cloned() }),
+                }
+            };
             let basis = base.as_ref().unwrap_or(&current);
             let sent = radio.image_for_write(basis, &image).map_err(|e| e.to_string())?;
             // Nothing differs: no backup and no write. (The blocks' checksums are compared, which is quick.)
@@ -392,11 +432,10 @@ pub fn write_radio(
             // The ID database goes in a session of its own after the codeplug (iddb-compact.md 4.3). It is not part of
             // the backup: it can be megabytes, and the radio keeps its own copy only until it is replaced.
             if differs.is_empty() {
-                let (iddb_blocks, iddb_patched, iddb_note) = if iddb { let (b, p, n) = send_iddb(&mut radio, &image, &say, Some(&data_dir()))?; (Some(b), p, n) } else { (None, 0, None) };
+                let (iddb_blocks, iddb_note) = send_db(&mut radio, None)?;
                 return Ok(WriteDone {
                     blocks: 0,
                     iddb_blocks,
-                    iddb_patched,
                     iddb_note,
                     kept,
                     backup: std::path::PathBuf::new(),
@@ -418,16 +457,17 @@ pub fn write_radio(
             let report = radio
                 .write_image(basis, &image, &mut |d, t| say(WriteMsg::Progress(d, t)))
                 .map_err(|e| {
-                    format!(
-                        "{e}. The radio's codeplug was saved first as {}.",
-                        backup.display()
-                    )
+                    let (text, left) = match e {
+                        rfcps_link::LinkError::Incomplete(why) => (why.to_string(), Left::Part),
+                        e => (e.to_string(), Left::AsItWas),
+                    };
+                    WriteFailed { text, left, backup: Some(backup.clone()) }
                 })?;
-            let (iddb_blocks, iddb_patched, iddb_note) = if iddb { let (b, p, n) = send_iddb(&mut radio, &image, &say, Some(&data_dir()))?; (Some(b), p, n) } else { (None, 0, None) };
+            report::note(&format!("written: {} blocks", report.blocks));
+            let (iddb_blocks, iddb_note) = send_db(&mut radio, Some(&backup))?;
             Ok(WriteDone {
                 blocks: report.blocks,
                 iddb_blocks,
-                iddb_patched,
                 iddb_note,
                 kept,
                 backup,

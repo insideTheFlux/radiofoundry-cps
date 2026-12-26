@@ -385,7 +385,7 @@ fn ask(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState) -> Opt
     let (one, several) = nouns(table);
     let count = |n: usize| if n == 1 { format!("1 {one}") } else { format!("{n} {several}") };
     let (mut go, mut close, mut done) = (false, false, None);
-    let m = egui::Modal::new(egui::Id::unique("table_ask")).show(ui.ctx(), |ui| {
+    let m = crate::notice::window(ui.ctx(), "table_ask").show(ui.ctx(), |ui| {
         ui.set_width(360.0);
         match ask {
             Ask::Delete => {
@@ -398,7 +398,7 @@ fn ask(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState) -> Opt
                 if table == Table::Aprs {
                     let used = cp.channels.iter().filter(|c| targets.contains(&u16::from(c.aprs))).count();
                     if used > 0 {
-                        ui.label(format!("{used} channel(s) stop using it."));
+                        ui.label(format!("{} using it.", if used == 1 { "1 channel stops".into() } else { format!("{used} channels stop") }));
                     }
                 }
                 ui.label("Undo brings them back.");
@@ -411,11 +411,9 @@ fn ask(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState) -> Opt
                     let r = ui.add(egui::TextEdit::singleline(text).desired_width(80.0)).labelled_by(l.id);
                     go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 });
-                ui.label(if table == Table::Zones {
-                    "The first one moves here and the others follow in the order shown. The rest shift to make room."
-                } else {
-                    "The first one moves here and the others follow in the order shown. If another row has that number, the rest shift to make room; a free number is taken as it is, and no other row moves."
-                });
+                let order = if targets.len() > 1 { "They go there in the order shown. " } else { "" };
+                let rest = if table == Table::Zones { "The rest shift to make room." } else { "If another row has that number, the rest shift to make room." };
+                crate::notice::small(ui, &format!("{order}{rest}"));
                 if let Some(e) = error {
                     ui.colored_label(ui.visuals().error_fg_color, e.as_str());
                 }
@@ -461,7 +459,7 @@ fn form(ui: &mut Ui, cp: &mut Codeplug, table: Table, st: &mut TableState) {
     let offered = offered_kinds(ui);
     let choices = bulk::choices(cp, table, fields[f.field].key, &offered);
     let (mut apply, mut cancel) = (false, false);
-    let m = egui::Modal::new(egui::Id::unique("bulk_edit")).show(ui.ctx(), |ui| {
+    let m = crate::notice::window(ui.ctx(), "bulk_edit").show(ui.ctx(), |ui| {
         ui.set_width(340.0);
         ui.heading(format!("Bulk Edit ({})", st.checked.len()));
         ui.add_space(6.0);

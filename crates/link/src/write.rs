@@ -37,6 +37,10 @@ pub struct IddbSeen {
     pub secs: u64,
 }
 
+fn incomplete(e: LinkError) -> LinkError {
+    LinkError::Incomplete(Box::new(e))
+}
+
 /// A block to send, and the radio's bytes of it now when the host knows them (a patch is made against those).
 #[derive(Clone, Debug)]
 pub struct Job {
@@ -245,15 +249,18 @@ impl<P: Read + Write> Radio<P> {
                 }
                 Err(e) => {
                     let _ = self.codeplug_abort();
-                    return Err(e);
+                    // Staged blocks are dropped. Without staging each block goes straight into the codeplug: those before
+                    // this one are there, and this one may be, unless the radio refused it.
+                    let untouched = staged || (i == 0 && matches!(e, LinkError::Status { .. }));
+                    return Err(if untouched { e } else { incomplete(e) });
                 }
             }
         }
         progress(jobs.len(), jobs.len());
-        self.codeplug_commit(Duration::from_secs(10 + 2 * jobs.len() as u64))?;
-        let bad = self.verify(image)?;
+        self.codeplug_commit(Duration::from_secs(10 + 2 * jobs.len() as u64)).map_err(incomplete)?;
+        let bad = self.verify(image).map_err(incomplete)?;
         if !bad.is_empty() {
-            return Err(LinkError::VerifyFailed(bad.len()));
+            return Err(incomplete(LinkError::VerifyFailed(bad.len())));
         }
         Ok(WriteReport {
             blocks: jobs.len(),

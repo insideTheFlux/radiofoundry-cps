@@ -589,7 +589,11 @@ fn form(ui: &mut Ui, cp: &mut Codeplug, number: u16, selected: &mut Option<u16>)
     let asking = ui.data(|d| d.get_temp::<bool>(confirm)).unwrap_or(false);
     if asking {
         ui.label(if on_it > 0 {
-            format!("Delete this system? {on_it} channel(s) on it become plain receive-only DMR channels.")
+            if on_it == 1 {
+                "Delete this system? 1 channel on it becomes a plain receive-only DMR channel.".to_string()
+            } else {
+                format!("Delete this system? {on_it} channels on it become plain receive-only DMR channels.")
+            }
         } else {
             "Delete this system?".to_string()
         });

@@ -8,6 +8,7 @@
 pub mod bulk;
 pub mod chirp;
 pub mod chirp_img;
+mod counted;
 pub mod csv;
 pub mod detect;
 pub mod diff;

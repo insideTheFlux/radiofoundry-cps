@@ -233,7 +233,8 @@ impl Doc {
     }
 
     /// After a write to a radio succeeded: the next radio is unknown (it may hold anything), so the write is offered
-    /// again, measured against what that radio holds when it is written. A plain write of the same radio finds
+    /// again, measured against what that radio holds when it is written. Also after a write that stopped halfway: the
+    /// radio no longer holds what was read from it. A plain write of the same radio finds
     /// nothing to change and says so. The ID database goes out again too if the codeplug has one.
     pub fn offer_next_radio(&mut self) {
         self.from_file = true;

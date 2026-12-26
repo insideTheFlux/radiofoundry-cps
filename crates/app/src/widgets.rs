@@ -37,6 +37,21 @@ pub fn offered_types(ui: &Ui) -> Vec<u8> {
     ui.data(|d| d.get_temp::<Offered>(offered_id())).map_or_else(|| vec![3, 1, 4, 5], |o| o.types)
 }
 
+/// How wide a text is on one line.
+pub fn text_width(ui: &Ui, text: &str) -> f32 {
+    let text = egui::WidgetText::from(text);
+    text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x
+}
+
+/// A text on one line, cut short where it is wider than `room` (the pointer on it then shows all of it).
+pub fn cut_label(ui: &mut Ui, text: &str, room: f32) -> Response {
+    let width = text_width(ui, text);
+    if width <= room {
+        return ui.label(text);
+    }
+    ui.add_sized([room, ui.spacing().interact_size.y], egui::Label::new(text).truncate())
+}
+
 /// A frequency in MHz as typed text, so a drag of the mouse can't change it. Returns the new frequency (Hz, on a
 /// 10 Hz grid) when the typed text is a frequency in 30 to 1000 MHz; other text is outlined in red and not applied.
 pub fn freq_edit(ui: &mut Ui, id: egui::Id, hz: u64, enabled: bool) -> (Response, Option<u64>) {

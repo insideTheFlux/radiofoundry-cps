@@ -142,6 +142,47 @@ fn a_read_survives_the_loss_of_any_one_message() {
     }
 }
 
+/// A plug may lose its contact for a moment: a request and the ping behind it are lost, the second ping is answered. On a bad
+/// line the ping may be answered and the same request lost again.
+#[test]
+fn a_read_survives_two_losses_in_a_row() {
+    let base = image();
+    let mut plain = Radio::new(FakeRadio::new(base.bytes()));
+    plain.read_image(&mut |_, _| {}).unwrap();
+    for n in 2..=plain.port_mut().requests + 1 {
+        for also in [n + 1, n + 2] {
+            let mut radio = Radio::new(FakeRadio::new(base.bytes()));
+            radio.timeout = std::time::Duration::from_millis(5);
+            radio.ping().unwrap();
+            radio.port_mut().deaf = vec![n, also];
+            let got = radio.read_image(&mut |_, _| {}).unwrap_or_else(|e| panic!("messages {n} and {also}: {e}"));
+            assert_eq!(got.bytes(), base.bytes());
+        }
+    }
+}
+
+/// Any one answer may arrive damaged. A damaged length used to end the read: the program waited for bytes that never come
+/// and didn't see the next answer behind it.
+#[test]
+fn a_read_survives_damage_to_any_one_answer() {
+    let base = image();
+    let mut plain = Radio::new(FakeRadio::new(base.bytes()));
+    plain.read_image(&mut |_, _| {}).unwrap();
+    let all = plain.port_mut().requests;
+    for n in 1..=all {
+        for (byte, bits) in [(0, 1), (1, 0x80), (2, 1), (3, 2), (4, 1), (4, 0x80), (5, 1), (5, 2), (5, 0x40), (6, 1), (usize::MAX, 1)] {
+            let mut fake = FakeRadio::new(base.bytes());
+            fake.damage_reply_to = Some((n, byte, bits));
+            let mut radio = Radio::new(fake);
+            radio.timeout = std::time::Duration::from_millis(5);
+            let got = radio.read_image(&mut |_, _| {});
+            let got = got.unwrap_or_else(|e| panic!("answer {n} of {all}, byte {byte}, bits {bits:#x}: {e}"));
+            assert_eq!(got.bytes(), base.bytes());
+            assert_eq!(radio.port_mut().damage_reply_to, None, "it was damaged");
+        }
+    }
+}
+
 /// A radio that says nothing, not to the ping either, is not asked again: a wrong port is reported as soon as before.
 #[test]
 fn a_silent_radio_is_asked_only_once() {
