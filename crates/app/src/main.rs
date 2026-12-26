@@ -21,6 +21,7 @@ mod outcome;
 mod report;
 mod satellites;
 mod aprs;
+mod backup;
 mod dtmf;
 mod sound;
 mod systems;
@@ -36,6 +37,7 @@ mod gui_tests;
 
 use doc::Doc;
 use eframe::egui;
+use rfcps_core::detect;
 use rfcps_core::freqs;
 use rfcps_core::kv::{self, Secrets};
 use rfcps_core::modes;
@@ -525,7 +527,10 @@ impl App {
             Choose::ExportTftp(keys) => {
                 let end = self.radio_facts.end.unwrap_or(usize::MAX);
                 let Some(doc) = &self.doc else { return };
-                let r = exchange::export_tftp_file(&doc.encoded(), keys, end, &first);
+                let r = exchange::export_tftp_file(&doc.encoded(), keys, end, &first).map(|mut told| {
+                    told.lines.splice(1..1, doc.left_out());
+                    told
+                });
                 self.finish_export("Export for USB network", r);
             }
             Choose::ImportChirp => self.run_import("Import CHIRP file", "CHIRP import", |cp| exchange::import_chirp_file(cp, &first)),
@@ -552,7 +557,7 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        self.pick(Choose::Open, |d| d.add_filter("Codeplug image", &["bin"]).pick_file().into_iter().collect());
+        self.pick(Choose::Open, |d| d.add_filter("Codeplug image or radio backup", &["bin", "zip"]).pick_file().into_iter().collect());
     }
 
     /// Opens a codeplug file. One that isn't a codeplug leaves everything as it was.
@@ -564,8 +569,8 @@ impl App {
                 self.notice = f.notice;
             }
             Err(e) => {
-                self.status = format!("{} was not opened.", path.display());
-                self.notice = Some(("Nothing was opened".into(), e.into()));
+                self.status = format!("Not opened: {}.", path.display());
+                self.notice = Some(("Nothing was opened".into(), e.lines().map(String::from).collect::<Vec<_>>().into()));
             }
         }
     }
@@ -607,7 +612,7 @@ impl App {
             let mut img = d.encoded();
             let secrets = kv::secrets(img.bytes());
             kv::for_file(img.bytes_mut(), include_keys);
-            match files::save(path, img.bytes()) {
+            match files::save(path, detect::saved(img.bytes())) {
                 Ok(()) => {
                     let without = match secrets {
                         Secrets::Keys(1) if !include_keys => " without its secret key".into(),
@@ -620,6 +625,12 @@ impl App {
                         d.mark_file_saved();
                     }
                     self.status = format!("Saved {}{without}.", path.display());
+                    let mut told = d.left_out();
+                    if !told.is_empty() {
+                        self.status = format!("Saved {} without some of your changes.", path.display());
+                        told.push("The codeplug still counts as unsaved.".into());
+                        self.notice = Some(("Saved without some of your changes".into(), told.into()));
+                    }
                 }
                 Err(e) => {
                     self.status = "Nothing was saved.".into();

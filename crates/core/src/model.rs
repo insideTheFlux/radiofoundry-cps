@@ -153,6 +153,33 @@ impl Codeplug {
         keys_ok && modes_ok
     }
 
+    /// How many zones, contacts, DTMF contacts and APRS configurations have no name, and of what. An image can't hold them: the
+    /// first letter of the name says that the record is in use. (A channel, an RX group list and a system have their own mark.)
+    pub fn nameless(&self) -> Vec<(usize, &'static str)> {
+        let all = [
+            (self.zones.iter().filter(|z| z.name.is_empty()).count(), "zone"),
+            (self.contacts.iter().filter(|c| c.name.is_empty()).count(), "contact"),
+            (self.dtmf_contacts.iter().filter(|d| d.name.is_empty()).count(), "DTMF contact"),
+            (self.aprs.iter().filter(|a| a.name.is_empty()).count(), "APRS configuration"),
+        ];
+        all.into_iter().filter(|n| n.0 > 0).collect()
+    }
+
+    /// The codeplug with a name for each of those, the one a new record gets, so that an image holds it.
+    pub fn named(&self) -> Self {
+        let mut cp = self.clone();
+        let give = |name: &mut String, what: &str, n: usize| {
+            if name.is_empty() {
+                *name = format!("{what} {n}");
+            }
+        };
+        cp.zones.iter_mut().enumerate().for_each(|(i, z)| give(&mut z.name, "Zone", i + 1));
+        cp.contacts.iter_mut().for_each(|c| give(&mut c.name, "Contact", c.number.into()));
+        cp.dtmf_contacts.iter_mut().for_each(|d| give(&mut d.name, "DTMF", d.number.into()));
+        cp.aprs.iter_mut().for_each(|a| give(&mut a.name, "APRS", a.number.into()));
+        cp
+    }
+
     /// A system the codeplug has, by number (1-255).
     pub fn system(&self, number: u16) -> Option<&crate::systems::System> {
         self.systems.iter().find(|s| s.number == number)

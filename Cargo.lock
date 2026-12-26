@@ -2617,6 +2617,7 @@ dependencies = [
  "rfcps-core",
  "rfcps-link",
  "rfd",
+ "ring",
  "serde_json",
  "ureq",
  "winresource",

@@ -353,9 +353,6 @@ fn text_in_any_encoding_is_read_as_in_the_web_editor() {
         eprintln!("RFCPS_DECODE not set: skipped");
         return;
     };
-    let unhex = |h: &str| -> Vec<u8> {
-        (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
-    };
     let mut n = 0;
     for line in std::fs::read_to_string(path).unwrap().lines() {
         let (bytes, text) = line.split_once('\t').unwrap();
@@ -378,9 +375,6 @@ fn a_file_is_recognized_as_in_the_web_editor() {
         eprintln!("RFCPS_DETECT_DIR not set: skipped");
         return;
     };
-    let unhex = |h: &str| -> Vec<u8> {
-        (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
-    };
     let mut names = 0;
     for line in std::fs::read_to_string(format!("{dir}/names.txt")).unwrap().lines() {
         let (field, want) = line.split_once('\t').unwrap();
@@ -392,9 +386,6 @@ fn a_file_is_recognized_as_in_the_web_editor() {
         assert_eq!(got, want, "the name {field}");
         names += 1;
     }
-    let sum = |b: &[u8]| {
-        b.as_chunks().0.iter().fold(0u32, |h, w| h.wrapping_mul(31).wrapping_add(u32::from_le_bytes(*w)))
-    };
     let mut files = std::collections::HashMap::new();
     let (mut cases, mut unnamed) = (0, 0);
     for line in std::fs::read_to_string(format!("{dir}/cases.jsonl")).unwrap().lines() {
@@ -404,10 +395,7 @@ fn a_file_is_recognized_as_in_the_web_editor() {
         // cut to a length, or zeros up to it
         let mut b = file.clone();
         b.resize(c["len"].as_u64().unwrap() as usize, 0);
-        for e in c["edits"].as_array().unwrap() {
-            let (at, bytes) = (e[0].as_u64().unwrap() as usize, unhex(e[1].as_str().unwrap()));
-            b[at..at + bytes.len()].copy_from_slice(&bytes);
-        }
+        let b = patched(b, &c["edits"]);
         let found = detect::classify(&b);
         let layout = match found.layout {
             Layout::OpenFw => "openfw",
@@ -423,23 +411,137 @@ fn a_file_is_recognized_as_in_the_web_editor() {
         assert_eq!((found.good as u64, found.bad as u64), (c["good"].as_u64().unwrap(), c["bad"].as_u64().unwrap()), "{what}");
         let (kind, at) = (c["kind"].as_str().unwrap(), c["sum"].as_u64().unwrap());
         match detect::open(&b) {
-            Ok(Opened::Codeplug(image)) if kind == "foreign" => {
+            Ok(Opened::Codeplug { image, .. }) if kind == "foreign" => {
                 assert_eq!((layout, c["named"].as_str().unwrap()), ("unknown", "openfw"), "{what}");
                 // but for the radio's own settings, which stay behind
                 let at = |i: usize| if (0x11000..0x1B000).contains(&i) { 0xFF } else { b[i] };
                 assert!((0..b.len().min(image.len())).all(|i| image.bytes()[i] == at(i)), "{what}");
                 unnamed += 1;
             }
-            Ok(Opened::Codeplug(image)) => assert_eq!(("image", u64::from(sum(image.bytes()))), (kind, at), "{what}"),
+            Ok(Opened::Codeplug { image, .. }) => assert_eq!(("image", u64::from(sum(image.bytes()))), (kind, at), "{what}"),
             Ok(Opened::Converted(image, ..)) => assert_eq!(("converted", u64::from(sum(image.bytes()))), (kind, at), "{what}"),
             Err(Refused::Firmware) => assert_eq!(kind, "firmware_not_codeplug", "{what}"),
             Err(Refused::TytRdt) => assert_eq!((kind, layout), ("foreign", "tyt-uv380-rdt"), "{what}"),
+            Err(Refused::Blank) => assert_eq!(kind, "unknown_file", "{what}"),
+            Err(Refused::NoCodeplug) => assert_eq!(kind, "backup_no_codeplug", "{what}"),
             Err(Refused::Unknown) => assert!(kind == "unknown_file" || (kind == "foreign" && layout == "unknown"), "{what}"),
         }
         cases += 1;
     }
     assert!(names > 10_000 && cases > 500, "{names} names, {cases} files");
     eprintln!("{names} names and {cases} files recognized as in the web editor ({unnamed} opened here in spite of unnamed records)");
+}
+
+fn unhex(h: &str) -> Vec<u8> {
+    (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
+}
+
+/// The checksum the scripts make of an image or a file.
+fn sum(b: &[u8]) -> u32 {
+    b.as_chunks().0.iter().fold(0u32, |h, w| h.wrapping_mul(31).wrapping_add(u32::from_le_bytes(*w)))
+}
+
+fn patched(mut b: Vec<u8>, edits: &serde_json::Value) -> Vec<u8> {
+    for e in edits.as_array().unwrap() {
+        let (at, bytes) = (e[0].as_u64().unwrap() as usize, unhex(e[1].as_str().unwrap()));
+        b[at..at + bytes.len()].copy_from_slice(&bytes);
+    }
+    b
+}
+
+/// Copies of a radio's memory and radio backups, with one or two codeplugs at the places where the radios keep theirs, are opened
+/// as the web editor opens them; the radios and the places are RadioFoundry's (`detect_js.mjs`, `radios.py`; `RFCPS_DETECT_DIR`,
+/// `RFCPS_RADIOS`).
+#[test]
+fn a_memory_or_a_backup_opens_as_in_the_web_editor() {
+    use rfcps_core::detect::{self, Layout, Opened, Refused, RADIOS};
+    use rfcps_core::stock_tyt::Family;
+    let (Ok(dir), Ok(radios)) = (std::env::var("RFCPS_DETECT_DIR"), std::env::var("RFCPS_RADIOS")) else {
+        eprintln!("RFCPS_DETECT_DIR / RFCPS_RADIOS not set: skipped");
+        return;
+    };
+    let radios: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(radios).unwrap()).unwrap();
+    let mut theirs: Vec<(String, usize, usize)> = radios["radios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| !r["codeplug"].is_null())
+        .map(|r| (r["id"].as_str().unwrap().into(), r["codeplug"]["base"].as_u64().unwrap() as usize, r["codeplug"]["end"].as_u64().unwrap() as usize))
+        .collect();
+    theirs.sort();
+    let mine: Vec<(String, usize, usize)> = RADIOS.iter().map(|&(id, base, end)| (id.to_string(), base, end)).collect();
+    assert_eq!(mine, theirs, "RadioFoundry's radios: detect::RADIOS needs the new ones");
+
+    let mut files = std::collections::HashMap::new();
+    let mut seen = std::collections::BTreeMap::new();
+    for line in std::fs::read_to_string(format!("{dir}/chips.jsonl")).unwrap().lines() {
+        let c: serde_json::Value = serde_json::from_str(line).unwrap();
+        let mut b = vec![c["fill"].as_u64().unwrap() as u8; c["size"].as_u64().unwrap() as usize];
+        for p in c["parts"].as_array().unwrap() {
+            let (at, name) = (p[0].as_u64().unwrap() as usize, p[1].as_str().unwrap());
+            let file = files.entry(name.to_string()).or_insert_with(|| std::fs::read(format!("{dir}/{name}.bin")).unwrap());
+            let n = file.len().min(b.len().saturating_sub(at));
+            b[at..at + n].copy_from_slice(&file[..n]);
+        }
+        let b = patched(b, &c["edits"]);
+        let backup = c["board"].as_str();
+        let got = match backup {
+            Some(board) => detect::open_backup(&b, board, c["spi"].as_bool().unwrap(), c["rfoundry"].as_bool().unwrap()),
+            None => detect::open(&b),
+        };
+        let what = &line[..line.len().min(400)];
+        // not refused here for records without a name, which this editor saves
+        let w = if matches!(got, Ok(Opened::Codeplug { .. })) && !c["named"].is_null() { &c["named"] } else { &c };
+        let (kind, want) = (w["kind"].as_str().unwrap(), w["sum"].as_u64().unwrap() as u32);
+        match got {
+            Ok(Opened::Codeplug { image, ids_left_out }) => {
+                assert_eq!(("image", sum(image.bytes()), ids_left_out), (kind, want, c["cut"].as_bool().unwrap()), "{what}");
+            }
+            Ok(Opened::Converted(image, layout, _)) => {
+                let from = match layout {
+                    Layout::Tyt(Family::Uv380) => "tyt-uv380",
+                    Layout::Tyt(Family::Md380) => "tyt-md380",
+                    _ => "baofeng-dm32",
+                };
+                assert_eq!(("converted", from, sum(image.bytes())), (kind, c["from"].as_str().unwrap(), want), "{what}");
+            }
+            Err(Refused::Blank) => assert_eq!(kind, "unknown_file", "{what}"),
+            Err(Refused::NoCodeplug) => assert_eq!(kind, "backup_no_codeplug", "{what}"),
+            // one with records that make no sense, or a file too short to be a codeplug
+            Err(e) => assert!(e == Refused::Unknown && kind == if b.len() < 0xAEE60 && backup.is_none() { "unknown_file" } else { "foreign" }, "{e:?} {what}"),
+        }
+        *seen.entry((backup.is_some(), if w == &c { kind.to_string() } else { "image, with unnamed records".into() })).or_insert(0) += 1;
+    }
+    assert!(seen.len() >= 8, "{seen:?}");
+    eprintln!("{} radios, and memories and backups opened as in the web editor: {seen:?}", RADIOS.len());
+}
+
+/// A saved file, and `codeplug.bin`, of a codeplug with leftovers of every kind is the web editor's byte for byte, with the
+/// secret keys and without (`saved_js.mjs`; `RFCPS_SAVED_DIR`).
+#[test]
+fn a_saved_file_leaves_out_what_the_web_editors_does() {
+    use rfcps_core::{detect, iddb, kv};
+    let Ok(dir) = std::env::var("RFCPS_SAVED_DIR") else {
+        eprintln!("RFCPS_SAVED_DIR not set: skipped");
+        return;
+    };
+    let mut bases = std::collections::HashMap::new();
+    let mut n = 0;
+    for line in std::fs::read_to_string(format!("{dir}/cases.jsonl")).unwrap().lines() {
+        let c: serde_json::Value = serde_json::from_str(line).unwrap();
+        let name = c["base"].as_str().unwrap();
+        let base = bases.entry(name.to_string()).or_insert_with(|| std::fs::read(format!("{dir}/{name}.bin")).unwrap());
+        let b = patched(base.clone(), &c["edits"]);
+        for f in c["files"].as_array().unwrap() {
+            let mut img = Image::from_bytes(&b);
+            kv::for_file(img.bytes_mut(), f[0].as_bool().unwrap());
+            let file = if f[1].as_bool().unwrap() { iddb::tftp_file(&img, usize::MAX).0 } else { detect::saved(img.bytes()).to_vec() };
+            assert_eq!((file.len() as u64, u64::from(sum(&file))), (f[2].as_u64().unwrap(), f[3].as_u64().unwrap()), "{f} {}", &line[..line.len().min(300)]);
+            n += 1;
+        }
+    }
+    assert!(n > 1000, "{n}");
+    eprintln!("{n} files with what the web editor's have in them");
 }
 
 /// The CHIRP export of a real image is, byte for byte, the web editor's (`RFCPS_CHIRP_CSV`).

@@ -5,17 +5,21 @@
 //! What a file holds, found out before it is opened as a codeplug: RadioFoundry's layout, a stock TYT-family or DM-32UV
 //! codeplug (converted), nothing, or something else (refused). It is decided from the records each layout marks as in use
 //! (RadioFoundry `docs/spec/codeplug-stock-tyt.md` 2), so stock bytes that RadioFoundry hasn't overwritten yet don't
-//! hide a RadioFoundry codeplug. Ported from RadioFoundry's `site/static/js/codeplug/detect.js` and `editor/files.js`.
+//! hide a RadioFoundry codeplug. In a dump of a radio's memory the codeplug is looked for where RadioFoundry's radios keep
+//! it, and in a radio's backup where that radio does. Ported from RadioFoundry's `site/static/js/codeplug/detect.js` and
+//! `open.js`.
 
 use crate::fields::get_bcd_id;
 use crate::image::CODEPLUG_SPAN;
+use crate::kv::{self, AreaState};
 use crate::records::*;
 use crate::stock_dm32::{self, Report, LIST_MEMBERS};
 use crate::stock_tyt::{self, Family};
 use crate::{iddb, Codeplug, Image};
+use std::collections::BTreeMap;
 
-/// The smallest file taken as a codeplug or a dump: `codeplug.bin` for a radio in USB network mode. Only an MD-380's
-/// stock codeplug is smaller, and then of a known size, so a file that was cut short isn't read in part.
+/// The smallest file that can hold a RadioFoundry codeplug: `codeplug.bin` for a radio in USB network mode. Only a stock
+/// codeplug of the MD-380 family is smaller.
 const MIN_FILE: usize = iddb::TFTP_SIZE;
 /// An encrypted firmware file starts with this.
 const FIRMWARE_FILE: &[u8] = b"OutSecurityBin";
@@ -24,6 +28,36 @@ const FIRMWARE_FILE: &[u8] = b"OutSecurityBin";
 /// radio has them whose codeplug starts at address 0. They are no part of a codeplug, and they can hold privacy keys and a
 /// copy of the settings area with its keys.
 const RADIO_OWN: std::ops::Range<usize> = 0x11000..0x1B000;
+
+/// RadioFoundry's radios, by the board name in a backup: where each keeps the codeplug in its memory chip, and where the room
+/// for it ends (RadioFoundry `tools/boards.py`, `Board.codeplug`; `tools/webcompare/run-all.sh` compares them).
+pub const RADIOS: [(&str, usize, usize); 11] = [
+    ("d578uv", 0, 0x192_0000),
+    ("db25d", 0, 0x112_0000),
+    ("dm1701", 0, 0xE0_0000),
+    ("dm1801pro", 0x70_0000, 0xF0_0000),
+    ("dm32", 0x70_0000, 0xF0_0000),
+    ("dm36", 0x70_0000, 0xE0_0000),
+    ("gd88", 0, 0x212_0000),
+    ("md380", 0, 0xE0_0000),
+    ("md9600", 0, 0xE0_0000),
+    ("mduv380", 0, 0xE0_0000),
+    ("rt10", 0x11_0000, 0x1C_0000),
+];
+
+/// Where a file can hold a codeplug, from and to: where its radio keeps it when a backup names one of `RADIOS`, else where any of
+/// them does. A saved codeplug starts at 0, whatever its radio.
+fn places(board: &str) -> Vec<(usize, usize)> {
+    if let Some(&(_, base, end)) = RADIOS.iter().find(|r| r.0 == board) {
+        return vec![(base, end)];
+    }
+    let mut ends = BTreeMap::from([(0, usize::MAX)]);
+    for (_, base, end) in RADIOS {
+        let e = ends.entry(base).or_insert(end);
+        *e = end.max(*e);
+    }
+    ends.into_iter().collect()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
@@ -190,9 +224,92 @@ pub fn classify(bytes: &[u8]) -> Found {
     stock(bytes).unwrap_or(Found { layout, good, bad })
 }
 
+/// `classify`, but a codeplug that is unknown only because of records without a name is one. This editor saves those, so it
+/// opens them again (the web editor refuses its own). A channel without a name counts as good: its frequencies make sense.
+fn look(bytes: &[u8]) -> Found {
+    let found = classify(bytes);
+    if found.layout == Layout::Unknown {
+        let e = evidence(bytes);
+        let (good, bad) = (e.good + e.unnamed_channels, e.bad);
+        if enough((good, bad)) {
+            return Found { layout: Layout::OpenFw, good, bad };
+        }
+    }
+    found
+}
+
+/// Whether a codeplug without channels, zones, contacts or lists still holds settings: the settings area, an ID database or an
+/// APRS configuration, which each have a mark of their own, else the radio's name, DMR ID, hang times or boot text, a VFO's
+/// channel or a DTMF contact. For those every text must make sense, so that other data doesn't pass.
+fn has_settings(b: &[u8]) -> bool {
+    if b.len() < MIN_FILE {
+        return false;
+    }
+    if matches!(kv::decode_area(b).state, AreaState::Valid | AreaState::Newer) || iddb::extent(b) > 0 {
+        return true;
+    }
+    if b[APRS_BASE..].as_chunks::<APRS_SIZE>().0[..MAX_APRS].iter().any(|r| decode_aprs(1, r).is_some()) {
+        return true;
+    }
+    let texts = [(GENERAL, 8), (BOOT_TEXT, 16), (BOOT_TEXT + 16, 16)].map(|(a, n)| name(&b[a..a + n]));
+    if texts.contains(&Name::Bad) {
+        return false;
+    }
+    let g = decode_general(b);
+    if texts.contains(&Name::Good) || g.dmr_id != 0 || g.group_hang != 0 || g.private_hang != 0 {
+        return true;
+    }
+    let named = |r: &[u8]| name(&r[..16]) != Name::Bad;
+    VFO.iter().map(|&a| &b[a..a + CH_SIZE]).any(|r| decode_channel(0, r).is_some() && named(r))
+        || b[DTMF_CONTACTS..].as_chunks::<DTMF_SIZE>().0[..MAX_DTMF].iter().any(|r| decode_dtmf(1, r).is_some_and(|d| !d.code.is_empty()) && named(r))
+}
+
+/// A codeplug that was found: its layout, and from where to where it can reach.
+#[derive(Clone, Copy, Debug)]
+struct At {
+    found: Found,
+    base: usize,
+    end: usize,
+}
+
+/// The codeplug in a file, at one of `places`. In this order:
+/// - a stock codeplug of the TYT family at 0: its radios keep RadioFoundry's at 0 too, and `classify` chose between them;
+/// - the place with the most RadioFoundry records;
+/// - another stock codeplug at 0;
+/// - a place with settings only;
+/// - what the first place holds: nothing, or nothing known.
+fn locate(bytes: &[u8], places: &[(usize, usize)]) -> At {
+    let part = |base: usize, end: usize| &bytes[base.min(bytes.len())..end.min(bytes.len())];
+    let nothing = Found { layout: Layout::Blank, good: 0, bad: 0 };
+    let all: Vec<At> = places
+        .iter()
+        .map(|&(base, end)| {
+            let b = part(base, end);
+            // a stock codeplug shorter than RadioFoundry's starts at 0
+            At { found: if base > 0 && b.len() < MIN_FILE { nothing } else { look(b) }, base, end }
+        })
+        .collect();
+    let zero = all.iter().find(|a| a.base == 0);
+    if let Some(at) = zero.filter(|a| matches!(a.found.layout, Layout::Tyt(_) | Layout::TytRdt)) {
+        return *at;
+    }
+    let ours = all.iter().filter(|a| a.found.layout == Layout::OpenFw);
+    if let Some(at) = ours.reduce(|best, a| if a.found.good > best.found.good { a } else { best }) {
+        return *at;
+    }
+    if let Some(at) = zero.filter(|a| a.found.layout == Layout::Dm32) {
+        return *at;
+    }
+    match all.iter().find(|a| a.found.layout == Layout::Blank && has_settings(part(a.base, a.end))) {
+        Some(at) => At { found: Found { layout: Layout::OpenFw, ..at.found }, ..*at },
+        None => all[0],
+    }
+}
+
 /// What a file opens as.
 pub enum Opened {
-    Codeplug(Image),
+    /// A codeplug in RadioFoundry's layout. `ids_left_out`: the file has only a part of its ID database, which stays out.
+    Codeplug { image: Image, ids_left_out: bool },
     /// A stock codeplug, converted: the image, the layout it had, and what came along or didn't.
     Converted(Image, Layout, Report),
 }
@@ -202,41 +319,97 @@ pub enum Opened {
 pub enum Refused {
     Firmware,
     TytRdt,
+    /// Nothing is in it: a dump of an erased chip, say.
+    Blank,
+    /// A radio's backup without a codeplug where that radio keeps it.
+    NoCodeplug,
     Unknown,
 }
 
+/// Opens a file: a saved codeplug, or a dump of a radio's memory chip from address 0.
 pub fn open(bytes: &[u8]) -> Result<Opened, Refused> {
     if bytes.starts_with(FIRMWARE_FILE) {
         return Err(Refused::Firmware);
     }
-    let md380 = matches!(bytes.len(), stock_tyt::RDT_MD380 | stock_tyt::MD380_SIZE);
-    if bytes.len() < MIN_FILE && !md380 {
-        return Err(Refused::Unknown);
+    if bytes.len() >= MIN_FILE {
+        let at = locate(bytes, &places(""));
+        if at.found.layout == Layout::Blank && !is_empty_save(bytes) {
+            return Err(Refused::Blank);
+        }
+        return open_at(bytes, at);
     }
-    let layout = classify(bytes).layout;
+    // shorter: a CPS file or a memory image of the MD-380 family, or a dump of a small memory chip
+    if bytes.len() >= stock_tyt::MD380_SIZE {
+        let at = locate(bytes, &[(0, usize::MAX)]);
+        if matches!(at.found.layout, Layout::Tyt(_)) {
+            return open_at(bytes, at);
+        }
+    }
+    Err(Refused::Unknown)
+}
+
+/// Opens the codeplug in a radio's backup. `chip` is the copy of its memory chip from address 0, `board` RadioFoundry's name of
+/// the radio, `spi` whether the backup calls the copy `spi-flash` (every radio that runs RadioFoundry, and those that keep their
+/// stock codeplug on such a chip), and `rfoundry` whether the radio ran RadioFoundry when it was made.
+pub fn open_backup(chip: &[u8], board: &str, spi: bool, rfoundry: bool) -> Result<Opened, Refused> {
+    if chip.len() < MIN_FILE {
+        return Err(Refused::NoCodeplug);
+    }
+    let zero = At { found: look(chip), base: 0, end: usize::MAX };
+    let stock = matches!(zero.found.layout, Layout::Tyt(_) | Layout::Dm32);
+    // An HR_C7000 radio's memory can hold both codeplugs: a backup made while it ran its stock firmware never gives
+    // RadioFoundry's, which may be an old one
+    if !spi && !rfoundry {
+        return if stock { open_at(chip, zero) } else { Err(Refused::NoCodeplug) };
+    }
+    let at = locate(chip, &places(board));
+    match at.found.layout {
+        Layout::OpenFw | Layout::Unknown => open_at(chip, at),
+        // A radio that has no RadioFoundry codeplug yet keeps the stock one in its memory chip. It is never given for one that
+        // is there and can't be read
+        Layout::Blank if spi && stock => open_at(chip, zero),
+        Layout::Blank => Err(Refused::NoCodeplug),
+        _ if spi => open_at(chip, at),
+        _ => Err(Refused::NoCodeplug),
+    }
+}
+
+fn open_at(bytes: &[u8], at: At) -> Result<Opened, Refused> {
     let blank = Image::blank();
     let mut cp = Codeplug::decode(&blank);
-    let report = match layout {
+    let report = match at.found.layout {
+        Layout::OpenFw | Layout::Blank => {
+            let part = &bytes[at.base.min(bytes.len())..at.end.min(bytes.len())];
+            let mut image = codeplug_part(part);
+            // a database's header with none of the names, as in the backup before a write, or with some of them
+            let (hollow, cut) = (iddb::drop_hollow(&mut image), iddb::extent(part) > part.len());
+            if cut {
+                iddb::erase(&mut image);
+            }
+            return Ok(Opened::Codeplug { image, ids_left_out: hollow || cut });
+        }
         Layout::Tyt(family) => stock_tyt::import_stock(&mut cp, bytes, family),
         Layout::Dm32 => stock_dm32::import_stock(&mut cp, bytes).map_err(|_| Refused::Unknown)?,
         Layout::TytRdt => return Err(Refused::TytRdt),
-        _ if md380 => return Err(Refused::Unknown),
-        Layout::Unknown if !work_in_progress(bytes) => return Err(Refused::Unknown),
-        _ => return Ok(Opened::Codeplug(codeplug_part(bytes))),
+        Layout::Unknown => return Err(Refused::Unknown),
     };
-    Ok(Opened::Converted(cp.encode(&blank), layout, report))
+    Ok(Opened::Converted(cp.encode(&blank), at.found.layout, report))
 }
 
-/// A codeplug that is unknown only because of records without a name. This editor saves those, so it opens them again
-/// (the web editor refuses its own). A channel without a name counts as good: its frequencies make sense.
-fn work_in_progress(bytes: &[u8]) -> bool {
-    let e = evidence(bytes);
-    enough((e.good + e.unnamed_channels, e.bad))
+/// The part of these bytes that a saved codeplug has: to the end of its ID database, at least the codeplug's own size.
+pub fn saved(bytes: &[u8]) -> &[u8] {
+    &bytes[..bytes.len().min(CODEPLUG_SPAN.max(iddb::extent(bytes)))]
 }
 
-/// The codeplug in a file: a dump of a radio's whole flash is cut after it, or after its ID database.
+/// Whether bytes without a record are an empty codeplug as it is saved, or as `codeplug.bin`: whole, or cut before its ID
+/// database. Nothing found in a file of another size only says that.
+fn is_empty_save(bytes: &[u8]) -> bool {
+    [CODEPLUG_SPAN, iddb::TFTP_SIZE].iter().any(|&n| bytes.len() == n || bytes.len() == n.max(iddb::extent(bytes)))
+}
+
+/// The codeplug at the start of these bytes: a dump of a radio's whole memory is cut after it, or after its ID database.
 fn codeplug_part(bytes: &[u8]) -> Image {
-    let mut image = Image::from_bytes(&bytes[..bytes.len().min(CODEPLUG_SPAN.max(iddb::extent(bytes)))]);
+    let mut image = Image::from_bytes(saved(bytes));
     image.bytes_mut()[RADIO_OWN].fill(0xFF);
     image
 }
@@ -277,7 +450,7 @@ mod tests {
 
     fn image(o: Result<Opened, Refused>) -> Image {
         match o {
-            Ok(Opened::Codeplug(image)) => image,
+            Ok(Opened::Codeplug { image, .. }) => image,
             Ok(Opened::Converted(_, from, _)) => panic!("converted from {from:?}"),
             Err(e) => panic!("refused: {e:?}"),
         }
@@ -359,7 +532,7 @@ mod tests {
     fn a_stock_codeplug_is_converted() {
         let from = |b: &[u8]| match open(b) {
             Ok(Opened::Converted(image, from, report)) => (from, report.channels, Codeplug::decode(&image).channels.len()),
-            Ok(Opened::Codeplug(_)) => panic!("opened as it is"),
+            Ok(Opened::Codeplug { .. }) => panic!("opened as it is"),
             Err(e) => panic!("refused: {e:?}"),
         };
         let md380 = stock_tyt::tests::md380();
@@ -376,8 +549,9 @@ mod tests {
         let broken = 0x1000 + 0x10 + 2 * 0x30;
         dm32.copy_within(broken - 0x30 + 0x10..broken - 0x30 + 0x18, broken + 0x10);
         assert_eq!(from(&dm32), (Layout::Dm32, 3, 3));
-        // a stock file that was cut short is not read in part
+        // a stock file that was cut short is not read in part, and a dump of a small memory chip has it whole
         assert_eq!(open(&md380[..md380.len() - 1]).err(), Some(Refused::Unknown));
+        assert_eq!(from(&dump[..0x8_0000]), (Layout::Tyt(Family::Md380), 2, 2));
     }
 
     #[test]
@@ -439,6 +613,182 @@ mod tests {
             b[channel_addr(n)..channel_addr(n) + 2].copy_from_slice(&[0x41, 0x90]);
         }
         assert_eq!(open(&b).err(), Some(Refused::Unknown));
+    }
+
+    /// A copy of a memory chip of `size` bytes with `image` at `base`.
+    fn dump(image: &[u8], base: usize, size: usize) -> Vec<u8> {
+        let mut d = vec![0xFF; size];
+        let n = image.len().min(size - base);
+        d[base..base + n].copy_from_slice(&image[..n]);
+        d
+    }
+
+    fn names(o: Result<Opened, Refused>) -> Vec<String> {
+        Codeplug::decode(&image(o)).channels.iter().map(|c| c.name.clone()).collect()
+    }
+
+    const OURS: [&str; 2] = ["Made Up 1", "Made Up 2"];
+
+    /// A stock DM-32UV's memory, with a frequency in each of its three channels.
+    fn stock_dm32_flash(size: usize) -> Vec<u8> {
+        let mut d = stock_dm32::tests::flash();
+        let broken = 0x1000 + 0x10 + 2 * 0x30;
+        d.copy_within(broken - 0x30 + 0x10..broken - 0x30 + 0x18, broken + 0x10);
+        d.resize(size, 0xFF);
+        d
+    }
+
+    #[test]
+    fn each_radios_place_is_looked_at() {
+        assert_eq!(places("dm32"), [(0x70_0000, 0xF0_0000)]);
+        assert_eq!(places("mduv380"), [(0, 0xE0_0000)]);
+        let all = places("no-such-board");
+        assert_eq!(all, [(0, usize::MAX), (0x11_0000, 0x1C_0000), (0x70_0000, 0xF0_0000)]);
+        assert_eq!(all, places(""));
+        assert!(RADIOS.iter().all(|&(_, base, end)| end - base >= MIN_FILE));
+    }
+
+    #[test]
+    fn a_dump_or_a_backup_of_any_radio_opens_where_that_radio_keeps_its_codeplug() {
+        let ours = bytes(&codeplug(&OURS));
+        for (board, base, end) in RADIOS {
+            let mut d = dump(&ours, base, base.max(0x10_0000) + CODEPLUG_SPAN);
+            // the radio's own settings, and what comes after the room for the codeplug
+            d[base + 0x1_1000..base + 0x1_B000].fill(0x5A);
+            if end < d.len() {
+                d[end..].fill(0x5A);
+            }
+            for o in [open(&d), open_backup(&d, board, true, true), open_backup(&d, board, false, true)] {
+                let img = image(o);
+                assert_eq!(Codeplug::decode(&img).channels.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), OURS, "{board}");
+                assert!(!img.bytes().contains(&0x5A), "{board}");
+            }
+            // a backup without one: refused, never opened as an empty codeplug
+            for chip in [vec![0xFF; d.len()], vec![0; d.len()], vec![0xFF; MIN_FILE - 1]] {
+                assert_eq!(open_backup(&chip, board, true, true).err(), Some(Refused::NoCodeplug), "{board}");
+            }
+        }
+    }
+
+    /// A DM-32UV that runs RadioFoundry still has its old stock codeplug at 0.
+    #[test]
+    fn radiofoundrys_codeplug_is_opened_and_not_the_radios_old_stock_one() {
+        let both = |ours: &Codeplug| {
+            let mut d = stock_dm32_flash(0x100_0000);
+            let b = bytes(ours);
+            d[0x70_0000..0x70_0000 + b.len()].copy_from_slice(&b);
+            d
+        };
+        let d = both(&codeplug(&OURS));
+        assert_eq!((names(open(&d)), names(open_backup(&d, "dm32", true, true))), (OURS.map(String::from).to_vec(), OURS.map(String::from).to_vec()));
+        let from = |o: Result<Opened, Refused>| match o {
+            Ok(Opened::Converted(_, from, r)) => Ok((from, r.channels)),
+            Ok(Opened::Codeplug { .. }) => panic!("opened as it is"),
+            Err(e) => Err(e),
+        };
+        // made while it ran its stock firmware, a backup gives that one's
+        assert_eq!(from(open_backup(&d, "dm32", false, false)), Ok((Layout::Dm32, 3)));
+        assert_eq!(open_backup(&dump(&bytes(&codeplug(&OURS)), 0x70_0000, 0x90_0000), "dm32", false, false).err(), Some(Refused::NoCodeplug));
+        // with nothing of RadioFoundry's there, the stock one is all there is
+        let stock = stock_dm32_flash(0x100_0000);
+        assert_eq!((from(open(&stock)), from(open_backup(&stock, "dm32", true, true))), (Ok((Layout::Dm32, 3)), Ok((Layout::Dm32, 3))));
+        assert_eq!(from(open_backup(&stock, "dm32", false, true)), Err(Refused::NoCodeplug));
+        // channels without a name yet are this editor's too
+        let mut unnamed = codeplug(&OURS);
+        unnamed.channels.iter_mut().for_each(|c| c.name.clear());
+        assert_eq!(names(open(&both(&unnamed))), ["", ""]);
+        // one that can't be read is said to be so, in a backup: the old one is no answer
+        let mut d = both(&codeplug(&["A", "B", "C", "D"]));
+        for n in 1..=4 {
+            d[0x70_0000 + channel_addr(n)] = 0x01;
+            d[0x70_0000 + CONTACTS + (n - 1) * CONTACT_SIZE] = 0x01;
+        }
+        assert_eq!(open_backup(&d, "dm32", true, true).err(), Some(Refused::Unknown));
+    }
+
+    #[test]
+    fn the_codeplug_with_the_most_records_wins_and_a_stock_tyt_one_at_0_decides_alone() {
+        let stray = bytes(&codeplug(&["Stray"]));
+        let ours = bytes(&codeplug(&OURS));
+        for (real, other) in [(0, 0x70_0000), (0x70_0000, 0)] {
+            let mut d = dump(&ours, real, 0x90_0000);
+            d[other..other + stray.len()].copy_from_slice(&stray);
+            assert_eq!(names(open(&d)), OURS, "{real:#x}");
+        }
+        let mut d = dump(&ours, 0x70_0000, 0x90_0000);
+        let md380 = stock_tyt::tests::md380();
+        d[..md380.len()].copy_from_slice(&md380);
+        assert!(matches!(open(&d), Ok(Opened::Converted(_, Layout::Tyt(Family::Md380), _))));
+    }
+
+    #[test]
+    fn a_codeplug_with_settings_only_is_found_in_a_dump() {
+        let blank = || Codeplug::decode(&Image::blank());
+        let mut all: Vec<(&str, Image)> = Vec::new();
+        let mut with = |what, set: &dyn Fn(&mut Codeplug)| {
+            let mut cp = blank();
+            set(&mut cp);
+            all.push((what, cp.encode(&Image::blank())));
+        };
+        with("name", &|cp| cp.general.radio_name = "MADEUP".into());
+        with("DMR ID", &|cp| cp.general.dmr_id = 1_234_567);
+        with("hang time", &|cp| cp.general.group_hang = 5);
+        with("private hang time", &|cp| cp.general.private_hang = 5);
+        with("boot text", &|cp| cp.general.boot_line2 = "Made up".into());
+        with("tone setting", &|cp| cp.general.keys.call_end_tone = Some(false));
+        with("VFO", &|cp| cp.vfo[1] = Some(Channel::new(0, 146_520_000, 146_520_000)));
+        with("DTMF contact", &|cp| cp.dtmf_contacts.push(DtmfContact { number: 1, name: "Gate".into(), code: "123".into() }));
+        let mut db = Image::blank();
+        iddb::write(&mut db, &[iddb::Record { id: 1_234_567, text: "Made Up".into() }], iddb::Options::default()).unwrap();
+        all.push(("ID database", db));
+        for (what, img) in &all {
+            assert!(has_settings(img.bytes()), "{what}");
+            for (base, _) in places("") {
+                assert!(image(open(&dump(img.bytes(), base, 0x100_0000))).bytes()[..MIN_FILE] == img.bytes()[..MIN_FILE], "{what} {base:#x}");
+            }
+        }
+        assert!(!has_settings(Image::blank().bytes()) && !has_settings(&vec![0; CODEPLUG_SPAN]) && !has_settings(&all[0].1.bytes()[..MIN_FILE - 1]));
+        // text where the name goes is no setting when the boot text makes no sense
+        let mut other = all[0].1.clone();
+        other.bytes_mut()[BOOT_TEXT] = 0x01;
+        assert!(!has_settings(other.bytes()));
+    }
+
+    #[test]
+    fn nothing_in_a_file_is_told_apart_from_an_empty_codeplug() {
+        for b in [vec![0xFF; 0x20_0000], vec![0xFF; 0x100_0000], vec![0; 0x30_0000]] {
+            assert_eq!(open(&b).err(), Some(Refused::Blank));
+        }
+        for b in [Image::blank().bytes(), &Image::blank().bytes()[..iddb::TFTP_SIZE]] {
+            assert!(Codeplug::decode(&image(open(b))).channels.is_empty());
+        }
+        // text in an erased chip
+        let mut b = vec![0xFF; 0x20_0000];
+        b[0x3000..0x3024].copy_from_slice(b"Some ordinary text, not a codeplug. ");
+        assert_eq!(open(&b).err(), Some(Refused::Blank));
+    }
+
+    /// The names of an ID database that lie past the end of the file, or were never in it.
+    #[test]
+    fn a_part_of_an_id_database_stays_out() {
+        let recs: Vec<iddb::Record> = (1..=60_000).map(|i| iddb::Record { id: 9_990_000 + i, text: format!("N0{i:06}") }).collect();
+        for cp in [codeplug(&OURS), Codeplug::decode(&Image::blank())] {
+            let mut img = cp.encode(&Image::blank());
+            iddb::write(&mut img, &recs, iddb::Options { format: b'N', ..Default::default() }).unwrap();
+            let opened = |b: &[u8]| match open(b) {
+                Ok(Opened::Codeplug { image, ids_left_out }) => (iddb::read(image.bytes()).len(), ids_left_out, Codeplug::decode(&image).channels.len()),
+                _ => panic!("not opened"),
+            };
+            let n = cp.channels.len();
+            assert_eq!(opened(img.bytes()), (60_000, false, n));
+            for size in [CODEPLUG_SPAN, iddb::TFTP_SIZE] {
+                assert_eq!(opened(&img.bytes()[..size]), (0, true, n), "{size:#x}");
+            }
+            // the backup before a write has the header's block only
+            let mut b = img.bytes()[..CODEPLUG_SPAN].to_vec();
+            b[iddb::AREA1 + crate::image::BLOCK..].fill(0xFF);
+            assert_eq!(opened(&b), (0, true, n));
+        }
     }
 
     #[test]

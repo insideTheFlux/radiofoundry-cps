@@ -63,13 +63,21 @@ Items marked **(new)** came with 0.7.0. Items marked **(next)** are in the code 
   and boot text **(new)**; a name or ID you edited is written as edited **(next)**.
 - Checks what a file holds before it opens it. A stock codeplug is converted, a file that is no codeplug (firmware, say) is
   refused, and an empty codeplug says that it is one **(next)**.
+- Opens the codeplug in a radio backup (`.zip`) of RadioFoundry's web installer, and in a copy of a radio's memory, where that
+  radio keeps it. A DM-32UV still holds the codeplug of its stock firmware too: the one the radio uses is opened **(next)**. A
+  copy of NAND memory, as the AT-D578UV has, can't be opened: read the radio instead.
 - Leaves encryption keys out of a saved file unless you include them, and never leaves an old one behind unnoticed: not one
   that was deleted earlier, not one in a damaged settings area, and none of the radio's own from a dump of its memory
   **(next)**.
+- Leaves out of a saved file what is no part of the codeplug: remains of deleted records, and data and keys other firmware left
+  behind. A boot PIN, a programming password and DTMF kill and wake codes, which only other firmware uses, are not in it
+  either: set them again if you go back to that firmware. The backup made before a write has everything **(next)**.
 - Takes no encryption key from a radio without a word. A codeplug from a file, which mostly has none, leaves the radio's own
   in place for every system both have, and asks before one would go or be replaced. The backup made before a write has them,
   and only your account can read it **(next)**.
 - Saves a file whole or not at all: on a full disk the file that was there stays as it was **(next)**.
+- Says so when a file can't hold an edit: a zone or a contact without a name, or a system in a codeplug from a newer
+  RadioFoundry than this editor knows. The edit then stays unsaved **(next)**.
 - Proposes file names with the date and time, and exports CSV tables into a new folder each time, so nothing is overwritten
   **(new)**.
 - Keeps unsaved edits when the window is closed or the program or computer stops, and offers them at the next start
@@ -153,7 +161,7 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
 | CHIRP CSV | yes, channels only; an air band channel is receive only | yes |
 | qdmr YAML | yes | yes |
 | Baofeng UV-5R CHIRP image (`.img`) | yes, channels only | no |
-| Stock DM-32UV backup (the web installer's `.zip`) | yes; its `data-memory.bin` can also be opened directly **(next)** | no |
+| Stock DM-32UV backup (the web installer's `.zip`) | yes, or opened directly **(next)** | no |
 | Stock TYT-family codeplug (MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt`) | yes, or opened directly **(next)**; checked on made-up files, not on a real radio's | no |
 
 CSV, CHIRP and qdmr files work in both editors. A qdmr file carries the systems and channel modes in a `radioFoundry` block
@@ -163,7 +171,6 @@ that qdmr ignores (keys are never written).
 
 The web editor can also:
 
-- open the radio backups (`.zip`) of the web installer. Import here reads only a stock DM-32UV's.
 - read and write a radio whose firmware is from before October 18, 2026, and has no fast codeplug protocol.
 - prepare the storage of a radio that comes straight from its original firmware. This editor says when a radio needs that,
   and what to do **(next)**.

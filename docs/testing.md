@@ -70,9 +70,12 @@ place while it is edited, the order Move to takes the rows in, and the codeplug'
 
 What a file is when it is opened is covered in `detect.rs`: the firmware's rule for names, every layout, a radio put back on
 its original firmware, a file cut anywhere, a dump cut to its codeplug, and a codeplug saved with unnamed channels, which
-the web editor refuses and this one opens. `detect_js.mjs` compares the answers and the opened images with the web editor's
-on 20,000 names and 800 files. Through the app: a file that is no codeplug leaves the open one alone, a stock codeplug opens
-converted, and an empty one says so.
+the web editor refuses and this one opens. So is a copy of a radio's memory, for every radio at the place where it keeps its
+codeplug: with its stock codeplug still at the start, with a second codeplug, with settings only, and with nothing in it. A
+radio's backup is covered in `backup.rs` (its copies, a folder in the `.zip`, a missing or a damaged part) and `exchange.rs`.
+`detect_js.mjs` compares the answers and the opened images with the web editor's on 20,000 names, 800 files, and 230 memories
+and backups. Through the app: a file that is no codeplug leaves the open one alone, a stock codeplug opens converted, and an
+empty one says so.
 
 A write that keeps the radio's own name, IDs and boot text is covered in `records.rs`, `doc.rs` and `writeflow.rs`: what was
 edited since the codeplug was opened or last written goes out as edited, also after a restart, an edit undone does not
@@ -120,8 +123,11 @@ The ID database tab is covered by GUI tests (build a database from a user file, 
 Save image
 asks before it carries a secret key (a GUI test; the file dialog itself is not driven). Another searches the saved file's bytes
 for a made-up key in every place one can hide: behind the settings area's entries, in an area that can't be read, and in the
-radio's own settings in a dump of its memory. On 1,500 random areas the files were once compared with those of the web
-editor's proposed fix (web #2285): the same bytes.
+radio's own settings in a dump of its memory. What else a file leaves out (`unused.rs`) is tested place by place, and on random
+images: the codeplug reads the same before and after, and a second time finds nothing. `saved_js.mjs` compares the files, with
+the keys and without, with the web editor's byte for byte. Edits that no file can hold (a zone or a contact without a name, a
+system beside a settings area of a later version) are followed through the window: said when the codeplug is saved, still
+unsaved, and there again after a restart.
 
 `crates/link/examples/sigtone_test.rs` is a write test of the three signaling tone records (steps `show`, `apply`, `defaults`, `remove`; the tones sound on the speaker only, nothing goes on air). On a DM-32UV (2026-11-22) the radio's Settings > Signaling tones menu showed the written values, and after `defaults` and `remove` the whole codeplug, settings area included, was identical to before.
 
@@ -168,7 +174,9 @@ to it, with `RFCPS_GOLDEN` and the others made from the same file by the same sc
 | `RFCPS_MODES_DIR` | the web editor's whole images for fixed channel-mode edits (`edit_modes.mjs`: `setKind` to P25, NXDN and YSF with parameters, unit IDs and the YSF callsign, a rename, a delete, back to plain; `model.js` `encode()`) |
 | `RFCPS_CHIRPIMG_DIR` | made-up CHIRP images of a UV-5R (channels with tones, receive only, a bad tone and frequency, another radio's image, a cut-short one, no channels, an unreadable footer), each with the codeplug image the web editor's `importChirpImg` makes of it and its notes or error code (`chirp_img_js.mjs`) |
 | `RFCPS_STOCKTYT_DIR` | made-up stock TYT-family codeplugs (UV380 and MD-380 layouts, an `.rdt`, one with RadioFoundry's settings area claimed, one over the tables' limits, a blank file), each with the codeplug image the web editor's `importStock` makes of it and its notes (`stock_tyt_js.mjs`, built with the web editor's own `site/tests/stockfix.mjs`) |
-| `RFCPS_DETECT_DIR` | what the web editor takes a file for (`detect_js.mjs`): name fields with its verdict, made-up codeplugs of every layout, and random edits and cuts of them with the layout, the counts and a checksum of the image it opens (`codeplug/detect.js`, `editor/files.js`) |
+| `RFCPS_DETECT_DIR` | what the web editor takes a file for (`detect_js.mjs`): name fields with its verdict, made-up codeplugs of every layout, and random edits and cuts of them with the layout, the counts and a checksum of the image it opens (`codeplug/detect.js`, `codeplug/open.js`); copies of radios' memories and backups; and one backup packed by the web installer's code, for the app |
+| `RFCPS_RADIOS` | RadioFoundry's radios and where each keeps its codeplug (`radios.py`) |
+| `RFCPS_SAVED_DIR` | what the web editor's Save leaves out of a file and of `codeplug.bin` (`saved_js.mjs`; `codeplug/unused.js`) |
 | `RFCPS_SAT_DIR` | FM satellites in RadioFoundry's page Satellite TLE Update (`satellite_js.mjs`): what it reads, refuses and sends |
 | `RFCPS_PATCH_DIR` | made-up 4 KB blocks with their edits (`patch_js.mjs gen`): the web editor's patch streams, which the Rust test decodes, and the ones the Rust test writes back for `patch_js.mjs check` to decode with the web editor's decoder |
 | `RFCPS_SYS_DIR` | the web editor's whole images for fixed system edits (`edit_systems.mjs`: `newSystem` for a P25 trunked system with a site, a control channel and a plan row, a channel put on it, a rename and a second control channel, and the system deleted; `model.js` `encode()` and `remove()`) |
