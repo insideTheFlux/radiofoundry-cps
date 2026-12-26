@@ -122,12 +122,12 @@ pub fn choices(cp: &Codeplug, table: Table, key: &str, offered: &[u8]) -> Vec<(S
         (Table::Channels, "timeslot") => vec![s("1", "1"), s("2", "2")],
         (Table::Channels, "contact") => {
             let mut v = vec![s("0", "none")];
-            v.extend(cp.contacts.iter().map(|c| (c.number.to_string(), c.name.clone())));
+            v.extend(cp.contacts.iter().map(|c| (c.number.to_string(), label(c.number, &c.name))));
             v
         }
         (Table::Channels, "rx_list") => {
             let mut v = vec![s("0", "none")];
-            v.extend(cp.rx_lists.iter().map(|l| (l.number.to_string(), l.name.clone())));
+            v.extend(cp.rx_lists.iter().map(|l| (l.number.to_string(), label(l.number, &l.name))));
             v
         }
         (Table::Contacts, "type") => vec![s("group", "Group"), s("private", "Private"), s("all", "All call")],
@@ -148,6 +148,11 @@ pub fn path_ok(s: &str) -> Option<String> {
         && call.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
         && ssid.is_none_or(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()) && d.parse::<u8>().is_ok_and(|v| v <= 15));
     ok.then_some(t)
+}
+
+/// How a list of choices shows a record: its name, or its number while it has none.
+pub fn label(number: impl std::fmt::Display, name: &str) -> String {
+    if name.trim().is_empty() { format!("#{number}") } else { name.into() }
 }
 
 /// `name` with " +" added, cut to what a name field holds (16 bytes, `max` for an APRS name).
@@ -350,7 +355,7 @@ pub fn apply(cp: &mut Codeplug, table: Table, ids: &[u16], key: &str, value: &st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::{Channel, Contact, DtmfContact, RxList, Zone};
+    use crate::records::{CallType, Channel, Contact, DtmfContact, RxList, Zone};
     use crate::Image;
 
     fn cp() -> Codeplug {
@@ -432,6 +437,16 @@ mod tests {
         apply(&mut cp, Table::Channels, &[1, 3], "zone_skip", "1", &[]).unwrap();
         let tones: Vec<_> = cp.channels.iter().map(|c| (c.number, c.rx_tone.as_str(), c.power, c.zone_skip)).collect();
         assert_eq!(tones, vec![(1, "100.0", 10, true), (2, "", 0, false), (3, "100.0", 10, true), (5, "", 0, false)]);
+    }
+
+    #[test]
+    fn a_record_without_a_name_is_offered_by_its_number() {
+        let mut cp = cp();
+        for (number, name) in [(2, ""), (3, " ")] {
+            cp.contacts.push(Contact { number, name: name.into(), id: 9, call_type: CallType::Group, timeslot: 0 });
+        }
+        let shown: Vec<_> = choices(&cp, Table::Channels, "contact", &[]).into_iter().map(|c| c.1).collect();
+        assert_eq!(shown, ["none", "TG 9", "#2", "#3"]);
     }
 
     #[test]

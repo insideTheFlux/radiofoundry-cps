@@ -10,6 +10,7 @@ use crate::theme;
 use crate::widgets::{checked_text, fallback_combo, freq_edit, name_edit, offered_kinds, tx_freq_edit, tx_refusal};
 use eframe::egui::{self, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
+use rfcps_core::bulk::label;
 use rfcps_core::fields::parse_tone;
 use rfcps_core::freqs::{listen_band, set_rx, set_tx, ListenBand};
 use rfcps_core::modes::{self, Fallback, Params};
@@ -85,14 +86,14 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, st: &mut
         contacts: cp
             .contacts
             .iter()
-            .map(|c| (c.number, c.name.clone()))
+            .map(|c| (c.number, label(c.number, &c.name)))
             .collect(),
         lists: cp
             .rx_lists
             .iter()
-            .map(|l| (l.number, l.name.clone()))
+            .map(|l| (l.number, label(l.number, &l.name)))
             .collect(),
-        aprs: cp.aprs.iter().map(|a| (a.number, a.name.clone())).collect(),
+        aprs: cp.aprs.iter().map(|a| (a.number, label(a.number, &a.name))).collect(),
         fallbacks: selected
             .and_then(|n| cp.channel(n)?.tagged.as_ref())
             .filter(|t| matches!(t.kind, modes::KIND_T3 | modes::KIND_P25_TRUNK))

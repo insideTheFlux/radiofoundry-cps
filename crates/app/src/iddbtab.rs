@@ -668,12 +668,12 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, st: &mut IdDbUi, facts: RadioFacts) {
         ui.add_space(6.0);
         ui.strong("3  Filters");
         ui.horizontal(|ui| {
-            ui.label("Call sign prefixes");
-            ui.add(egui::TextEdit::singleline(&mut st.prefixes).hint_text("N4, K4, W4").desired_width(180.0));
-            ui.label("DMR ID from");
-            ui.add(egui::TextEdit::singleline(&mut st.id_min).hint_text("1").desired_width(110.0));
+            let l = ui.label("Call sign prefixes");
+            ui.add(egui::TextEdit::singleline(&mut st.prefixes).hint_text("N4, K4, W4").desired_width(180.0)).labelled_by(l.id);
+            let l = ui.label("DMR ID from");
+            ui.add(egui::TextEdit::singleline(&mut st.id_min).hint_text("1").desired_width(110.0)).labelled_by(l.id);
             ui.label("to");
-            ui.add(egui::TextEdit::singleline(&mut st.id_max).hint_text("16777215").desired_width(130.0));
+            ui.add(egui::TextEdit::singleline(&mut st.id_max).hint_text("16777215").desired_width(130.0)).accessible_name("DMR ID to");
         });
 
         ui.add_space(6.0);

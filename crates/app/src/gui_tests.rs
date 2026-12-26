@@ -314,6 +314,9 @@ fn the_id_database_is_built_from_a_user_file_and_undone() {
     click_prefix(&mut h, "ID Database");
     assert!(h.state().tab == Tab::IdDb);
     h.get_by_label_contains("3 of 3 users selected. ID database size:");
+    for field in ["Call sign prefixes", "DMR ID from", "DMR ID to"] {
+        h.get_by_role_and_label(Role::TextInput, field);
+    }
     h.get_by_label("The codeplug has no DMR ID database.");
     click(&mut h, "Write ID Database");
     {
