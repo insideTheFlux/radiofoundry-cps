@@ -147,7 +147,7 @@ fn the_keys_are_secrets_and_never_in_a_debug_line() {
     let img = cp.encode(&base);
     assert_eq!(kv::count_secrets(img.bytes()), 1);
     let mut stripped = img.clone();
-    kv::without_secrets(stripped.bytes_mut());
+    kv::for_file(stripped.bytes_mut(), false);
     assert!(value(&stripped, systems::TRAFFIC_KEY).is_none());
     assert!(value(&stripped, modes::TAG_KEY).is_some(), "the channel's tag is not a secret");
     let shown = format!("{:?}", cp.systems[0].aes_keys[0]);

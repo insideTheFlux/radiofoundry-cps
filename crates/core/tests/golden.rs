@@ -425,7 +425,9 @@ fn a_file_is_recognized_as_in_the_web_editor() {
         match detect::open(&b) {
             Ok(Opened::Codeplug(image)) if kind == "foreign" => {
                 assert_eq!((layout, c["named"].as_str().unwrap()), ("unknown", "openfw"), "{what}");
-                assert!(image.bytes().starts_with(&b[..b.len().min(image.len())]), "{what}");
+                // but for the radio's own settings, which stay behind
+                let at = |i: usize| if (0x11000..0x1B000).contains(&i) { 0xFF } else { b[i] };
+                assert!((0..b.len().min(image.len())).all(|i| image.bytes()[i] == at(i)), "{what}");
                 unnamed += 1;
             }
             Ok(Opened::Codeplug(image)) => assert_eq!(("image", u64::from(sum(image.bytes()))), (kind, at), "{what}"),

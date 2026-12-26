@@ -168,7 +168,8 @@ async function check(base, edits, len) {
 	try {
 		const f = await openFile("file.bin", b);
 		kind = f.kind;
-		if (f.image) at = sum(f.image.bytes);
+		// this editor leaves the radio's own settings behind when it opens a file (web #2285 proposes the same)
+		if (f.image) at = sum(f.image.bytes.fill(0xFF, 0x11000, 0x1B000));
 	} catch (e) {
 		kind = e.code ?? String(e);
 	}

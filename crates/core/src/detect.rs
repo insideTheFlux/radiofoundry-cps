@@ -20,6 +20,11 @@ const MIN_FILE: usize = iddb::TFTP_SIZE;
 /// An encrypted firmware file starts with this.
 const FIRMWARE_FILE: &[u8] = b"OutSecurityBin";
 
+/// The radio's own settings and their journal in a dump of its memory (RadioFoundry `docs/spec/settings-store.md` 1), where a
+/// radio has them whose codeplug starts at address 0. They are no part of a codeplug, and they can hold privacy keys and a
+/// copy of the settings area with its keys.
+const RADIO_OWN: std::ops::Range<usize> = 0x11000..0x1B000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
     /// RadioFoundry's (open-firmware-cps.md 7).
@@ -231,7 +236,9 @@ fn work_in_progress(bytes: &[u8]) -> bool {
 
 /// The codeplug in a file: a dump of a radio's whole flash is cut after it, or after its ID database.
 fn codeplug_part(bytes: &[u8]) -> Image {
-    Image::from_bytes(&bytes[..bytes.len().min(CODEPLUG_SPAN.max(iddb::extent(bytes)))])
+    let mut image = Image::from_bytes(&bytes[..bytes.len().min(CODEPLUG_SPAN.max(iddb::extent(bytes)))]);
+    image.bytes_mut()[RADIO_OWN].fill(0xFF);
+    image
 }
 
 #[cfg(test)]
@@ -329,6 +336,23 @@ mod tests {
         }
         assert_eq!(classify(Image::blank().bytes()), Found { layout: Layout::Blank, good: 0, bad: 0 });
         assert!(Codeplug::decode(&image(open(Image::blank().bytes()))).channels.is_empty());
+    }
+
+    /// A dump of a radio's memory has the radio's own settings, with its privacy keys, between the codeplug's parts.
+    #[test]
+    fn the_radios_own_settings_do_not_come_along() {
+        let saved = bytes(&codeplug(&["Repeater", "Simplex"]));
+        for len in [saved.len(), 0x100_0000] {
+            let mut dump = saved.clone();
+            dump.resize(len, 0xFF);
+            for at in [0x10FFF, 0x11000, 0x18123, 0x1AFFF, 0x1B000] {
+                dump[at] = 0x4B;
+            }
+            let opened = image(open(&dump));
+            assert_eq!(opened.view(0x11000, 0xA000), [0xFF; 0xA000]);
+            assert_eq!((opened.bytes()[0x10FFF], opened.bytes()[0x1B000]), (0x4B, 0x4B), "only those");
+            assert_eq!(Codeplug::decode(&opened), Codeplug::decode(&Image::from_bytes(&saved)));
+        }
     }
 
     #[test]
