@@ -142,19 +142,22 @@ fn a_read_survives_the_loss_of_any_one_message() {
     }
 }
 
-/// A plug may lose its contact for a moment: a request and the ping behind it are lost, the second ping is answered.
+/// A plug may lose its contact for a moment: a request and the ping behind it are lost, the second ping is answered. On a bad
+/// line the ping may be answered and the same request lost again.
 #[test]
-fn a_read_survives_a_short_loss_of_contact() {
+fn a_read_survives_two_losses_in_a_row() {
     let base = image();
     let mut plain = Radio::new(FakeRadio::new(base.bytes()));
     plain.read_image(&mut |_, _| {}).unwrap();
     for n in 2..=plain.port_mut().requests + 1 {
-        let mut radio = Radio::new(FakeRadio::new(base.bytes()));
-        radio.timeout = std::time::Duration::from_millis(5);
-        radio.ping().unwrap();
-        radio.port_mut().deaf = n..n + 2;
-        let got = radio.read_image(&mut |_, _| {}).unwrap_or_else(|e| panic!("messages {n} and the next: {e}"));
-        assert_eq!(got.bytes(), base.bytes());
+        for also in [n + 1, n + 2] {
+            let mut radio = Radio::new(FakeRadio::new(base.bytes()));
+            radio.timeout = std::time::Duration::from_millis(5);
+            radio.ping().unwrap();
+            radio.port_mut().deaf = vec![n, also];
+            let got = radio.read_image(&mut |_, _| {}).unwrap_or_else(|e| panic!("messages {n} and {also}: {e}"));
+            assert_eq!(got.bytes(), base.bytes());
+        }
     }
 }
 

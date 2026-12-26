@@ -608,16 +608,17 @@ fn a_write_survives_the_loss_of_any_one_message() {
     }
 }
 
-/// A plug may lose its contact for a moment: a request and the ping behind it are lost, the second ping is answered.
+/// A plug may lose its contact for a moment: a request and the ping behind it are lost, the second ping is answered. On a bad
+/// line the ping may be answered and what is sent next is lost.
 #[test]
-fn a_write_survives_a_short_loss_of_contact() {
+fn a_write_survives_two_losses_in_a_row() {
     let base = image();
     let mut cp = Codeplug::decode(&base);
     cp.channels[1].name = "Renamed".into();
     cp.general.radio_name = "N1CALL".into();
     let edited = cp.encode(&base);
     for stage_max in [0, 8] {
-        let write = |deaf: std::ops::Range<usize>| {
+        let write = |deaf: Vec<usize>| {
             let mut f = FakeRadio::new(base.bytes());
             f.stage_max = stage_max;
             let mut radio = Radio::new(f);
@@ -630,8 +631,9 @@ fn a_write_survives_a_short_loss_of_contact() {
             assert!(radio.verify(&edited).unwrap().is_empty(), "messages {deaf:?}, staging {stage_max}");
             all
         };
-        for n in 2..=write(0..0) {
-            write(n..n + 2);
+        for n in 2..=write(vec![]) {
+            write(vec![n, n + 1]);
+            write(vec![n, n + 2]);
         }
     }
 }

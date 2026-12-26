@@ -197,12 +197,14 @@ impl<P: Read + Write> Radio<P> {
         self.request_once(cmd, payload, self.timeout)?.ok_or(LinkError::Timeout)
     }
 
-    /// `request` for a command that changes nothing on the radio: sent once more when its answer got lost.
+    /// `request` for a command that changes nothing on the radio: sent again when its answer got lost, up to twice.
     pub(crate) fn ask(&mut self, cmd: u8, payload: &[u8]) -> Result<Vec<u8>> {
-        match self.request_once(cmd, payload, self.timeout)? {
-            Some(answer) => Ok(answer),
-            None => self.request(cmd, payload),
+        for _ in 0..3 {
+            if let Some(answer) = self.request_once(cmd, payload, self.timeout)? {
+                return Ok(answer);
+            }
         }
+        Err(LinkError::Timeout)
     }
 
     /// Sends one command and waits `wait` for its answer. `None`: the radio is there, but the answer (or the command) got

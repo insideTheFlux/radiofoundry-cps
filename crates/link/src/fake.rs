@@ -86,8 +86,8 @@ pub struct FakeRadio {
     pub damage_reply_to: Option<(usize, usize, u8)>,
     /// Hear nothing from the request with this number on: the cable is out.
     pub gone_from: Option<usize>,
-    /// Hear nothing of the requests with these numbers: a plug that loses its contact for a moment.
-    pub deaf: std::ops::Range<usize>,
+    /// Hear nothing of the requests with these numbers: a plug that loses its contact for a moment, or a bad line.
+    pub deaf: Vec<usize>,
     /// Its satellite tracking.
     pub satellites: FakeSatellites,
 }
@@ -123,7 +123,7 @@ impl FakeRadio {
             held: Vec::new(),
             damage_reply_to: None,
             gone_from: None,
-            deaf: 0..0,
+            deaf: Vec::new(),
             satellites: FakeSatellites::default(),
         }
     }
