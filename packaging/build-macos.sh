@@ -7,7 +7,13 @@
 #   packaging/build-macos.sh [aarch64|x86_64]
 set -eu
 cd "$(dirname "$0")/.."
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# 0.8.1-a in Cargo.toml is 0.8.1a everywhere else. Apple's build number takes three numbers only: 0.8.1a is 0.8.101, 0.8.1b 0.8.102.
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | tr -d -)
+LETTER=${VERSION##*[0-9]}
+NUMBERS=${VERSION%"$LETTER"}
+BEFORE=abcdefghijklmnopqrstuvwxyz
+BEFORE=${BEFORE%%"${LETTER:-a}"*}
+BUILD=${NUMBERS%.*}.$((${NUMBERS##*.} * 100 + ${#BEFORE} + ${#LETTER}))
 ARCH=${1:-$(uname -m)}
 [ "$ARCH" = arm64 ] && ARCH=aarch64
 case "$ARCH" in
@@ -46,7 +52,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleIconFile</key><string>rfcps</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>$VERSION</string>
-	<key>CFBundleVersion</key><string>$VERSION</string>
+	<key>CFBundleVersion</key><string>$BUILD</string>
 	<key>LSMinimumSystemVersion</key><string>11.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 </dict>

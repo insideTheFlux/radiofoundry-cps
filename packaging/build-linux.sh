@@ -5,7 +5,8 @@
 #   packaging/build-linux.sh
 set -eu
 cd "$(dirname "$0")/.."
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# 0.8.1-a in Cargo.toml is 0.8.1a everywhere else
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1 | tr -d -)
 ARCH=x86_64
 cargo build --release -p rfcps
 # The licenses of the libraries the program is built from (Python 3 is needed for this one step)

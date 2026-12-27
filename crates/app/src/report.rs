@@ -340,7 +340,7 @@ fn last_crash(dir: &Path) -> Option<String> {
 }
 
 fn name_and_version() -> String {
-    format!("RadioFoundry CPS {} (unofficial),", env!("CARGO_PKG_VERSION"))
+    format!("RadioFoundry CPS {} (unofficial),", env!("RFCPS_VERSION"))
 }
 
 /// The program's name and version, and the time.
@@ -581,7 +581,7 @@ mod tests {
         assert_eq!(whole(" It stopped.\n", "a\nb\n\n"), "It stopped.\n\n```text\na\nb\n```\n");
         assert!(whole(" ", "a").starts_with(&format!("{QUESTION}\n\n```text\na\n")));
         assert!(!t.contains("```"));
-        let version = format!("RadioFoundry CPS {} (unofficial), 20", env!("CARGO_PKG_VERSION"));
+        let version = format!("RadioFoundry CPS {} (unofficial), 20", env!("RFCPS_VERSION"));
         for part in [version.as_str(), std::env::consts::ARCH, "\nPorts: none\nRadio: ", "\nLast steps:\n"] {
             assert!(t.contains(part), "{part}: {t}");
         }

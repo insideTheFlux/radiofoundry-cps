@@ -45,9 +45,10 @@ and `rfcps_*_amd64.deb` for Linux, `rfcps-*-windows-x86_64.zip` for Windows 11 (
 right-click it and choose Open the first time. On one Intel Mac (macOS 12.7.6) it read and wrote a DM-32UV (0.8.0) and an
 AT-D578UV III PLUS (0.5.9). On Apple Silicon one outside tester ran 0.5.9 on an Apple M4 with a TYT MD-UV390 and reports that it
 works and reads the radio; writes and other radios have not been reported.
-What changed in each version is in [CHANGELOG.md](CHANGELOG.md). It keeps pace with RadioFoundry's web Codeplug Editor;
-each release's notes say which RadioFoundry commit it was compared with (0.8.0: `9fe59ad11`, 0.7.0: `d7e27d9a0`). What
-the web editor can do and this one can't is under [Not here yet](#not-here-yet).
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md). Once a month it is compared with RadioFoundry's web Codeplug
+Editor; the updates that come out of it are numbered 0.8.1a, 0.8.1b and so on. Each release's notes say which RadioFoundry
+commit it was compared with (0.8.0: `9fe59ad11`, 0.7.0: `d7e27d9a0`). What the web editor can do and this one can't is under
+[Not here yet](#not-here-yet).
 
 ## What it does
 
