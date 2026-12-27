@@ -89,6 +89,32 @@ fn older_firmware_takes_four_or_is_told_apart() {
 }
 
 #[test]
+fn a_number_with_a_letter_goes_only_to_firmware_that_stores_it() {
+    // no satellite of the table has one yet
+    let line = |l: &str| {
+        let l = l[..68].replacen("25544", "A1101", 1);
+        let s: u32 = l.bytes().map(|c| if c.is_ascii_digit() { u32::from(c - b'0') } else { u32::from(c == b'-') }).sum();
+        format!("{l}{}", s % 10)
+    };
+    let old = tle(25544, "NEW");
+    let new = Entry {
+        tle: Tle { id: 101_101, name: "NEW".into(), line1: line(&old.line1), line2: line(&old.line2) },
+        satellite: rfcps_core::satellites::Satellite { id: 101_101, ..SATELLITES[0] },
+    };
+    assert_eq!(new.tle.check(NOW), Ok(()));
+    let mut set = set(2);
+    set.push(new);
+    for (version, takes) in [(7, false), (8, true)] {
+        let mut r = radio();
+        r.port_mut().satellites.version = version;
+        match r.write_satellites(&set, &mut |_| {}) {
+            Ok(()) => assert!(takes && holds(&mut r, &set)),
+            Err(e) => assert!(!takes && matches!(e, SatError::Old) && untouched(&mut r) && ops(&mut r) == [0], "{version}: {e}"),
+        }
+    }
+}
+
+#[test]
 fn a_radio_without_both_bands_is_told_before_anything_is_sent() {
     for (section, line, covers) in [
         (28, "board.bands=400000000-480000000", "400 to 480 MHz"),

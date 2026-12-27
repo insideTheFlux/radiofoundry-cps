@@ -98,7 +98,8 @@ impl<P: Read + Write> Radio<P> {
             r => r?,
         };
         let [version, low, high, _, _] = info[..] else { return Err(odd("a satellite INFO", &info)) };
-        if version < 5 {
+        // a number with a letter in the lines (above 99999) is refused by the store before version 8
+        if version < 5 || (version < 8 && set.iter().any(|e| e.tle.id > 99_999)) {
             return Err(SatError::Old);
         }
         let room = usize::from(u16::from_le_bytes([low, high])).min(if version < 6 { FREQS_AT_ONCE } else { usize::MAX });

@@ -117,7 +117,7 @@ pub fn parse(text: &str) -> Result<Vec<Tle>, Unreadable> {
             continue;
         }
         let line2 = lines.next().filter(|l| l.starts_with("2 ")).ok_or(Unreadable::NoSecondLine)?;
-        let id = line.get(2..7).filter(|n| digits(n)).and_then(|n| n.parse().ok()).ok_or(Unreadable::Number)?;
+        let id = line.get(2..7).and_then(catalog_number).ok_or(Unreadable::Number)?;
         if found.iter().any(|t| t.id == id) {
             return Err(Unreadable::Twice(id));
         }
@@ -155,6 +155,20 @@ pub enum Bad {
 
 fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The highest catalog number a line has room for (Z9999).
+const MAX_ID: u32 = 339_999;
+
+/// The catalog number in columns 3 to 7 of a line: five digits, or for the numbers above 99999 a letter in place of the first
+/// two (Alpha-5: A is 10 and Z is 33, without I and O, so A1101 is 101101).
+fn catalog_number(field: &str) -> Option<u32> {
+    let (first, rest) = (*field.as_bytes().first()?, field.get(1..).filter(|r| r.len() == 4 && digits(r))?);
+    let lead = match first {
+        b'0'..=b'9' => first - b'0',
+        _ => 10 + b"ABCDEFGHJKLMNPQRSTUVWXYZ".iter().position(|l| *l == first)? as u8,
+    };
+    Some(u32::from(lead) * 10_000 + rest.parse::<u32>().ok()?)
 }
 
 /// The last of a line's 69 characters is the sum of its digits, a minus sign counting as 1.
@@ -215,14 +229,13 @@ impl Tle {
     /// orbit that can be.
     pub fn check(&self, now: i64) -> Result<(), Bad> {
         let (l1, l2) = (self.line1.as_str(), self.line2.as_str());
-        if !(1..=99_999).contains(&self.id) || self.name.is_empty() || self.name.len() > MAX_NAME || self.name.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        if !(1..=MAX_ID).contains(&self.id) || self.name.is_empty() || self.name.len() > MAX_NAME || self.name.bytes().any(|b| b < 0x20 || b == 0x7F) {
             return Err(Bad::Name);
         }
         if !l1.starts_with("1 ") || !l2.starts_with("2 ") || !checksum_ok(l1) || !checksum_ok(l2) {
             return Err(Bad::Checksum);
         }
-        let id = format!("{:05}", self.id);
-        if l1[2..7] != id || l2[2..7] != id {
+        if [l1, l2].iter().any(|l| catalog_number(&l[2..7]) != Some(self.id)) {
             return Err(Bad::Numbers);
         }
         let blank = |l: &str, at: &[usize]| at.iter().all(|&i| l.as_bytes()[i] == b' ');
@@ -364,12 +377,44 @@ mod tests {
             (format!("{}\n{}\n", iss[0], iss[1]), Unreadable::NoSecondLine),
             (format!("{}\n{}\nAO-91\n{}\n", iss[0], iss[1], iss[2]), Unreadable::NoSecondLine),
             (format!("{}\n{}\n", iss[0], iss[2]), Unreadable::NoFirstLine),
-            (SAMPLE.replace("1 27607U", "1 A7607U"), Unreadable::Number),
+            (SAMPLE.replace("1 27607U", "1 I7607U"), Unreadable::Number),
             (format!("{SAMPLE}{SAMPLE}"), Unreadable::Twice(25544)),
             (SAMPLE.replace("SO-50\n", ""), Unreadable::NoName(27607)),
         ] {
             assert_eq!(parse(&text), Err(want), "{text}");
         }
+    }
+
+    /// `t` with its number written as `field` in both lines, and right checksums.
+    fn numbered(t: &Tle, field: &str) -> Tle {
+        let line = |l: &str| sum(&format!("{}{field}{}", &l[..2], &l[7..]));
+        Tle { id: catalog_number(field).unwrap_or(0), name: "NEW".into(), line1: line(&t.line1), line2: line(&t.line2) }
+    }
+
+    #[test]
+    fn a_catalog_number_above_99999_has_a_letter_in_front() {
+        // RadioFoundry's own examples (satellite.md)
+        for (field, id) in [("00005", 5), ("99999", 99_999), ("A0000", 100_000), ("A1101", 101_101), ("H9999", 179_999), ("J0000", 180_000), ("N9999", 229_999), ("P0000", 230_000), ("Z9999", MAX_ID)] {
+            assert_eq!(catalog_number(field), Some(id), "{field}");
+        }
+        for field in ["I0000", "O0000", "a1101", "AA101", "1A101", "A110", "A11011", " 1101", "\u{c9}101", "", "A 101"] {
+            assert_eq!(catalog_number(field), None, "{field}");
+        }
+    }
+
+    #[test]
+    fn a_satellite_with_a_letter_in_its_number_does_not_keep_the_others_out() {
+        let new = numbered(&iss(), "A1101");
+        let text = format!("NEW\n{}\n{}\n{SAMPLE}", new.line1, new.line2);
+        let t = parse(&text).unwrap();
+        assert_eq!(t.iter().map(|t| t.id).collect::<Vec<_>>(), [101_101, 25544, 27607, 43017]);
+        assert_eq!((&t[0], t[0].check(NOW)), (&new, Ok(())));
+        assert_eq!(choose(&t, DEFAULT_CHOSEN, NOW), choose(&parse(SAMPLE).unwrap(), DEFAULT_CHOSEN, NOW));
+        // the number is still the one of both lines
+        assert_eq!(Tle { line2: numbered(&iss(), "A1102").line2, ..new.clone() }.check(NOW), Err(Bad::Numbers));
+        assert_eq!(Tle { id: 1101, ..new.clone() }.check(NOW), Err(Bad::Numbers));
+        assert_eq!(Tle { id: MAX_ID + 1, ..new }.check(NOW), Err(Bad::Name));
+        assert_eq!(parse(&text.replace("SO-50", "").replace("1 27607U", "1 A1101U")), Err(Unreadable::Twice(101_101)));
     }
 
     #[test]

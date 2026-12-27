@@ -3,6 +3,7 @@
 //
 // FM satellites in RadioFoundry's page Satellite TLE Update (site/static/js/satellite-tle.js and satellite-radio.js): what
 // it reads in a bulletin, what it refuses, and every request it sends a radio. Made-up orbit data; no radio, no download.
+// Needs a RadioFoundry of 79fb28e0a (2026-12-27) or later: before it the page refused numbers with a letter in front.
 //   node satellite_js.mjs OUT_DIR
 // OUT_DIR/table.json   its satellites with their frequencies, the first choice, the most, the bulletin's address
 // OUT_DIR/cases.jsonl  one case a line: {text, ids, now, parse, records, send}. text is the bulletin, now the time in
@@ -39,12 +40,13 @@ function epoch(ageSeconds) {
 const angle = (max) => num(rnd(max) + "." + num(rnd(10000), 4), 8, " ");
 const small = () => pick([" ", "+", "-"]) + num(rnd(100000), 5) + pick(["+", "-"]) + rnd(10);
 function lines(id, age) {
-	const l1 = `1 ${num(id, 5)}${pick("UUUUCS")} ${pick(["98067A  ", "26001ABC", "        "])} ${epoch(age)} ${pick([" ", "-", "+"])}.${num(rnd(1e8), 8)} ${small()} ${small()} 0 ${num(rnd(10000), 4, " ")}`;
-	const l2 = `2 ${num(id, 5)} ${angle(180)} ${angle(360)} ${num(rnd(1e7), 7)} ${angle(360)} ${angle(360)} ${num(1 + rnd(16), 2, " ")}.${num(rnd(1e8), 8)}${num(rnd(100000), 5, " ")}`;
+	const n = T.catalogField(id);
+	const l1 = `1 ${n}${pick("UUUUCS")} ${pick(["98067A  ", "26001ABC", "        "])} ${epoch(age)} ${pick([" ", "-", "+"])}.${num(rnd(1e8), 8)} ${small()} ${small()} 0 ${num(rnd(10000), 4, " ")}`;
+	const l2 = `2 ${n} ${angle(180)} ${angle(360)} ${num(rnd(1e7), 7)} ${angle(360)} ${angle(360)} ${num(1 + rnd(16), 2, " ")}.${num(rnd(1e8), 8)}${num(rnd(100000), 5, " ")}`;
 	return [summed(l1 + "0"), summed(l2 + "0")];
 }
 const ages = () => pick([0, 0, 0, 1, 3, 13, 29, 29, 31, 160, -0.5, -0.9, -2]) * DAY + rnd(3000) + 5;
-const OTHERS = [7530, 24278, 99999, 60209];
+const OTHERS = [7530, 24278, 99999, 60209, 100000, 101101, 179999, 180000, 339999];
 
 function bulletin() {
 	const eol = pick(["\n", "\n", "\r\n"]), t = [];
@@ -65,12 +67,12 @@ function bulletin() {
 function damage(text) {
 	const l = text.split("\n"), at = l.map((x, i) => i).filter((i) => /^[12] /.test(l[i]));
 	const i = pick(at.length ? at : [0]), eol = l[i].endsWith("\r") ? "\r" : "", s = l[i].replace("\r", "");
-	const p = rnd(s.length), c = pick([..." 0123456789+-.ABCUS"]);
+	const p = rnd(s.length), c = pick([..." 0123456789+-.ABCIOUSZa"]);
 	const change = pick([
 		() => [summed(s.slice(0, p) + c + s.slice(p + 1))], () => [summed(s.slice(0, p) + c + s.slice(p + 1))],
 		() => [summed(s.slice(0, p) + c + s.slice(p + 1))], () => [summed(s.slice(0, p) + c + s.slice(p + 1))],
 		() => [s.slice(0, p) + c + s.slice(p + 1)], () => [s.slice(0, p)], () => [s + c], () => [], () => [s, s], () => ["", s],
-		() => [summed(s.slice(0, 2) + num(pick([1, 25544, 27607, 99999]), 5) + s.slice(7))],
+		() => [summed(s.slice(0, 2) + pick(["00001", "25544", "27607", "99999", "A1101", "Z9999", "I1101", "O0001", "a1101", "AA101"]) + s.slice(7))],
 	]);
 	l.splice(i, 1, ...change().map((x) => x + eol));
 	if (rnd(6) === 0) l.splice(Math.max(0, i - 1), 1);	// the name above
