@@ -12,7 +12,7 @@ pub fn run(args: &[String]) -> Option<i32> {
     }
     match first {
         "--version" | "-V" => {
-            println!("rfcps {}", env!("CARGO_PKG_VERSION"));
+            println!("rfcps {}", env!("RFCPS_VERSION"));
             Some(0)
         }
         "--help" | "-h" => {

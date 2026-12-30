@@ -6,7 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File packaging\build-windows.ps1
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
-$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value
+$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches.Groups[1].Value.Replace("-", "")  # 0.8.1-a in Cargo.toml is 0.8.1a everywhere else
 cargo build --release -p rfcps
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 New-Item -ItemType Directory -Force dist | Out-Null
