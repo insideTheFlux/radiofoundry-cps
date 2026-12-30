@@ -369,8 +369,9 @@ impl BlockParser {
         } else if text.is_empty() && tag.is_some() {
             self.child(indent)?
         } else {
-            // a flow collection or a quoted scalar left open continues on the next lines
-            while is_open(&text) && !self.done() {
+            // a flow collection or a quoted scalar left open continues on the next lines; in a plain one ("Relais [alt")
+            // brackets and quotes are text
+            while text.starts_with(['[', '{', '"', '\'']) && is_open(&text) && !self.done() {
                 let n = self.cur().clone();
                 self.i += 1;
                 if n.indent >= 0 {
@@ -1059,5 +1060,21 @@ mod tests {
             strip(&mut d);
             d
         });
+    }
+
+    #[test]
+    fn a_bracket_or_quote_left_open_in_a_plain_scalar_is_text() {
+        // As site/tests/qdmr.test.mjs of RadioFoundry: the name must not take the channels after it.
+        let d = parse("a: Relais [alt\nb: Rock 'n Roll\nc: x {y\nl:\n- p [q\n- r\n").unwrap();
+        let text = |v: &str| Value::Str(v.into());
+        assert_eq!(
+            d,
+            Value::Map(vec![
+                ("a".into(), text("Relais [alt")),
+                ("b".into(), text("Rock 'n Roll")),
+                ("c".into(), text("x {y")),
+                ("l".into(), Value::List(vec![text("p [q"), text("r")])),
+            ])
+        );
     }
 }
