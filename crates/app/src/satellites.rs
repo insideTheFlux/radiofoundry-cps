@@ -424,6 +424,15 @@ mod tests {
     }
 
     #[test]
+    fn a_new_satellite_with_a_letter_in_its_number_leaves_the_list_usable() {
+        let mut st = Satellites::default();
+        st.load(&format!("{}{}", bulletin(&[(25544, 0)]).replace("25544", "A1101"), bulletin(&USUAL)), "AMSAT");
+        let h = window(st, "ttyX");
+        h.get_by_label("5 satellites from AMSAT");
+        assert!(!disabled(&h, "Send to radio"));
+    }
+
+    #[test]
     fn each_satellite_says_how_old_its_orbit_data_is_and_one_without_any_can_only_be_unchecked() {
         let mut st = Satellites { chosen: [25544, 40931, 67291].into(), ..Default::default() };
         st.load(&bulletin(&USUAL), "club.tle");
