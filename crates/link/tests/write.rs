@@ -554,6 +554,7 @@ fn a_tier_iii_system_with_a_key_writes_and_a_delete_takes_its_secret_and_records
 fn dtmf_contacts_and_aprs_configurations_write_only_their_blocks_and_delete_cleanly() {
     use rfcps_core::records::{Aprs, DtmfContact, APRS_BASE, DTMF_CONTACTS};
     let (mut radio, base, mut cp) = setup();
+    fake(&mut radio).features = "FM,DMR,CPS_FAST,APRS_CPS".into();
     cp.dtmf_contacts.push(DtmfContact { number: 1, name: "Gate".into(), code: "1234A#*".into() });
     let mut a = Aprs::new(1, "Mobile");
     a.ssid = 9;
@@ -821,4 +822,45 @@ fn one_codeplug_goes_into_two_radios_and_each_keeps_its_own_identity() {
         let want = keep_identity(&file, &current, None).image;
         assert_eq!(radio.write_image(&current, &want, &mut |_, _| {}).unwrap().blocks, 0);
     }
+}
+
+/// An APRS configuration goes to a radio in the form its firmware reads, and a second write finds the radio as the first
+/// one left it.
+#[test]
+fn aprs_goes_in_the_form_the_radio_reads() {
+    use rfcps_core::records::{Aprs, APRS_BASE, APRS_SIZE};
+    let table = |r: &mut Radio<FakeRadio>| fake(r).image()[APRS_BASE + 0x1D];
+    let held = |r: &mut Radio<FakeRadio>| Codeplug::decode(&Image::from_bytes(fake(r).image())).aprs;
+    for (features, form) in [("FM,DMR,CPS_FAST", b'/'), ("FM,DMR,CPS_FAST,APRS_CPS", 0)] {
+        let (mut radio, base, mut cp) = setup();
+        fake(&mut radio).features = features.into();
+        let mut a = Aprs::new(1, "Car");
+        (a.lat, a.lon, a.tx_hz) = (51.5, -0.12, 144_800_000);
+        cp.aprs.push(a);
+        let first = cp.encode(&base);
+        assert_eq!(first.bytes()[APRS_BASE + 0x1D], 0, "the codeplug has the OpenGD77 CPS's form");
+        assert!(radio.write_image(&base, &first, &mut |_, _| {}).unwrap().blocks > 0);
+        assert_eq!(table(&mut radio), form, "{features}");
+        assert_eq!(held(&mut radio), cp.aprs, "{features}: the same settings");
+        assert!(radio.holds(&first).unwrap());
+        // Again, with nothing changed and with another edit.
+        assert_eq!(radio.write_image(&first, &first, &mut |_, _| {}).unwrap().blocks, 0, "{features}");
+        cp.aprs[0].comment = "Mobile".into();
+        let second = cp.encode(&first);
+        assert_eq!(radio.write_image(&first, &second, &mut |_, _| {}).unwrap().blocks, 1, "{features}");
+        assert_eq!((table(&mut radio), held(&mut radio)), (form, cp.aprs.clone()), "{features}");
+    }
+    // One an older radio got from the OpenGD77 CPS stays as it is when something else is edited.
+    let (mut radio, base, mut cp) = setup();
+    cp.aprs.push(Aprs { tx_hz: 144_800_000, ..Aprs::new(1, "Car") });
+    let theirs = cp.encode(&base);
+    fake(&mut radio).features = "FM,DMR,CPS_FAST".into();
+    for (i, b) in theirs.bytes()[APRS_BASE..APRS_BASE + APRS_SIZE].iter().enumerate() {
+        fake(&mut radio).poke(APRS_BASE + i, *b);
+    }
+    let base = radio.read_image(&mut |_, _| {}).unwrap();
+    let mut cp = Codeplug::decode(&base);
+    cp.channels[0].name = "Mine".into();
+    radio.write_image(&base, &cp.encode(&base), &mut |_, _| {}).unwrap();
+    assert_eq!(fake(&mut radio).image()[APRS_BASE..APRS_BASE + APRS_SIZE], theirs.bytes()[APRS_BASE..APRS_BASE + APRS_SIZE]);
 }
