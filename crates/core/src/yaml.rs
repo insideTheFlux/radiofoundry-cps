@@ -120,6 +120,18 @@ fn is_space(c: char) -> bool {
     c.is_whitespace()
 }
 
+/// Whether a value or a key can start after this text: only there a quote opens a quoted scalar. In `Talkgroup "` it is text.
+fn value_starts(before: &[char]) -> bool {
+    let end = before.iter().rposition(|c| !is_space(*c)).map_or(0, |i| i + 1);
+    let word = before[..end].iter().rposition(|c| is_space(*c) || "[{,".contains(*c)).map_or(0, |i| i + 1);
+    match before[..end].last() {
+        None | Some('[' | '{' | ',' | ':') => true,
+        // the dashes of list items, or a tag, with a space after them
+        Some(_) if end < before.len() => before[..end].iter().all(|c| *c == '-' || is_space(*c)) || before[word] == '!',
+        Some(_) => false,
+    }
+}
+
 /// The line without its comment: # after whitespace (or at the start) and outside quotes.
 fn strip_comment(s: &str) -> String {
     let ch: Vec<char> = s.chars().collect();
@@ -137,10 +149,8 @@ fn strip_comment(s: &str) -> String {
                     q = None;
                 }
             }
-        } else if c == '"' || c == '\'' {
-            if i == 0 || is_space(ch[i - 1]) || "[{,:-".contains(ch[i - 1]) {
-                q = Some(c);
-            }
+        } else if (c == '"' || c == '\'') && value_starts(&ch[..i]) {
+            q = Some(c);
         } else if c == '#' && (i == 0 || is_space(ch[i - 1])) {
             return ch[..i].iter().collect::<String>().trim_end().to_string();
         }
@@ -504,9 +514,7 @@ fn is_open(text: &str) -> bool {
                     q = None;
                 }
             }
-        } else if (c == '"' || c == '\'')
-            && (i == 0 || is_space(ch[i - 1]) || "[{,:".contains(ch[i - 1]))
-        {
+        } else if (c == '"' || c == '\'') && value_starts(&ch[..i]) {
             q = Some(c);
         } else if c == '[' || c == '{' {
             depth += 1;
@@ -1060,6 +1068,25 @@ mod tests {
             strip(&mut d);
             d
         });
+    }
+
+    #[test]
+    fn a_quote_inside_a_plain_scalar_is_text_in_a_flow_map_too() {
+        let d = parse("- {name: Talkgroup \", n: 1} # x\n- {name: Rock 'n Roll, n: 2}\n- 'a # b' # c\n- !default \"a # b\"\n- 5\" # c\n- {\"k\":\"v }\", t: !x \"}\"}\n- - \"a # b\"\n").unwrap();
+        let text = |v: &str| Value::Str(v.into());
+        let pair = |name: &str, n: i64| Value::Map(vec![("name".into(), text(name)), ("n".into(), Value::Int(n))]);
+        assert_eq!(
+            d,
+            Value::List(vec![
+                pair("Talkgroup \"", 1),
+                pair("Rock 'n Roll", 2),
+                text("a # b"),
+                Value::tag("!default", text("a # b")),
+                text("5\""),
+                Value::Map(vec![("k".into(), text("v }")), ("t".into(), Value::tag("!x", text("}")))]),
+                Value::List(vec![text("a # b")]),
+            ])
+        );
     }
 
     #[test]

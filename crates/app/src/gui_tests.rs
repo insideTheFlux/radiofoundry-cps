@@ -3159,6 +3159,15 @@ fn merge_shows_what_comes_adds_it_and_can_be_undone() {
     click(&mut h, "Merge");
     assert_eq!(cp(&h).channels.len(), 4);
     click(&mut h, "Undo");
+    // one without a name
+    let mut nameless = theirs.clone();
+    nameless.channels[0].name.clear();
+    std::fs::write(&p, nameless.encode(&rfcps_core::Image::blank()).bytes()).unwrap();
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    h.get_by_label("Channel 1  (yours: Calling)");
+    click(&mut h, "Cancel");
+    std::fs::write(&p, theirs.encode(&rfcps_core::Image::blank()).bytes()).unwrap();
     // merged without it, a second time there is nothing left to add
     h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
     h.run();

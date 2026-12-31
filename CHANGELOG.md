@@ -18,7 +18,7 @@ own.
   position and symbol and no frequency, and an edit could erase the frequency ([#2332]). They are read and written in that form
   now. A radio with older firmware gets the form it can read.
 - **A bracket or a quote in a channel's name** in a qdmr file, such as `Relais [alt` or `Rock 'n Roll`, took all channels after
-  it out of the import ([#2193]).
+  it out of the import ([#2193]). A quote after a space in a contact's name, such as `Net "West"`, made the whole file unreadable.
 - **The stock codeplug of a DM-32UV** came over with its first 84 channels, 170 contacts and 28 zones only. All of them come
   now, up to what RadioFoundry holds: 1024 channels, 1024 contacts and 68 zones ([#1511]).
 - **The satellite list** was refused whole when one satellite had a catalog number above 99999 ([#1168]).

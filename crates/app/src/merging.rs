@@ -79,7 +79,10 @@ impl Merging {
                     ui.label(RichText::new("They are left out. Check one to add it all the same.").size(13.0).color(muted));
                     for d in &r.duplicates {
                         let mut on = self.include.contains(&d.number);
-                        let text = if d.name == d.here { d.name.clone() } else { format!("{}  (yours: {})", d.name, d.here) };
+                        // one without a name goes by its number: a checkbox without a text says nothing
+                        let name = if d.name.trim().is_empty() { format!("Channel {}", d.number) } else { d.name.clone() };
+                        let here = if d.here.trim().is_empty() { "one without a name" } else { &d.here };
+                        let text = if d.name == d.here { name } else { format!("{name}  (yours: {here})") };
                         if ui.checkbox(&mut on, text).changed() {
                             again = true;
                             if on {
