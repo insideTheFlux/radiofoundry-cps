@@ -46,7 +46,7 @@ right-click it and choose Open the first time. On one Intel Mac (macOS 12.7.6) i
 AT-D578UV III PLUS (0.5.9). On Apple Silicon one outside tester ran 0.5.9 on an Apple M4 with a TYT MD-UV390 and reports that it
 works and reads the radio; writes and other radios have not been reported.
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md). Once a month it is compared with RadioFoundry's web Codeplug
-Editor; the updates that come out of it are numbered 0.8.1a, 0.8.1b and so on. Each release's notes say which RadioFoundry
+Editor; the updates that come out of it are numbered 0.9.1a, 0.9.1b and so on. Each release's notes say which RadioFoundry
 commit it was compared with (0.9.0: `cbe7af804`, 0.8.0: `9fe59ad11`). What the web editor can do and this one can't is under
 [Not here yet](#not-here-yet).
 
