@@ -102,6 +102,9 @@ pub fn changes(old: &Codeplug, new: &Codeplug) -> Vec<Change> {
     if k0.ip_gateway != k1.ip_gateway {
         gf.push("IP gateway");
     }
+    if k0.aprs_dmr_dst != k1.aprs_dmr_dst {
+        gf.push("APRS destination");
+    }
     if (k0.call_end_tone, k0.tot_warn_tone, k0.battery_tone, k0.tx_deny_tone)
         != (k1.call_end_tone, k1.tot_warn_tone, k1.battery_tone, k1.tx_deny_tone)
     {

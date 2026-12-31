@@ -999,7 +999,7 @@ fn pick(h: &mut H, combo: &str, entry: &str) {
 #[test]
 fn the_general_tab_offers_the_keyed_settings() {
     let h = harness_on_general();
-    for l in ["ARS server ID", "IP gateway ID"] {
+    for l in ["ARS server ID", "IP gateway ID", "APRS destination (DMR)"] {
         h.get_by_role_and_label(Role::TextInput, l);
     }
     for l in ["Call end tone", "Transmit time-out warning", "Low battery tone", "Transmit denied tone"] {
@@ -1020,6 +1020,12 @@ fn typing_an_id_sets_the_key_and_clearing_it_removes_it() {
     // A value no DMR ID can be is not applied.
     type_into(&mut h, "IP gateway ID", "99999999");
     assert_eq!(h.state().doc.as_ref().unwrap().cp.general.keys.ip_gateway, None);
+    // 0 turns those off, but is no destination.
+    let dst = |h: &Harness<App>| h.state().doc.as_ref().unwrap().cp.general.keys.aprs_dmr_dst;
+    type_into(&mut h, "APRS destination (DMR)", "0");
+    assert_eq!(dst(&h), None);
+    type_into(&mut h, "APRS destination (DMR)", "5057");
+    assert_eq!(dst(&h), Some(5057));
 }
 
 #[test]

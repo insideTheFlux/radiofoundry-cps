@@ -138,7 +138,7 @@ fn dump(cp: &Codeplug) -> Value {
     let systems: Vec<Value> = cp.systems.iter().map(system_json).collect();
     json!({
         "general": {"radioName": g.radio_name, "dmrId": g.dmr_id, "groupHang": g.group_hang, "privateHang": g.private_hang,
-            "bootLine1": g.boot_line1, "bootLine2": g.boot_line2, "arsServer": k.ars_server, "ipGateway": k.ip_gateway,
+            "bootLine1": g.boot_line1, "bootLine2": g.boot_line2, "arsServer": k.ars_server, "ipGateway": k.ip_gateway, "aprsDmrDst": k.aprs_dmr_dst,
             "callEndTone": k.call_end_tone, "totWarnTone": k.tot_warn_tone, "batteryTone": k.battery_tone,
             "txDenyTone": k.tx_deny_tone, "sigBegin": sig(&k.sig[0]), "sigEnd": sig(&k.sig[1]), "sigIdle": sig(&k.sig[2])},
         "modeSettings": {"p25": cp.mode_settings.p25_unit_id, "nxdn": cp.mode_settings.nxdn_unit_id, "ysf": cp.mode_settings.ysf_callsign},
