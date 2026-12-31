@@ -123,11 +123,13 @@ fn is_space(c: char) -> bool {
 /// Whether a value or a key can start after this text: only there a quote opens a quoted scalar. In `Talkgroup "` it is text.
 fn value_starts(before: &[char]) -> bool {
     let end = before.iter().rposition(|c| !is_space(*c)).map_or(0, |i| i + 1);
-    let word = before[..end].iter().rposition(|c| is_space(*c) || "[{,".contains(*c)).map_or(0, |i| i + 1);
     match before[..end].last() {
         None | Some('[' | '{' | ',' | ':') => true,
         // the dashes of list items, or a tag, with a space after them
-        Some(_) if end < before.len() => before[..end].iter().all(|c| *c == '-' || is_space(*c)) || before[word] == '!',
+        Some(_) if end < before.len() => {
+            let word = before[..end].iter().rposition(|c| is_space(*c) || "[{,".contains(*c)).map_or(0, |i| i + 1);
+            before[word] == '!' || (before[end - 1] == '-' && before[..end].iter().all(|c| *c == '-' || is_space(*c)))
+        }
         Some(_) => false,
     }
 }
@@ -381,12 +383,17 @@ impl BlockParser {
         } else {
             // a flow collection or a quoted scalar left open continues on the next lines; in a plain one ("Relais [alt")
             // brackets and quotes are text
-            while text.starts_with(['[', '{', '"', '\'']) && is_open(&text) && !self.done() {
-                let n = self.cur().clone();
-                self.i += 1;
-                if n.indent >= 0 {
-                    text.push(' ');
-                    text.push_str(&n.text);
+            if text.starts_with(['[', '{', '"', '\'']) {
+                let mut state = Openness::default();
+                let mut open = state.more(&text);
+                while open && !self.done() {
+                    let n = self.cur().clone();
+                    self.i += 1;
+                    if n.indent >= 0 {
+                        let more = format!(" {}", n.text);
+                        open = state.more(&more);
+                        text.push_str(&more);
+                    }
                 }
             }
             let mut f = FlowParser::new(&text, l.line);
@@ -497,33 +504,42 @@ fn key_of(text: &str, line: usize) -> Result<Option<(String, String)>, YamlError
     Ok(Some((key, rest.trim().to_string())))
 }
 
-/// True while a flow collection or a quoted scalar in the text isn't closed.
-fn is_open(text: &str) -> bool {
-    let ch: Vec<char> = text.chars().collect();
-    let (mut depth, mut q): (i32, Option<char>) = (0, None);
-    let mut i = 0;
-    while i < ch.len() {
-        let c = ch[i];
-        if let Some(quote) = q {
-            if c == '\\' && quote == '"' {
-                i += 1;
-            } else if c == quote {
-                if quote == '\'' && ch.get(i + 1) == Some(&'\'') {
-                    i += 1;
-                } else {
-                    q = None;
+/// Whether a flow collection or a quoted scalar is still open at the end of the text, which can grow: only what is new is
+/// looked at, so a bracket nobody closes in a large file doesn't take minutes.
+#[derive(Default)]
+struct Openness {
+    ch: Vec<char>,
+    i: usize,
+    depth: i32,
+    q: Option<char>,
+}
+
+impl Openness {
+    fn more(&mut self, text: &str) -> bool {
+        self.ch.extend(text.chars());
+        while self.i < self.ch.len() {
+            let (i, c) = (self.i, self.ch[self.i]);
+            if let Some(quote) = self.q {
+                if c == '\\' && quote == '"' {
+                    self.i += 1;
+                } else if c == quote {
+                    if quote == '\'' && self.ch.get(i + 1) == Some(&'\'') {
+                        self.i += 1;
+                    } else {
+                        self.q = None;
+                    }
                 }
+            } else if (c == '"' || c == '\'') && value_starts(&self.ch[..i]) {
+                self.q = Some(c);
+            } else if c == '[' || c == '{' {
+                self.depth += 1;
+            } else if c == ']' || c == '}' {
+                self.depth -= 1;
             }
-        } else if (c == '"' || c == '\'') && value_starts(&ch[..i]) {
-            q = Some(c);
-        } else if c == '[' || c == '{' {
-            depth += 1;
-        } else if c == ']' || c == '}' {
-            depth -= 1;
+            self.i += 1;
         }
-        i += 1;
+        self.q.is_some() || self.depth > 0
     }
-    q.is_some() || depth > 0
 }
 
 struct FlowParser {
@@ -1087,6 +1103,16 @@ mod tests {
                 Value::List(vec![text("a # b")]),
             ])
         );
+    }
+
+    #[test]
+    fn a_large_broken_file_is_refused_at_once() {
+        let start = std::time::Instant::now();
+        let _ = parse(&format!("a: {}\n", "x\"".repeat(100_000)));
+        let _ = parse(&format!("a: [{}\n", "x\"".repeat(100_000)));
+        let _ = parse(&format!("a: [\n{}", "  - name: Channel 'n 1\n".repeat(50_000)));
+        // well under a second; the limit leaves room for a slow computer
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]
