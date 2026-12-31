@@ -2,6 +2,72 @@
 
 This is an unofficial, independent editor. It is not made or released by the RadioFoundry project.
 
+## 0.9.0
+
+**Please update.** Three faults of 0.8.0 and earlier could lose data (the first three under Fixed).
+
+This version follows the web Codeplug Editor as of RadioFoundry `cbe7af804` (2026-12-30). The comparison tests pass against it.
+What the web editor can do and this one can't is in the [README](README.md#not-here-yet).
+
+The numbers link to the RadioFoundry pull requests or issues about the same thing. Entries without a number are this editor's
+own.
+
+### Fixed
+
+- **APRS configurations in the form of the OpenGD77 CPS,** which RadioFoundry uses too since December 27, showed a wrong
+  position and symbol and no frequency, and an edit could erase the frequency ([#2332]). They are read and written in that form
+  now. A radio with older firmware gets the form it can read.
+- **A bracket or a quote in a channel's name** in a qdmr file, such as `Relais [alt` or `Rock 'n Roll`, took all channels after
+  it out of the import ([#2193]).
+- **The stock codeplug of a DM-32UV** came over with its first 84 channels, 170 contacts and 28 zones only. All of them come
+  now, up to what RadioFoundry holds: 1024 channels, 1024 contacts and 68 zones ([#1511]).
+- **The satellite list** was refused whole when one satellite had a catalog number above 99999 ([#1168]).
+- The note on scan lists of a stock codeplug said that one channel was in a scan list, however many there were.
+
+### Added
+
+- **Open codeplugs of the OpenGD77 CPS (`.g77`).** Channels, zones, contacts, RX group lists, DTMF contacts, APRS
+  configurations, the DMR ID, the callsign and the boot text come along, and you are told what doesn't ([#2333]).
+- **Merge:** adds the channels, zones, contacts, lists and systems of another codeplug to the open one. You see first what
+  comes, which channels you have already and which names change. Your name, IDs, settings and keys stay, and Undo takes all of
+  it back. It works as the Merge proposed for the web editor ([#2510]), but doesn't update a zone merged before and doesn't load
+  from a web address.
+- **Compare:** what differs between the open codeplug and one in a file, such as a backup, in words. Records are paired by
+  name, so another order or numbering is no difference. It changes nothing, and shows no key.
+- **A sheet to print** (Export): the zones with their channels, frequencies, offsets, tones and talkgroups, on a page that opens
+  in your browser. It has no DMR ID and no keys.
+- **APRS destination (DMR)** on the General tab, with a warning for 5057, which BrandMeister no longer takes ([#2390]).
+- **Roaming Site** in Bulk Edit ([#2257]).
+- **A CSV export says** when channels are P25, NXDN, YSF, trunked or AES ones, whose settings a CSV file can't hold ([#1140]).
+
+### Changed
+
+- The Systems tab always shows. With a radio that runs no mode with systems, it says so ([#2409]).
+- The recommended ham Tier III system asks for the site number. It started at 0, which no site's operator gave you ([#2378]).
+- A channel's squelch level says what the radio makes of it: the radio uses a channel's own level since December 27 ([#2143]).
+
+### What was tested
+
+- 3 x 100 cases of random edits, encoded to the same bytes as by the web editor. 3000 made-up `.g77` files, 830 other files and
+  222 copies of a radio's memory and backups, many of them damaged, opened or refused as there.
+- Stock DM-32UV codeplugs with 200 and with 1500 channels, made up from RadioFoundry's description, and
+  about 140 variations of them, most with damage.
+- 2000 merges of made-up codeplugs, the same bytes as by the web editor's proposed Merge.
+- OPEN BEFORE THE RELEASE: the real radios, Windows and macOS.
+
+[#1140]: https://github.com/RadioFoundry/RadioFoundry/issues/1140
+[#1168]: https://github.com/RadioFoundry/RadioFoundry/pull/1168
+[#1511]: https://github.com/RadioFoundry/RadioFoundry/pull/1511
+[#2143]: https://github.com/RadioFoundry/RadioFoundry/pull/2143
+[#2193]: https://github.com/RadioFoundry/RadioFoundry/pull/2193
+[#2257]: https://github.com/RadioFoundry/RadioFoundry/issues/2257
+[#2332]: https://github.com/RadioFoundry/RadioFoundry/pull/2332
+[#2333]: https://github.com/RadioFoundry/RadioFoundry/pull/2333
+[#2378]: https://github.com/RadioFoundry/RadioFoundry/pull/2378
+[#2390]: https://github.com/RadioFoundry/RadioFoundry/pull/2390
+[#2409]: https://github.com/RadioFoundry/RadioFoundry/pull/2409
+[#2510]: https://github.com/RadioFoundry/RadioFoundry/pull/2510
+
 ## 0.8.0
 
 **Please update.** Earlier versions could change or lose something without a word: a frequency you typed or imported, an
