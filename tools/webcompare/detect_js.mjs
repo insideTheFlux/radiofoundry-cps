@@ -33,7 +33,7 @@ mkdirSync(out, { recursive: true });
 
 let seed = 20261225;
 const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return Math.floor((seed >>> 8) / 0x1000000 * n); };
-const pick = (a) => a[rnd(a.length)];
+const pick = (a) => a[rnd(a.length)], chance = (p) => rnd(1000) < p * 1000;
 const hex = (b) => Buffer.from(b).toString("hex");
 
 // Name fields: bytes the rule tells apart, whole characters, and what follows the end
@@ -105,6 +105,45 @@ bases.dm32 = new Uint8Array(0xC9000).fill(0xFF);
 		bases.dm32.set(bcd, r + 0x14);
 	}
 }
+// One whose tables run over several blocks: 200 channels, 250 contacts, 40 zones, with gaps, its blocks in any order
+const BIG = [];
+bases.dm32big = new Uint8Array(0xC9000).fill(0xFF);
+{
+	const b = bases.dm32big, slots = Array.from({ length: 60 }, (_, i) => i).sort(() => rnd(3) - 1), at = {};
+	const page = (id) => { const a = 0x1000 + slots.pop() * 0x1000; b[a + 0xFFF] = id; at[id] = a; BIG.push(a); return a; };
+	const text = (a, s, n = 16) => { b.fill(0, a, a + n); b.set(Buffer.from(s).subarray(0, n), a); };
+	const rec = (first, head, size, i) => { const n0 = Math.floor((0xFFF - head) / size), n = Math.floor(0xFFF / size); return i < n0 ? at[first] + head + i * size : at[first + 1 + Math.floor((i - n0) / n)] + ((i - n0) % n) * size; };
+	for (const id of [0x04, 0x0F, 0x12, 0x13, 0x14, 0x42, 0x44, 0x45, 0x5C, 0x5D, 0x67]) page(id);
+	b.set([200, 0], at[0x12]); b[at[0x5C]] = 40; b[at[0x67]] = 1;
+	text(at[0x04] + 1, "Hello", 14); text(at[0x04] + 0x0F, "World", 14);
+	b.set([0x23, 0x01, 0x98], at[0x67] + 0x10); text(at[0x67] + 0x13, "N0CALL", 13);
+	for (let i = 0; i < 200; i++) {
+		if (i % 37 === 36) continue;
+		const a = rec(0x12, 0x10, 0x30, i), f = 44000000 + i * 1250, bcd = (v) => String(v).padStart(8, "0").match(/../g).reverse().map((x) => parseInt(x, 16)), dmr = i % 3 !== 0;
+		b.fill(0, a, a + 0x30);
+		text(a, i % 41 === 40 ? "\u4e2d\u7ee7" : `Channel ${i + 1}`);
+		b.set(bcd(f), a + 0x10); b.set(bcd(f + 500000), a + 0x14);
+		b[a + 0x18] = (dmr ? 0x10 : 0) | (rnd(3) << 1); b[a + 0x19] = rnd(256); b[a + 0x1D] = rnd(32); b[a + 0x1F] = rnd(5);
+		b.set(pick([[0xFF, 0xFF], [0x35, 0x10], [0x23, 0x80], [0x99, 0x80]]), a + 0x21); b.set(pick([[0xFF, 0xFF], [0x00, 0x10]]), a + 0x23);
+		const c = pick([0, 1 + rnd(250), 1 + rnd(4095)]);
+		b.set([1 | ((c >> 8) << 4), c & 0xFF], at[0x42] + 2 * i);
+	}
+	for (let i = 0; i < 250; i++) {
+		if (i % 29 === 28) continue;
+		const a = rec(0x44, 0, 0x18, i), id = 3000 + rnd(400);
+		text(a + 2, `TG ${id} ${i}`); b.set([id & 0xFF, id >> 8, 0, pick([3, 4, 4, 4, 9])], a + 0x13);
+	}
+	for (let i = 0; i < 4; i++) {
+		const a = at[0x0F] + 0x10 + i * 0x6D;
+		text(a + 1, `List ${i + 1}`, 11);
+		for (let k = 0; k < 8; k++) { const id = 3000 + rnd(500); b.set([id & 0xFF, id >> 8, 0], a + 0x0C + 3 * k); }
+	}
+	for (let i = 0; i < 40; i++) {
+		const a = rec(0x5C, 0x10, 0x91, i), n = 1 + rnd(12);
+		text(a, `Zone ${i + 1}`); b[a + 0x10] = n;
+		for (let k = 0; k < n; k++) b.set([1 + rnd(205), 0], a + 0x11 + 2 * k);
+	}
+}
 // Files that hold no codeplug
 bases.noise = Uint8Array.from({ length: CODEPLUG_SPAN }, () => rnd(256));
 bases.firmware = bases.noise.slice(0, 900000);
@@ -118,6 +157,10 @@ bases.uvrdt = new Uint8Array(RDT_UV380).fill(0xFF);
 	bases.iddb.set(img.bytes);
 }
 for (const [name, b] of Object.entries(bases)) writeFileSync(`${out}/${name}.bin`, b);
+
+// Random bytes in a name of a stock TYT codeplug can be half a UTF-16 character, which no text has: the web editor stores it as it
+// is, this editor puts U+FFFD there. Such a conversion is no case
+const halfCharacter = (b) => { for (let i = b.indexOf(0xED); i >= 0; i = b.indexOf(0xED, i + 1)) if (b[i + 1] >= 0xA0 && b[i + 1] <= 0xBF && (b[i + 2] & 0xC0) === 0x80) return true; return false; };
 
 // A sum both sides can make fast: 32-bit little-endian words, h = h * 31 + word
 function sum(b) {
@@ -142,6 +185,8 @@ function edit() {
 		() => [0x1EE00 + rnd(12) * 64 + 0x10, [rnd(256), rnd(256), rnd(256), rnd(256)]],
 		() => [0x110000 + rnd(4) * 64 + 0x10, [rnd(256), rnd(256), rnd(256), rnd(256)]],
 		() => [0x5010 + rnd(20) * 0x30, field()],
+		() => [pick(BIG) + rnd(0xF00), chance(0.3) ? field() : [rnd(256)]],
+		() => [pick(BIG) + rnd(24), [rnd(256), rnd(256)]],
 	])();
 	return [at[0], Uint8Array.from(at[1])];
 }
@@ -185,6 +230,7 @@ async function check(base, edits, len) {
 	try {
 		const f = await openFile("file.bin", b, { radios });
 		kind = f.kind;
+		if (f.kind === "converted" && halfCharacter(f.image.bytes)) return;
 		if (f.image) at = sum(f.image.bytes);
 	} catch (e) {
 		kind = e.code ?? String(e);
@@ -225,6 +271,7 @@ async function opened(b, radio) {
 		const file = radio ? await makeBundle({ radio: { board: radio.board, name: radio.board }, firmware_now: { kind: radio.kind } },
 			[{ file: "part.bin", what: radio.what, addr: 0, data: b, complete: true }]) : b;
 		const f = await openFile(radio ? "b.zip" : "file.bin", file, { radios });
+		if (f.kind === "converted" && halfCharacter(f.image.bytes)) return null;
 		return { kind: f.kind, from: f.from, sum: f.image ? sum(f.image.bytes) : 0, cut: !!f.cut };
 	} catch (e) {
 		if (!e.code) throw e;
@@ -238,11 +285,12 @@ async function chip(size, fill, parts, edits, radio = null) {
 	const fits = edits.filter(([a, x]) => a + x.length <= size);
 	for (const [a, x] of fits) b.set(x, a);
 	const r = await opened(b, radio), base = parts.at(-1)?.[0] ?? 0;
+	if (!r) return;
 	// the same with plain names: this editor opens the codeplug then, as it is
 	const c = b.slice();
 	c.set(named(b.subarray(base, base + CODEPLUG_SPAN)), base);
 	const n = await opened(c, radio);
-	if (n.kind === "image" && r.kind !== "image") {
+	if (n?.kind === "image" && r.kind !== "image") {
 		const end = Math.min(...radios.filter((x) => x.codeplug.base === base && (!radio || x.id === radio.board)).map((x) => x.codeplug.end));
 		r.named = { kind: "image", sum: sum(fromBytes(b, null, { layout: "openfw", base, end: base ? end : Infinity }).image.bytes) };
 	}
