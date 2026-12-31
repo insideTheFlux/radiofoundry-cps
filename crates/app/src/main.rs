@@ -40,7 +40,6 @@ use eframe::egui;
 use rfcps_core::detect;
 use rfcps_core::freqs;
 use rfcps_core::kv::{self, Secrets};
-use rfcps_core::modes;
 use rfcps_core::problems::{self, Level, Problem, Table};
 use rfcps_core::Image;
 use rfcps_link::PortInfo;
@@ -1437,12 +1436,6 @@ impl App {
                 return;
             }
             let Some(doc) = &mut self.doc else { return };
-            // like the web editor: no Systems tab for a radio that runs no trunked or conventional-system mode, unless
-            // the codeplug has a system
-            let show_systems = !modes::offered_types(&doc.cp, doc.radio_features.as_deref()).is_empty() || !doc.cp.systems.is_empty();
-            if !show_systems && self.tab == Tab::Systems {
-                self.tab = Tab::Channels;
-            }
             ui.horizontal(|ui| {
                 let cp = &doc.cp;
                 ui.selectable_value(
@@ -1472,13 +1465,7 @@ impl App {
                     format!("DTMF  {}", cp.dtmf_contacts.len()),
                 );
                 ui.selectable_value(&mut self.tab, Tab::Aprs, format!("APRS  {}", cp.aprs.len()));
-                if show_systems {
-                    ui.selectable_value(
-                        &mut self.tab,
-                        Tab::Systems,
-                        format!("Systems  {}", cp.systems.len()),
-                    );
-                }
+                ui.selectable_value(&mut self.tab, Tab::Systems, format!("Systems  {}", cp.systems.len()));
                 ui.selectable_value(&mut self.tab, Tab::General, "General");
             });
             ui.separator();

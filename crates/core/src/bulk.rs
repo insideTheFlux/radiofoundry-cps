@@ -90,6 +90,7 @@ impl Table {
                 f("rx_list", "RX Group List", Choice),
                 f("rx_only", "RX Only", Bool),
                 f("zone_skip", "Zone Scan Skip", Bool),
+                f("roam", "Roaming Site", Bool),
             ],
             Table::Contacts => vec![f("id", "DMR ID", Text), f("type", "Call Type", Choice), f("timeslot", "Timeslot", Choice)],
             Table::Dtmf => vec![f("code", "Code", Text)],
@@ -299,6 +300,11 @@ pub fn apply(cp: &mut Codeplug, table: Table, ids: &[u16], key: &str, value: &st
                         None => c.rx_only = on,
                     },
                     "zone_skip" => c.zone_skip = on,
+                    // roaming hunts repeaters by a channel's own frequencies; one of another mode follows its system
+                    "roam" if on && c.tagged.is_some() => {
+                        return Err(format!("Channel {} can't be a roaming site: only FM and DMR channels can.", label(c.number, &c.name)));
+                    }
+                    "roam" => c.roam = on,
                     _ => {}
                 }
             }
@@ -437,6 +443,20 @@ mod tests {
         apply(&mut cp, Table::Channels, &[1, 3], "zone_skip", "1", &[]).unwrap();
         let tones: Vec<_> = cp.channels.iter().map(|c| (c.number, c.rx_tone.as_str(), c.power, c.zone_skip)).collect();
         assert_eq!(tones, vec![(1, "100.0", 10, true), (2, "", 0, false), (3, "100.0", 10, true), (5, "", 0, false)]);
+    }
+
+    #[test]
+    fn roaming_site_is_set_on_fm_and_dmr_channels_only() {
+        let mut cp = cp();
+        apply(&mut cp, Table::Channels, &[1, 3], "roam", "1", &[]).unwrap();
+        let on = |cp: &Codeplug| cp.channels.iter().filter(|c| c.roam).map(|c| c.number).collect::<Vec<_>>();
+        assert_eq!(on(&cp), vec![1, 3]);
+        modes::set_kind(&mut cp.channels[1], modes::KIND_P25, Mode::Dmr, &[]);
+        let e = apply(&mut cp, Table::Channels, &[1, 2, 3, 5], "roam", "1", &[]).unwrap_err();
+        assert!(e.contains("Ch 2"), "{e}");
+        assert_eq!(on(&cp), vec![1, 3], "nothing changes");
+        apply(&mut cp, Table::Channels, &[1, 2, 3, 5], "roam", "0", &[]).unwrap();
+        assert!(on(&cp).is_empty());
     }
 
     #[test]

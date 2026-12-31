@@ -2171,7 +2171,10 @@ fn the_recommended_ham_systems_are_added_from_a_site_s_control_channel() {
     let mut h = harness_on_systems(|_| {});
     click(&mut h, "Recommended ham Tier III system…");
     type_into(&mut h, "Control channel RX (MHz)", "438.1");
-    retype(&mut h, "Site number (0 to 1022)", "17");
+    // The site number has no default: the site's operator gives it.
+    click(&mut h, "Add system");
+    assert!(doc_systems(&h).is_empty());
+    type_into(&mut h, "Site number (0 to 1022)", "17");
     click(&mut h, "Add system");
     let s = &doc_systems(&h)[0];
     assert_eq!((s.type_id, s.name.as_str(), s.tx), (sys::SYSTEM_T3, "Ham Tier III", true));
@@ -2917,10 +2920,15 @@ fn harness_from_radio(features: &str, tweak: impl FnOnce(&mut Codeplug)) -> H {
 }
 
 #[test]
-fn a_radio_without_the_trunked_modes_has_no_systems_tab_and_offers_only_what_it_runs() {
-    // FM, DMR and conventional P25 only: no Systems tab, and P25 is the only extra mode
+fn a_radio_without_the_trunked_modes_says_so_on_the_systems_tab_and_offers_only_what_it_runs() {
+    // FM, DMR and conventional P25 only: no system can be added, and P25 is the only extra mode
     let mut h = harness_from_radio("FM,DMR,P25,CPS_FAST", |_| {});
-    assert!(h.query_by_label_contains("Systems").is_none());
+    h.get_by_label_contains("Systems").click();
+    h.run();
+    h.get_by_label_contains("runs no mode that uses systems");
+    assert!(h.query_by_label_contains("Add ").is_none() && h.query_by_label_contains("Recommended ham").is_none());
+    h.get_by_label_contains("Channels").click();
+    h.run();
     h.get_by_role_and_label(Role::ComboBox, "Mode").click();
     h.step();
     h.run();

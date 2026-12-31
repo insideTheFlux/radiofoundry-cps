@@ -55,12 +55,18 @@ pub fn show(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) {
                     *selected = cp.systems.last().map(|s| s.number);
                 }
             }
-            for (label, type_id) in [("Recommended ham P25 system…", SYSTEM_P25_TRUNK), ("Recommended ham Tier III system…", SYSTEM_T3)] {
+            for (label, type_id) in [("Recommended ham P25 system…", SYSTEM_P25_TRUNK), ("Recommended ham Tier III system…", SYSTEM_T3)]
+                .into_iter()
+                .filter(|(_, t)| offered.contains(t))
+            {
                 if ui.add_enabled(cp.systems.len() < MAX_SYSTEMS, egui::Button::new(label)).clicked() {
                     ui.data_mut(|d| d.insert_temp(egui::Id::unique("ham_draft"), HamDraft::new(type_id)));
                 }
             }
             ham_dialog(ui, cp, selected);
+            if offered.is_empty() {
+                ui.label("This radio's firmware runs no mode that uses systems. Install a build with Tier III trunking, P25 trunking, NXDN or DMR AES encryption to add one.");
+            }
             ui.label(format!("{} systems, {n_entries} of {MAX_ENTRIES} entries", cp.systems.len()));
             ui.separator();
             egui::ScrollArea::vertical().id_salt("system_list").show(ui, |ui| {
@@ -325,7 +331,7 @@ struct HamDraft {
 
 impl HamDraft {
     fn new(type_id: u8) -> Self {
-        Self { type_id, name: String::new(), rx: String::new(), tx: String::new(), site: "0".into() }
+        Self { type_id, name: String::new(), rx: String::new(), tx: String::new(), site: String::new() }
     }
 }
 
@@ -341,6 +347,9 @@ fn ham_dialog(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>) {
     egui::Window::new(title).open(&mut open).collapsible(false).resizable(false).show(ui.ctx(), |ui| {
         ui.set_min_width(520.0);
         ui.label("RadioFoundry recommends one identity and set of options for every ham system of this type, so a radio set up once works on any site. Enter the control channel of the site you use; the system is added with every setting shown, to check.");
+        if t3 {
+            ui.label("The frequencies and the site number come from the site's operator. Nearby sites have different numbers. One system covers every ham site: for more sites, add their control channels to it.");
+        }
         egui::Grid::new("ham_form").num_columns(2).spacing([14.0, 9.0]).show(ui, |ui| {
             let l = ui.label("Name for the new system");
             ui.add(egui::TextEdit::singleline(&mut d.name).hint_text(if t3 { "Ham Tier III" } else { "Ham P25" }).desired_width(200.0))
