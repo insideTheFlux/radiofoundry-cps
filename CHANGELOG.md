@@ -36,6 +36,10 @@ own.
 
 - **Open codeplugs of the OpenGD77 CPS (`.g77`).** Channels, zones, contacts, RX group lists, DTMF contacts, APRS
   configurations, the DMR ID, the callsign and the boot text come along, and you are told what doesn't ([#2333]).
+
+  The file layout was worked out for RadioFoundry in clean-room work by the author of [#2333], without OpenGD77 source code.
+  Evidence: [Plan](https://github.com/Jamyn/RadioFoundry/blob/69b9aa56247f1c35de1ddc52c6779f9f5f6c812f/PLAN.md), [Results](https://github.com/Jamyn/RadioFoundry/blob/179b3c78c18b0d64b9aade15e6af2b97e3b2e18f/RESULTS.md), [Layout](https://github.com/Jamyn/RadioFoundry/blob/cb79ce8cb5477112f7f7e9d98cee79f6617c63f1/layout/layout.md), [Audit](https://github.com/Jamyn/RadioFoundry/blob/179b3c78c18b0d64b9aade15e6af2b97e3b2e18f/AUDIT.md).
+
 - **Merge:** adds the channels, zones, contacts, lists and systems of another codeplug to the open one. You see first what
   comes, which channels you have already and which names change. Your name, IDs, settings and keys stay, and Undo takes all of
   it back. It works as the Merge proposed for the web editor ([#2510]), but doesn't update a zone merged before and doesn't load

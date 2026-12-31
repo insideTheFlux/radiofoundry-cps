@@ -173,6 +173,11 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
 | Stock DM-32UV backup (the web installer's `.zip`) | yes, or opened directly | no |
 | Stock TYT-family codeplug (MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt`) | yes, or opened directly; checked on made-up files, not on a real radio's | no |
 
+The `.g77` file layout was worked out for RadioFoundry in clean-room work by the author of [#2333](https://github.com/RadioFoundry/RadioFoundry/pull/2333), without OpenGD77
+source code.
+
+Evidence: [Plan](https://github.com/Jamyn/RadioFoundry/blob/69b9aa56247f1c35de1ddc52c6779f9f5f6c812f/PLAN.md), [Results](https://github.com/Jamyn/RadioFoundry/blob/179b3c78c18b0d64b9aade15e6af2b97e3b2e18f/RESULTS.md), [Layout](https://github.com/Jamyn/RadioFoundry/blob/cb79ce8cb5477112f7f7e9d98cee79f6617c63f1/layout/layout.md), [Audit](https://github.com/Jamyn/RadioFoundry/blob/179b3c78c18b0d64b9aade15e6af2b97e3b2e18f/AUDIT.md).
+
 A stock DM-32UV codeplug can hold more than RadioFoundry does (1024 channels, 1024 contacts, 68 zones). What is past that is left
 out and counted, so have the zones that matter most at the front of the list. A CSV file holds FM and DMR channels only: an
 export says when there are others, whose settings only a codeplug or qdmr file keeps **(new)**.
