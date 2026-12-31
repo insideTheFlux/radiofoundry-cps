@@ -61,7 +61,11 @@ own.
 - Stock DM-32UV codeplugs with 200 and with 1500 channels, made up from RadioFoundry's description, and
   about 140 variations of them, most with damage.
 - 2000 merges of made-up codeplugs, the same bytes as by the web editor's proposed Merge.
-- OPEN BEFORE THE RELEASE: the real radios, Windows and macOS.
+- On a DM-32UV and an AT-D578UV PLUS, through the window: read, a merge, an APRS configuration, a write over secret keys (it asks
+  first), a full factory codeplug of a DM-32UV with 1024 channels (DM-32UV) and an OpenGD77 file (AT-D578UV PLUS). Each write was
+  read back with another tool. Then the backup was restored: every block as before, and the radios' own settings too.
+- 1.5 million random clicks and keys, and over a million broken or random files and answers, without a crash.
+- On Windows and macOS the automatic tests ran and the programs were built. The window was not tried there by hand.
 
 [#1140]: https://github.com/RadioFoundry/RadioFoundry/issues/1140
 [#1168]: https://github.com/RadioFoundry/RadioFoundry/pull/1168

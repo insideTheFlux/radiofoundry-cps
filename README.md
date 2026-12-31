@@ -15,9 +15,9 @@ build). Other RadioFoundry radios may work, since RadioFoundry's spec says the p
 
 | System | What was checked |
 |---|---|
-| Linux | Both radios, read and write. Each write test ended with the backup restored and the radio block for block as it began (0.8.0, a day before its last changes) |
-| Windows 11 | The program itself, and both radios, read and write (0.8.0) |
-| macOS | The program itself, and the DM-32UV, read and write, on an Intel Mac (0.8.0). More under [Download](#download) |
+| Linux | Both radios, read and write. Each write test ended with the backup restored and the radio block for block as it began (0.9.0) |
+| Windows 11 | The program itself, and both radios, read and write (0.8.0). 0.9.0: the automatic tests |
+| macOS | The program itself, and the DM-32UV, read and write, on an Intel Mac (0.8.0). 0.9.0: the automatic tests. More under [Download](#download) |
 
 ## Warning: versions 0.5.6 to 0.6.0 can erase the names in a radio's DMR ID database
 
