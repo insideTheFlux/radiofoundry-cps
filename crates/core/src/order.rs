@@ -10,7 +10,6 @@
 //! A record is named by its number, a zone by its position in the list, as in `bulk`.
 
 use crate::bulk::Table;
-use crate::modes::Fallback;
 use crate::Codeplug;
 use std::collections::{HashMap, HashSet};
 
@@ -202,18 +201,11 @@ fn rename(cp: &mut Codeplug, table: Table, to: &dyn Fn(u16) -> Option<u16>) {
         }
     };
     let many = |v: &mut Vec<u16>| *v = v.iter().filter_map(|n| to(*n)).collect();
-    // a stale fallback (its name no longer matched when read) is kept as found
-    let fallback = |f: &mut Fallback| {
-        if let Fallback::Channel(n) = *f {
-            *f = to(n).map_or(Fallback::None, Fallback::Channel);
-        }
-    };
     let users = cp.channels.iter_mut().chain(cp.vfo.iter_mut().flatten());
     match table {
         Table::Channels => {
             cp.zones.iter_mut().for_each(|z| many(&mut z.channels));
-            users.filter_map(|c| c.tagged.as_mut()).for_each(|t| fallback(&mut t.fallback));
-            cp.systems.iter_mut().for_each(|s| fallback(&mut s.fallback));
+            crate::modes::fallbacks_follow(cp, to);
         }
         Table::Contacts => {
             users.for_each(|c| one(&mut c.contact));
@@ -228,6 +220,7 @@ fn rename(cp: &mut Codeplug, table: Table, to: &dyn Fn(u16) -> Option<u16>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modes::Fallback;
     use crate::records::{Aprs, CallType, Channel, Contact, DtmfContact, Mode, RxList, Zone};
     use crate::systems::{System, SYSTEM_P25_TRUNK};
     use crate::Image;

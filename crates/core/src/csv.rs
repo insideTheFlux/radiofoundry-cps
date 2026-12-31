@@ -1308,6 +1308,7 @@ pub fn import_table(
                     .map(|n| remap.get(n).copied().unwrap_or(*n))
                     .collect();
             }
+            crate::modes::fallbacks_follow(cp, &|n| (!gone.contains(&n)).then(|| remap.get(&n).copied().unwrap_or(n)));
             if cp.channels.len() > MAX_CHANNELS {
                 problems.push(CsvProblem {
                     row: 0,
@@ -2024,6 +2025,36 @@ mod tests {
         .unwrap();
         let c = cp.channels.iter().find(|c| c.name == "Rpt").unwrap();
         assert_eq!((c.rx_hz, c.tx_hz, c.rx_only), (444_100_000, 449_000_000, false));
+    }
+
+    #[test]
+    fn a_fallback_follows_its_channel_through_an_import() {
+        use crate::modes::Fallback;
+        use crate::systems::{System, SYSTEM_T3};
+        let mut cp = Codeplug::decode(&crate::Image::blank());
+        for (n, name) in [(1, "One"), (2, "Two"), (5, "Five")] {
+            let mut c = Channel::new(n, 146_520_000 + u64::from(n) * 10_000, 146_520_000);
+            c.name = name.into();
+            cp.channels.push(c);
+        }
+        for k in [5, 2] {
+            let mut s = System::new(SYSTEM_T3, "Net");
+            s.fallback = Fallback::Channel(k);
+            cp.systems.push(s);
+        }
+        crate::systems::number_systems(&mut cp.systems);
+        let head = export_table(&cp, TableKind::Channels).lines().next().unwrap().to_string();
+        let number = head.split(',').next().unwrap();
+        // the row with number 2 is the old "Two" with another name; the old number 5 isn't in the file
+        let mut by_csv = cp.clone();
+        import_table(&mut by_csv, &format!("{number},Name\n1,One\n2,Five\n"), Some(TableKind::Channels)).unwrap();
+        let of = |cp: &Codeplug| cp.systems.iter().map(|s| s.fallback.clone()).collect::<Vec<_>>();
+        assert_eq!(by_csv.channel(2).unwrap().name, "Five");
+        assert_eq!(of(&by_csv), [Fallback::None, Fallback::Channel(2)]);
+        // a CHIRP file replaces every channel
+        let csv = "Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,Mode\n5,New,146.520000,,0.000000,,88.5,88.5,023,NN,FM\n";
+        crate::chirp::import_chirp(&mut cp, csv, "CHIRP").unwrap();
+        assert_eq!(of(&cp), [Fallback::None, Fallback::None]);
     }
 
     #[test]

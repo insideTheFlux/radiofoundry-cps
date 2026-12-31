@@ -573,6 +573,17 @@ pub fn sync(cp: &mut crate::model::Codeplug) {
     }
 }
 
+/// Follows new channel numbers in every fallback of a system or a trunked channel: `to` gives a channel's new number, or none
+/// when it is gone. A stale fallback (its name no longer matched when read) is kept as found.
+pub(crate) fn fallbacks_follow(cp: &mut crate::model::Codeplug, to: &dyn Fn(u16) -> Option<u16>) {
+    let tags = cp.channels.iter_mut().chain(cp.vfo.iter_mut().flatten()).filter_map(|c| c.tagged.as_mut());
+    for f in tags.map(|t| &mut t.fallback).chain(cp.systems.iter_mut().map(|s| &mut s.fallback)) {
+        if let Fallback::Channel(n) = *f {
+            *f = to(n).map_or(Fallback::None, Fallback::Channel);
+        }
+    }
+}
+
 /// Whether a kind is one this editor edits.
 pub(crate) fn known_kind(kind: u8) -> bool {
     matches!(kind, KIND_T3 | KIND_P25 | KIND_P25_TRUNK | KIND_NXDN | KIND_AES | KIND_YSF)
