@@ -20,6 +20,7 @@ pub mod iddb;
 mod iddb_compact;
 pub mod image;
 pub mod kv;
+pub mod merge;
 pub mod model;
 pub mod modes;
 pub mod order;

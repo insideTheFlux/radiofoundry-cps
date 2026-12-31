@@ -462,7 +462,7 @@ pub fn decode_params(kind: u8, block: &[u8]) -> Params {
 }
 
 /// The block for `p`, written over `prev`; `None` for a kind this editor doesn't know.
-fn encode_params(p: &Params, prev: Option<&[u8]>) -> Option<Vec<u8>> {
+pub(crate) fn encode_params(p: &Params, prev: Option<&[u8]>) -> Option<Vec<u8>> {
     match p {
         Params::P25(x) => Some(encode_p25(x, prev)),
         Params::Nxdn(x) => Some(encode_nxdn(x, prev)),
@@ -571,6 +571,21 @@ pub fn sync(cp: &mut crate::model::Codeplug) {
     for c in cp.channels.iter_mut().filter(|c| c.tagged.is_some()) {
         stand_in(c, &cp.systems);
     }
+}
+
+/// Whether a kind is one this editor edits.
+pub(crate) fn known_kind(kind: u8) -> bool {
+    matches!(kind, KIND_T3 | KIND_P25 | KIND_P25_TRUNK | KIND_NXDN | KIND_AES | KIND_YSF)
+}
+
+/// Whether a channel of the kind is nothing without its system.
+pub(crate) fn needs_system(kind: u8) -> bool {
+    matches!(kind, KIND_T3 | KIND_P25_TRUNK | KIND_AES)
+}
+
+/// The parameter block of a tag as stored.
+pub(crate) fn tag_params(raw: &[u8]) -> Option<Vec<u8>> {
+    decode_tag(raw).map(|t| t.params)
 }
 
 /// Whether a kind keeps its own frequencies in the record: the conventional kinds do; one that follows a system

@@ -494,6 +494,73 @@ fn g77_files_convert_as_in_the_web_editor() {
     eprintln!("{open} .g77 files converted and {refused} refused as in the web editor");
 }
 
+/// Pairs of codeplugs merged: the same image, names, duplicates and notes as in the web editor (`merge_js.mjs`; `RFCPS_MERGE_DIR`).
+#[test]
+fn a_merge_gives_what_the_web_editor_makes() {
+    use rfcps_core::merge::{merge, Note, Options};
+    let cases = std::env::var("RFCPS_MERGE_DIR").ok().and_then(|d| Some((std::fs::read_to_string(format!("{d}/cases.jsonl")).ok()?, d)));
+    let Some((cases, dir)) = cases else {
+        eprintln!("RFCPS_MERGE_DIR not set, or a RadioFoundry without a merge: skipped");
+        return;
+    };
+    let code = |n: Note| match n {
+        Note::EntriesFull => "entries_full",
+        Note::SystemUnknown => "system_unknown",
+        Note::SystemsFull => "systems_full",
+        Note::AuthKeys => "auth_keys",
+        Note::ContactsFull => "contacts_full",
+        Note::ListsFull => "lists_full",
+        Note::NoSystem => "no_system",
+        Note::ChannelsFull => "channels_full",
+        Note::OwnIds => "own_ids",
+        Note::Aprs => "aprs",
+        Note::NoContact => "no_contact",
+        Note::SystemMissing => "system_missing",
+        Note::NoTalkgroup => "no_talkgroup",
+        Note::Fallback => "fallback",
+        Note::DtmfFull => "dtmf_full",
+        Note::ZonesFull => "zones_full",
+        Note::ZoneEmpty => "zone_empty",
+        Note::ZoneSame => "zone_same",
+    };
+    let image = |name: String| {
+        let mut img = Image::blank();
+        for block in std::fs::read(format!("{dir}/{name}")).unwrap().chunks(4098) {
+            let at = (usize::from(block[0]) | usize::from(block[1]) << 8) * 4096;
+            img.bytes_mut()[at..at + 4096].copy_from_slice(&block[2..]);
+        }
+        img
+    };
+    let mut n = 0;
+    for line in cases.lines() {
+        let c: serde_json::Value = serde_json::from_str(line).unwrap();
+        let what = format!("pair {} {}", c["pair"], c["unused"]);
+        let base = image(format!("{}-mine.bin", c["pair"]));
+        let mine = Codeplug::decode(&base);
+        let theirs = Codeplug::decode(&image(format!("{}-theirs.bin", c["pair"])));
+        let include = c["include"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as u16).collect();
+        let (cp, m) = merge(&mine, &theirs, &Options { zone_name: c["zoneName"].as_str().unwrap(), include: &include, unused: c["unused"] == true });
+        let web: Vec<(&str, usize)> = c["notes"].as_array().unwrap().iter().map(|x| (x["code"].as_str().unwrap(), x["n"].as_u64().unwrap() as usize)).filter(|x| x.0 != "area_full").collect();
+        let ours: Vec<(&str, usize)> = m.notes.iter().map(|(x, k)| (code(*x), *k)).collect();
+        let dups = |v: &serde_json::Value| -> Vec<(u16, String)> { v.as_array().unwrap().iter().map(|x| (x[0].as_u64().unwrap() as u16, x[1].as_str().unwrap().into())).collect() };
+        assert_eq!(m.duplicates.iter().map(|d| (d.number, d.here.clone())).collect::<Vec<_>>(), dups(&c["duplicates"]), "{what}");
+        let renamed: Vec<(String, String)> = c["renamed"].as_array().unwrap().iter().map(|r| (r["from"].as_str().unwrap().into(), r["to"].as_str().unwrap().into())).collect();
+        assert_eq!(m.renamed.iter().map(|r| (r.1.clone(), r.2.clone())).collect::<Vec<_>>(), renamed, "{what}");
+        let added = ["channels", "zones", "contacts", "rxLists", "dtmfContacts", "systems"].map(|k| c["added"][k].as_u64().unwrap() as usize);
+        assert_eq!((m.added, m.grown.iter().map(|g| g.1).sum::<usize>()), (added, c["grown"].as_u64().unwrap() as usize), "{what}");
+        assert_eq!(m.mapped, ["contacts", "rxLists", "dtmfContacts", "systems"].map(|k| c["mapped"][k].as_u64().unwrap() as usize), "{what}");
+        assert_eq!(ours, web, "{what}");
+        if c["full"] == false {
+            let img = cp.encode(&base);
+            let h = img.bytes().iter().fold(0x811C_9DC5u32, |h, x| (h ^ u32::from(*x)).wrapping_mul(0x0100_0193));
+            assert_eq!(u64::from(h), c["sum"].as_u64().unwrap(), "{what}: the image");
+        }
+        n += 1;
+    }
+    assert!(n > 100);
+    eprintln!("{n} merges as in the web editor");
+}
+
 /// The checksum the scripts make of an image or a file.
 fn sum(b: &[u8]) -> u32 {
     b.as_chunks().0.iter().fold(0u32, |h, w| h.wrapping_mul(31).wrapping_add(u32::from_le_bytes(*w)))

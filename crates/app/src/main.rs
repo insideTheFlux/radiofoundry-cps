@@ -17,6 +17,7 @@ mod files;
 mod general;
 mod iddbtab;
 mod lists;
+mod merging;
 mod notice;
 mod outcome;
 mod report;
@@ -109,6 +110,8 @@ struct App {
     notice: Option<(String, notice::Told)>,
     /// What the open codeplug and one in a file have different.
     compared: Option<comparing::Compared>,
+    /// A codeplug about to be merged into the open one.
+    merging: Option<merging::Merging>,
     /// Asking whether to throw away unsaved edits for a new codeplug.
     /// What was asked for that would replace unsaved edits, while the person is asked about it.
     confirm_replace: Option<Replace>,
@@ -162,6 +165,7 @@ enum Choose {
     ExportChirp,
     ExportSheet,
     Compare,
+    Merge,
 }
 
 impl App {
@@ -209,6 +213,7 @@ impl App {
             show_problems: true,
             notice: None,
             compared: None,
+            merging: None,
             confirm_replace: None,
             drafts: None,
             found: Vec::new(),
@@ -547,6 +552,16 @@ impl App {
             Choose::ImportStockTyt => self.run_import("Import stock TYT-family codeplug", "stock TYT-family import", |cp| {
                 exchange::import_stock_tyt_file(cp, &first)
             }),
+            Choose::Merge => {
+                let Some(doc) = &self.doc else { return };
+                match exchange::codeplug_in(&first) {
+                    Ok(theirs) => {
+                        let name = first.file_name().unwrap_or(first.as_os_str()).to_string_lossy().into_owned();
+                        self.merging = Some(merging::Merging::new(&doc.cp, theirs, name));
+                    }
+                    Err(e) => self.notice = Some(("Nothing to merge".into(), e.lines().map(String::from).collect::<Vec<_>>().into())),
+                }
+            }
             Choose::Compare => {
                 let Some(doc) = &self.doc else { return };
                 match exchange::open_file(&first) {
@@ -1027,6 +1042,15 @@ impl App {
             {
                 self.pick(Choose::Compare, |d| d.add_filter("Codeplug or radio backup", &["bin", "zip", "g77"]).pick_file().into_iter().collect());
             }
+            if ui
+                .add_enabled(self.doc.is_some(), egui::Button::new("Merge…"))
+                .on_hover_text("Adds the channels, zones, contacts and systems of another codeplug to this one. You see what comes first.")
+                .clicked()
+            {
+                self.pick(Choose::Merge, |d| {
+                    d.add_filter("Codeplug, radio backup, qdmr or CHIRP file", &["bin", "zip", "g77", "yaml", "yml", "csv", "img"]).pick_file().into_iter().collect()
+                });
+            }
             ui.separator();
             if ui
                 .add_enabled(!busy, egui::Button::new("Satellites…"))
@@ -1148,6 +1172,18 @@ impl App {
         }
         if let Some(d) = &self.doc {
             widgets::publish_offered(ui.ctx(), &d.cp, d.radio_features.as_deref());
+        }
+        if let (Some(m), Some(doc)) = (&mut self.merging, &mut self.doc) {
+            match m.show(ui.ctx(), &doc.cp) {
+                Some(merging::Done::Merge(cp, said)) => {
+                    let before = std::mem::replace(&mut doc.cp, *cp);
+                    doc.note(before, None);
+                    self.status = said;
+                    self.merging = None;
+                }
+                Some(merging::Done::Cancel) => self.merging = None,
+                None => {}
+            }
         }
         if self.compared.as_mut().is_some_and(|c| c.show(ui.ctx())) {
             self.compared = None;

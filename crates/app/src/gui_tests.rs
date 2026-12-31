@@ -3108,3 +3108,69 @@ fn compare_shows_what_differs_and_changes_nothing() {
     h.get_by_label("Nothing to compare with");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Merge shows what would come, adds it on its button, and Undo takes all of it back.
+#[test]
+fn merge_shows_what_comes_adds_it_and_can_be_undone() {
+    use rfcps_core::records::{Channel, Zone};
+    let dir = std::env::temp_dir().join(format!("rfcps-merge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = harness_on_general();
+    {
+        let cp = &mut h.state_mut().doc.as_mut().unwrap().cp;
+        cp.channels = vec![Channel::new(1, 146_520_000, 146_520_000)];
+        cp.channels[0].name = "Calling".into();
+        cp.general.radio_name = "N0CALL".into();
+    }
+    let before = h.state().doc.as_ref().unwrap().cp.clone();
+    let mut theirs = rfcps_core::Codeplug::decode(&rfcps_core::Image::blank());
+    theirs.channels = vec![Channel::new(1, 146_520_000, 146_520_000), Channel::new(2, 147_000_000, 147_600_000), Channel::new(3, 147_300_000, 147_900_000)];
+    for (c, n) in theirs.channels.iter_mut().zip(["Same one", "Calling", "Club"]) {
+        c.name = n.into();
+    }
+    theirs.zones.push(Zone { slot: 0, name: "Hamfest".into(), channels: vec![1, 2, 3], last: 0 });
+    theirs.general.radio_name = "N1CALL".into();
+    let p = dir.join("club.bin");
+    std::fs::write(&p, theirs.encode(&rfcps_core::Image::blank()).bytes()).unwrap();
+    let cp = |h: &H| h.state().doc.as_ref().unwrap().cp.clone();
+
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    h.get_by_label("Merge a codeplug into this one");
+    h.get_by_label("2\nChannels");
+    h.get_by_label("The channel Calling becomes Calling 2.");
+    click(&mut h, "Cancel");
+    assert_eq!(cp(&h).channels.len(), 1);
+
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    click(&mut h, "Merge");
+    let after = cp(&h);
+    assert_eq!((after.channels.len(), after.zones[0].channels.clone(), after.general.radio_name.as_str()), (3, vec![1, 2, 3], "N0CALL"));
+    assert_eq!(h.state().status, "Merged club.bin: 2 channels, 1 zone added.");
+    click(&mut h, "Undo");
+    assert_eq!((cp(&h).channels, cp(&h).zones.len()), (before.channels.clone(), before.zones.len()));
+
+    // the duplicate, when it is asked for
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    click(&mut h, "Same one  (yours: Calling)");
+    h.get_by_label("3\nChannels");
+    click(&mut h, "Merge");
+    assert_eq!(cp(&h).channels.len(), 4);
+    click(&mut h, "Undo");
+    // merged without it, a second time there is nothing left to add
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    click(&mut h, "Merge");
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    h.get_by_label("Everything in it is here already, or can't be used.");
+    click(&mut h, "Cancel");
+
+    std::fs::write(&p, "hello").unwrap();
+    h.state_mut().chosen(Choose::Merge, vec![p]);
+    h.run();
+    h.get_by_label("Nothing to merge");
+    let _ = std::fs::remove_dir_all(&dir);
+}

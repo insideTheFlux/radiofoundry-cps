@@ -370,6 +370,17 @@ pub fn export_csv_zip(cp: &Codeplug, path: &Path) -> Result<Told, String> {
     Ok(Told { notes: csv_lacks(cp), ..vec![format!("Wrote {} CSV files to {}:", names.len(), path.display()), format!("  {}", names.join(", "))].into() })
 }
 
+/// The codeplug in a file to merge: one that opens, a qdmr codeplug, or a CHIRP list. A qdmr file can hold only a part of one.
+pub fn codeplug_in(path: &Path) -> Result<Codeplug, String> {
+    let ext = path.extension().map_or_else(String::new, |e| e.to_string_lossy().to_ascii_lowercase());
+    let mut cp = Codeplug::decode(&rfcps_core::Image::blank());
+    match ext.as_str() {
+        "yaml" | "yml" => import_qdmr_file(&mut cp, path).map(|_| cp),
+        "csv" | "img" => import_chirp_file(&mut cp, path).map(|_| cp),
+        _ => open_file(path).map(|f| Codeplug::decode(&f.image)),
+    }
+}
+
 /// Writes the sheet to print: an HTML page for the browser.
 pub fn export_sheet(cp: &Codeplug, date: &str, path: &Path) -> Result<Told, String> {
     crate::files::save(path, rfcps_core::sheet::html(cp, date).as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
