@@ -157,6 +157,7 @@ enum Choose {
     ExportCsvZip,
     ExportCsvTable(rfcps_core::csv::TableKind),
     ExportChirp,
+    ExportSheet,
 }
 
 impl App {
@@ -541,6 +542,15 @@ impl App {
             Choose::ImportStockTyt => self.run_import("Import stock TYT-family codeplug", "stock TYT-family import", |cp| {
                 exchange::import_stock_tyt_file(cp, &first)
             }),
+            Choose::ExportSheet => {
+                let Some(doc) = &self.doc else { return };
+                let s = worker::stamp();
+                let r = exchange::export_sheet(&doc.cp, &format!("{}-{}-{}", &s[..4], &s[4..6], &s[6..8]), &first);
+                if r.is_ok() && !cfg!(test) {
+                    report::open_page(&first.to_string_lossy());
+                }
+                self.finish_export("Sheet to print", r);
+            }
             Choose::ExportQdmr | Choose::ExportCsv | Choose::ExportCsvZip | Choose::ExportCsvTable(_) | Choose::ExportChirp => {
                 let Some(doc) = &self.doc else { return };
                 let (title, r) = match what {
@@ -756,6 +766,14 @@ impl App {
         });
     }
 
+    fn export_sheet_dialog(&mut self) {
+        if self.doc.is_none() {
+            return;
+        }
+        let name = self.dated_name("-sheet.html");
+        self.pick(Choose::ExportSheet, move |d| d.add_filter("Web page", &["html"]).set_file_name(name).save_file().into_iter().collect());
+    }
+
     fn finish_export(&mut self, title: &str, r: Result<notice::Told, String>) {
         match r {
             Ok(told) => {
@@ -955,6 +973,10 @@ impl App {
                     if ui.button("CHIRP CSV…").clicked() {
                         ui.close();
                         self.export_chirp_dialog();
+                    }
+                    if ui.button("Sheet to print…").on_hover_text("The zones and their channels on a page for your browser").clicked() {
+                        ui.close();
+                        self.export_sheet_dialog();
                     }
                     let errors = problems::error_count(&self.problems) > 0;
                     let r = ui

@@ -444,8 +444,8 @@ fn whole(said: &str, text: &str) -> String {
     format!("{said}\n\n```text\n{}\n```\n", text.trim_end())
 }
 
-/// Opens a web page in the person's browser.
-fn open_page(url: &str) {
+/// Opens a web page, or a page in a file, in the person's browser.
+pub fn open_page(url: &str) {
     use std::process::{Command, Stdio};
     let mut c = if cfg!(windows) {
         let mut c = Command::new("rundll32");

@@ -3064,3 +3064,11 @@ fn an_import_with_nothing_open_makes_a_codeplug_any_radio_can_be_sent() {
     // not measured against the blank image it started from, which no radio holds
     assert!(app.doc.as_ref().unwrap().from_file);
 }
+
+/// The menu offers the sheet to print once a codeplug is open.
+#[test]
+fn the_export_menu_offers_a_sheet_to_print() {
+    let mut h = harness_on_general();
+    click(&mut h, "Export");
+    h.get_by_label("Sheet to print…");
+}

@@ -30,6 +30,7 @@ pub mod radioid;
 pub mod regions;
 pub mod records;
 pub mod satellites;
+pub mod sheet;
 pub mod stock_dm32;
 pub mod stock_tyt;
 pub mod systems;

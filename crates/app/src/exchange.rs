@@ -370,6 +370,17 @@ pub fn export_csv_zip(cp: &Codeplug, path: &Path) -> Result<Told, String> {
     Ok(Told { notes: csv_lacks(cp), ..vec![format!("Wrote {} CSV files to {}:", names.len(), path.display()), format!("  {}", names.join(", "))].into() })
 }
 
+/// Writes the sheet to print: an HTML page for the browser.
+pub fn export_sheet(cp: &Codeplug, date: &str, path: &Path) -> Result<Told, String> {
+    crate::files::save(path, rfcps_core::sheet::html(cp, date).as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    Ok(vec![
+        format!("Wrote the sheet to {}.", path.display()),
+        "It opens in your browser. Print it there, or save it as a PDF.".into(),
+        "It has no encryption keys and no DMR ID.".into(),
+    ]
+    .into())
+}
+
 pub fn export_chirp_file(cp: &Codeplug, path: &Path) -> Result<Told, String> {
     let (text, dmr) = chirp::export_chirp(cp);
     crate::files::save(path, text.as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
