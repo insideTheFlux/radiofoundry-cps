@@ -372,7 +372,8 @@ impl Note {
             Note::Shortened => "name(s) were too long and were shortened.",
             Note::TooManyChannels => "channel(s) did not fit and were left out.",
             Note::BadFrequency => "channel(s) had no usable frequency and were left out.",
-            Note::ScanLists => "channel(s) were in a scan list. Scan lists are not imported.",
+            // noted once, however many there are
+            Note::ScanLists => return "Some channels were in a scan list. Scan lists are not imported.".into(),
             Note::TooManyRxLists => "RX group list(s) did not fit and were left out.",
             Note::TooManyContacts => "contact(s) did not fit and were left out.",
             Note::ListCut => "RX group list(s) had more than 32 members and were cut.",

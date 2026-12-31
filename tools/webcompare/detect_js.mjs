@@ -105,19 +105,20 @@ bases.dm32 = new Uint8Array(0xC9000).fill(0xFF);
 		bases.dm32.set(bcd, r + 0x14);
 	}
 }
-// One whose tables run over several blocks: 200 channels, 250 contacts, 40 zones, with gaps, its blocks in any order
+// Ones whose tables run over several blocks, with gaps, the blocks in any order: 200 channels, 250 contacts and 40 zones, and more
+// than RadioFoundry holds (1024 channels, 1024 contacts, 68 zones)
 const BIG = [];
-bases.dm32big = new Uint8Array(0xC9000).fill(0xFF);
-{
-	const b = bases.dm32big, slots = Array.from({ length: 60 }, (_, i) => i).sort(() => rnd(3) - 1), at = {};
+for (const [name, nChannels, nContacts, nZones] of [["dm32big", 200, 250, 40], ["dm32full", 1500, 1500, 200]]) {
+	const b = bases[name] = new Uint8Array(0xC9000).fill(0xFF), slots = Array.from({ length: 60 }, (_, i) => i).sort(() => rnd(3) - 1), at = {};
 	const page = (id) => { const a = 0x1000 + slots.pop() * 0x1000; b[a + 0xFFF] = id; at[id] = a; BIG.push(a); return a; };
 	const text = (a, s, n = 16) => { b.fill(0, a, a + n); b.set(Buffer.from(s).subarray(0, n), a); };
 	const rec = (first, head, size, i) => { const n0 = Math.floor((0xFFF - head) / size), n = Math.floor(0xFFF / size); return i < n0 ? at[first] + head + i * size : at[first + 1 + Math.floor((i - n0) / n)] + ((i - n0) % n) * size; };
-	for (const id of [0x04, 0x0F, 0x12, 0x13, 0x14, 0x42, 0x44, 0x45, 0x5C, 0x5D, 0x67]) page(id);
-	b.set([200, 0], at[0x12]); b[at[0x5C]] = 40; b[at[0x67]] = 1;
+	const blocks = (first, n) => Array.from({ length: n }, (_, i) => first + i);
+	for (const id of [0x04, 0x0F, 0x42, 0x67, ...blocks(0x12, Math.ceil((nChannels + 1) / 85)), ...blocks(0x44, Math.ceil(nContacts / 170)), ...blocks(0x5C, Math.ceil(nZones / 28))]) page(id);
+	b.set([nChannels & 0xFF, nChannels >> 8], at[0x12]); b[at[0x5C]] = nZones; b[at[0x67]] = 1;
 	text(at[0x04] + 1, "Hello", 14); text(at[0x04] + 0x0F, "World", 14);
 	b.set([0x23, 0x01, 0x98], at[0x67] + 0x10); text(at[0x67] + 0x13, "N0CALL", 13);
-	for (let i = 0; i < 200; i++) {
+	for (let i = 0; i < nChannels; i++) {
 		if (i % 37 === 36) continue;
 		const a = rec(0x12, 0x10, 0x30, i), f = 44000000 + i * 1250, bcd = (v) => String(v).padStart(8, "0").match(/../g).reverse().map((x) => parseInt(x, 16)), dmr = i % 3 !== 0;
 		b.fill(0, a, a + 0x30);
@@ -125,10 +126,10 @@ bases.dm32big = new Uint8Array(0xC9000).fill(0xFF);
 		b.set(bcd(f), a + 0x10); b.set(bcd(f + 500000), a + 0x14);
 		b[a + 0x18] = (dmr ? 0x10 : 0) | (rnd(3) << 1); b[a + 0x19] = rnd(256); b[a + 0x1D] = rnd(32); b[a + 0x1F] = rnd(5);
 		b.set(pick([[0xFF, 0xFF], [0x35, 0x10], [0x23, 0x80], [0x99, 0x80]]), a + 0x21); b.set(pick([[0xFF, 0xFF], [0x00, 0x10]]), a + 0x23);
-		const c = pick([0, 1 + rnd(250), 1 + rnd(4095)]);
+		const c = pick([0, 1 + rnd(nContacts), 1 + rnd(4095)]);
 		b.set([1 | ((c >> 8) << 4), c & 0xFF], at[0x42] + 2 * i);
 	}
-	for (let i = 0; i < 250; i++) {
+	for (let i = 0; i < nContacts; i++) {
 		if (i % 29 === 28) continue;
 		const a = rec(0x44, 0, 0x18, i), id = 3000 + rnd(400);
 		text(a + 2, `TG ${id} ${i}`); b.set([id & 0xFF, id >> 8, 0, pick([3, 4, 4, 4, 9])], a + 0x13);
@@ -138,10 +139,10 @@ bases.dm32big = new Uint8Array(0xC9000).fill(0xFF);
 		text(a + 1, `List ${i + 1}`, 11);
 		for (let k = 0; k < 8; k++) { const id = 3000 + rnd(500); b.set([id & 0xFF, id >> 8, 0], a + 0x0C + 3 * k); }
 	}
-	for (let i = 0; i < 40; i++) {
+	for (let i = 0; i < nZones; i++) {
 		const a = rec(0x5C, 0x10, 0x91, i), n = 1 + rnd(12);
 		text(a, `Zone ${i + 1}`); b[a + 0x10] = n;
-		for (let k = 0; k < n; k++) b.set([1 + rnd(205), 0], a + 0x11 + 2 * k);
+		for (let k = 0; k < n; k++) { const c = 1 + rnd(nChannels + 5); b.set([c & 0xFF, c >> 8], a + 0x11 + 2 * k); }
 	}
 }
 // Files that hold no codeplug
@@ -202,7 +203,7 @@ function named(b) {
 		}
 		return true;
 	};
-	const fill = (a, used, len = 16) => { if (used && text(a, len)) c.set([0x58, ...Array(len - 1).fill(0)], a); };
+	const fill = (a, used, len = 16) => { if (used && a + len <= c.length && text(a, len)) c.set([0x58, ...Array(len - 1).fill(0)], a); };
 	const written = (a, len) => !is(a, len, [0xFF]);
 	const bit = (a, k) => c[a + (k >> 3)] & (1 << (k & 7));
 	fill(Q.GENERAL, true, 8);
