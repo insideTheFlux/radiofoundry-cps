@@ -6,6 +6,7 @@
 mod bulkui;
 mod channels;
 mod cli;
+mod comparing;
 mod contacts;
 mod doc;
 mod download;
@@ -106,6 +107,8 @@ struct App {
     doc_serial: u64,
     show_problems: bool,
     notice: Option<(String, notice::Told)>,
+    /// What the open codeplug and one in a file have different.
+    compared: Option<comparing::Compared>,
     /// Asking whether to throw away unsaved edits for a new codeplug.
     /// What was asked for that would replace unsaved edits, while the person is asked about it.
     confirm_replace: Option<Replace>,
@@ -158,6 +161,7 @@ enum Choose {
     ExportCsvTable(rfcps_core::csv::TableKind),
     ExportChirp,
     ExportSheet,
+    Compare,
 }
 
 impl App {
@@ -204,6 +208,7 @@ impl App {
             doc_serial: 0,
             show_problems: true,
             notice: None,
+            compared: None,
             confirm_replace: None,
             drafts: None,
             found: Vec::new(),
@@ -542,6 +547,16 @@ impl App {
             Choose::ImportStockTyt => self.run_import("Import stock TYT-family codeplug", "stock TYT-family import", |cp| {
                 exchange::import_stock_tyt_file(cp, &first)
             }),
+            Choose::Compare => {
+                let Some(doc) = &self.doc else { return };
+                match exchange::open_file(&first) {
+                    Ok(f) => {
+                        let name = first.file_name().unwrap_or(first.as_os_str()).to_string_lossy().into_owned();
+                        self.compared = Some(comparing::Compared::new(&doc.cp, &rfcps_core::Codeplug::decode(&f.image), name));
+                    }
+                    Err(e) => self.notice = Some(("Nothing to compare with".into(), e.lines().map(String::from).collect::<Vec<_>>().into())),
+                }
+            }
             Choose::ExportSheet => {
                 let Some(doc) = &self.doc else { return };
                 let s = worker::stamp();
@@ -1006,6 +1021,14 @@ impl App {
             }
             ui.separator();
             if ui
+                .add_enabled(self.doc.is_some(), egui::Button::new("Compare…"))
+                .on_hover_text("What differs between this codeplug and one in a file, such as a backup. Nothing is changed.")
+                .clicked()
+            {
+                self.pick(Choose::Compare, |d| d.add_filter("Codeplug or radio backup", &["bin", "zip", "g77"]).pick_file().into_iter().collect());
+            }
+            ui.separator();
+            if ui
                 .add_enabled(!busy, egui::Button::new("Satellites…"))
                 .on_hover_text("Send orbit data to a radio that tracks satellites. The codeplug is not touched.")
                 .clicked()
@@ -1125,6 +1148,9 @@ impl App {
         }
         if let Some(d) = &self.doc {
             widgets::publish_offered(ui.ctx(), &d.cp, d.radio_features.as_deref());
+        }
+        if self.compared.as_mut().is_some_and(|c| c.show(ui.ctx())) {
+            self.compared = None;
         }
         if self.notice.as_ref().is_some_and(|(title, told)| notice::show(ui.ctx(), title, told)) {
             self.notice = None;

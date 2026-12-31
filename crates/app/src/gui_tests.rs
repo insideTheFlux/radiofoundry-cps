@@ -3072,3 +3072,39 @@ fn the_export_menu_offers_a_sheet_to_print() {
     click(&mut h, "Export");
     h.get_by_label("Sheet to print…");
 }
+
+/// Compare says what differs from a file, by name, and changes nothing.
+#[test]
+fn compare_shows_what_differs_and_changes_nothing() {
+    let dir = std::env::temp_dir().join(format!("rfcps-compare-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = harness_on_general();
+    let mut old = h.state().doc.as_ref().unwrap().cp.clone();
+    let before = old.clone();
+    old.general.radio_name = "OLDNAME".into();
+    old.contacts.push(rfcps_core::records::Contact { number: 900, name: "Gone".into(), id: 77, call_type: rfcps_core::records::CallType::Group, timeslot: 0 });
+    let p = dir.join("old.bin");
+    std::fs::write(&p, old.encode(&rfcps_core::Image::blank()).bytes()).unwrap();
+    h.state_mut().chosen(Choose::Compare, vec![p.clone()]);
+    h.run();
+    h.get_by_label("Compared with a file");
+    h.get_by_label("in the file: OLDNAME");
+    h.get_by_label("only in the file");
+    click(&mut h, "Copy as text");
+    h.get_by_label("Copied");
+    click(&mut h, "OK");
+    assert!(h.query_by_label("Compared with a file").is_none());
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.contacts.len(), before.contacts.len());
+    assert!(!h.state().doc.as_ref().unwrap().can_undo());
+    // the same codeplug, and a file that is none
+    std::fs::write(&p, before.encode(&rfcps_core::Image::blank()).bytes()).unwrap();
+    h.state_mut().chosen(Choose::Compare, vec![p.clone()]);
+    h.run();
+    h.get_by_label("The two codeplugs hold the same.");
+    click(&mut h, "OK");
+    std::fs::write(&p, "hello").unwrap();
+    h.state_mut().chosen(Choose::Compare, vec![p]);
+    h.run();
+    h.get_by_label("Nothing to compare with");
+    let _ = std::fs::remove_dir_all(&dir);
+}
