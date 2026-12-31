@@ -11,6 +11,7 @@ use crate::radio::{LinkError, Radio, Result};
 use rfcps_core::iddb;
 use rfcps_core::image::{Image, BLOCK, REGIONS, SETTINGS_AREA};
 use rfcps_core::kv;
+use rfcps_core::records::{aprs_for_older, APRS_BASE, APRS_SIZE, MAX_APRS};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -95,7 +96,8 @@ fn same_but_vfo(a: &[u8], b: &[u8], base: usize) -> bool {
 impl<P: Read + Write> Radio<P> {
     /// CRC-32 and blank flag of each block, asking for runs of consecutive blocks together.
     fn sums_of(&mut self, addrs: &[usize]) -> Result<HashMap<usize, (u32, bool)>> {
-        let per = usize::from(self.checked_info()?.sums_per_request.max(1));
+        // the mask of blank blocks has 16 bits, whatever the radio says it takes
+        let per = usize::from(self.checked_info()?.sums_per_request.clamp(1, 16));
         let mut out = HashMap::new();
         let mut i = 0;
         while i < addrs.len() {
@@ -201,13 +203,30 @@ impl<P: Read + Write> Radio<P> {
         Ok(bad)
     }
 
+    /// `image` with its APRS records in a form this radio's firmware reads: before RadioFoundry's APRS_CPS it reads no
+    /// frequency from one in the OpenGD77 CPS's form (open-firmware-cps.md 7.3.8). What was read from the radio stays as it is.
+    fn with_its_aprs(&mut self, image: &Image) -> Result<Image> {
+        if aprs_for_older(image, &Image::blank()).bytes() == image.bytes() || self.features()?.iter().any(|f| f == "APRS_CPS") {
+            return Ok(image.clone());
+        }
+        let mut have = Image::blank();
+        let addrs = blocks_of(&[(APRS_BASE, APRS_BASE + MAX_APRS * APRS_SIZE)]);
+        let sums = self.sums_of(&addrs)?;
+        for a in addrs {
+            let held = self.block_bytes(a, sums[&a].1)?;
+            have.bytes_mut()[a..a + BLOCK].copy_from_slice(&held);
+        }
+        Ok(aprs_for_older(image, &have))
+    }
+
     /// `image` with the settings area as the radio should end up holding it (codeplug-settings.md 6, 7): the radio's
     /// own when the edit didn't change the area or the codeplug has none, or when the radio's is of a newer version;
-    /// otherwise the radio's with only the keys the edit changed. `base` is the image the edits started from.
+    /// otherwise the radio's with only the keys the edit changed. `base` is the image the edits started from. Its APRS
+    /// records are in a form the radio reads (`with_its_aprs`).
     pub fn image_for_write(&mut self, base: &Image, image: &Image) -> Result<Image> {
         let (_, blank) = self.sums_of(&[AREA_BLOCK])?[&AREA_BLOCK];
         let radio = self.block_bytes(AREA_BLOCK, blank)?;
-        let mut out = image.clone();
+        let mut out = self.with_its_aprs(image)?;
         kv::area_for_write(out.bytes_mut(), &radio, base.view(AREA_BLOCK, BLOCK))
             .map_err(LinkError::Settings)?;
         Ok(out)
@@ -223,6 +242,7 @@ impl<P: Read + Write> Radio<P> {
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<WriteReport> {
         let info = self.writable_info()?;
+        let base = &self.with_its_aprs(base)?; // what an earlier write put there
         let changed = self.verify_with(base, false)?;
         if !changed.is_empty() {
             return Err(LinkError::RadioChanged(changed.len()));
@@ -272,7 +292,8 @@ impl<P: Read + Write> Radio<P> {
     /// Whether the radio still holds the codeplug it was read with (`image`), but for the VFO it is on and its own settings:
     /// that it is the same radio, not another on the cable.
     pub fn holds(&mut self, image: &Image) -> Result<bool> {
-        Ok(self.verify_with(image, false)?.is_empty())
+        let image = self.with_its_aprs(image)?;
+        Ok(self.verify_with(&image, false)?.is_empty())
     }
 
     /// An image with only the header block of the radio's ID database; `None` without a database this editor can read, or

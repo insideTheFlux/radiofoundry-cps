@@ -419,6 +419,7 @@ fn a_file_is_recognized_as_in_the_web_editor() {
                 by_names += 1;
             }
             Ok(Opened::Codeplug { image, .. }) => assert_eq!(("image", u64::from(sum(image.bytes()))), (kind, at), "{what}"),
+            Ok(Opened::G77(..)) => panic!("a .g77 file: {what}"),
             Ok(Opened::Converted(image, ..)) => assert_eq!(("converted", u64::from(sum(image.bytes()))), (kind, at), "{what}"),
             Err(Refused::Firmware) => assert_eq!(kind, "firmware_not_codeplug", "{what}"),
             Err(Refused::TytRdt) => assert_eq!((kind, layout), ("foreign", "tyt-uv380-rdt"), "{what}"),
@@ -434,6 +435,130 @@ fn a_file_is_recognized_as_in_the_web_editor() {
 
 fn unhex(h: &str) -> Vec<u8> {
     (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
+}
+
+/// Made-up codeplug files of the OpenGD77 CPS, some with wrong values: each opens or is refused, for the same reason and with
+/// the same notes, as in the web editor, and becomes the same image (`g77_js.mjs`; `RFCPS_G77_DIR`).
+#[test]
+fn g77_files_convert_as_in_the_web_editor() {
+    use rfcps_core::detect::{self, Opened, Refused};
+    use rfcps_core::g77::{self, Note};
+    let Ok(dir) = std::env::var("RFCPS_G77_DIR") else {
+        eprintln!("RFCPS_G77_DIR not set: skipped");
+        return;
+    };
+    let code = |n: Note| match n {
+        Note::NameChars => "name_chars",
+        Note::ContactId => "contact_id",
+        Note::PathChars => "path_chars",
+        Note::AprsComment => "aprs_comment",
+        Note::AprsMasking => "aprs_masking",
+        Note::ChannelType => "channel_type",
+        Note::BadFrequency => "bad_frequency",
+        Note::BadTone => "bad_tone",
+        Note::ChannelContact => "channel_contact",
+        Note::RadioId => "radio_id_type",
+        Note::TotOff => "tot_off",
+    };
+    let (mut open, mut refused, mut seen) = (0, 0, std::collections::HashSet::new());
+    for (i, line) in std::fs::read_to_string(format!("{dir}/cases.jsonl")).unwrap().lines().enumerate() {
+        let c: serde_json::Value = serde_json::from_str(line).unwrap();
+        let b = patched(vec![0xFF; g77::SIZE], &c["writes"]);
+        let mut cp = Codeplug::decode(&Image::blank());
+        match g77::import(&mut cp, &b) {
+            Err(e) => {
+                assert_eq!(e.0, c["error"].as_str().unwrap(), "file {i}");
+                assert!(cp.channels.is_empty() && cp.contacts.is_empty(), "file {i}: nothing changes");
+                assert!(matches!(detect::open(&b), Err(Refused::Unknown)), "file {i}");
+                refused += 1;
+            }
+            Ok(r) => {
+                assert_eq!(c["error"], "", "file {i}");
+                let n = |k: &str| c["counts"][k].as_u64().unwrap() as usize;
+                assert_eq!((r.channels, r.contacts, r.rx_lists, r.zones), (n("channels"), n("contacts"), n("rxLists"), n("zones")), "file {i}");
+                let web: Vec<(&str, usize)> =
+                    c["notes"].as_array().unwrap().iter().map(|x| (x["code"].as_str().unwrap(), x["n"].as_u64().unwrap() as usize)).collect();
+                let ours: Vec<(&str, usize)> = r.notes.iter().map(|(x, k)| (code(*x), *k)).collect();
+                assert_eq!(ours, web, "file {i}");
+                seen.extend(web.iter().map(|x| x.0.to_string()));
+                let image = cp.encode(&Image::blank());
+                let h = image.bytes().iter().fold(0x811C_9DC5u32, |h, x| (h ^ u32::from(*x)).wrapping_mul(0x0100_0193));
+                assert_eq!(u64::from(h), c["sum"].as_u64().unwrap(), "file {i}: the image");
+                let Ok(Opened::G77(by_size, _)) = detect::open(&b) else { panic!("file {i}: not recognized") };
+                assert!(by_size.bytes() == image.bytes(), "file {i}");
+                open += 1;
+            }
+        }
+    }
+    assert!(open > 2000 && refused > 500 && seen.len() == Note::ALL.len(), "{open} open, {refused} refused, {seen:?}");
+    eprintln!("{open} .g77 files converted and {refused} refused as in the web editor");
+}
+
+/// Pairs of codeplugs merged: the same image, names, duplicates and notes as in the web editor (`merge_js.mjs`; `RFCPS_MERGE_DIR`).
+#[test]
+fn a_merge_gives_what_the_web_editor_makes() {
+    use rfcps_core::merge::{merge, Note, Options};
+    let cases = std::env::var("RFCPS_MERGE_DIR").ok().and_then(|d| Some((std::fs::read_to_string(format!("{d}/cases.jsonl")).ok()?, d)));
+    let Some((cases, dir)) = cases else {
+        eprintln!("RFCPS_MERGE_DIR not set, or a RadioFoundry without a merge: skipped");
+        return;
+    };
+    let code = |n: Note| match n {
+        Note::EntriesFull => "entries_full",
+        Note::SystemUnknown => "system_unknown",
+        Note::SystemsFull => "systems_full",
+        Note::AuthKeys => "auth_keys",
+        Note::ContactsFull => "contacts_full",
+        Note::ListsFull => "lists_full",
+        Note::NoSystem => "no_system",
+        Note::ChannelsFull => "channels_full",
+        Note::OwnIds => "own_ids",
+        Note::Aprs => "aprs",
+        Note::NoContact => "no_contact",
+        Note::SystemMissing => "system_missing",
+        Note::NoTalkgroup => "no_talkgroup",
+        Note::Fallback => "fallback",
+        Note::DtmfFull => "dtmf_full",
+        Note::ZonesFull => "zones_full",
+        Note::ZoneEmpty => "zone_empty",
+        Note::ZoneSame => "zone_same",
+    };
+    let image = |name: String| {
+        let mut img = Image::blank();
+        for block in std::fs::read(format!("{dir}/{name}")).unwrap().chunks(4098) {
+            let at = (usize::from(block[0]) | usize::from(block[1]) << 8) * 4096;
+            img.bytes_mut()[at..at + 4096].copy_from_slice(&block[2..]);
+        }
+        img
+    };
+    let mut n = 0;
+    for line in cases.lines() {
+        let c: serde_json::Value = serde_json::from_str(line).unwrap();
+        let what = format!("pair {} {}", c["pair"], c["unused"]);
+        let base = image(format!("{}-mine.bin", c["pair"]));
+        let mine = Codeplug::decode(&base);
+        let theirs = Codeplug::decode(&image(format!("{}-theirs.bin", c["pair"])));
+        let include = c["include"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as u16).collect();
+        let (cp, m) = merge(&mine, &theirs, &Options { zone_name: c["zoneName"].as_str().unwrap(), include: &include, unused: c["unused"] == true });
+        let web: Vec<(&str, usize)> = c["notes"].as_array().unwrap().iter().map(|x| (x["code"].as_str().unwrap(), x["n"].as_u64().unwrap() as usize)).filter(|x| x.0 != "area_full").collect();
+        let ours: Vec<(&str, usize)> = m.notes.iter().map(|(x, k)| (code(*x), *k)).collect();
+        let dups = |v: &serde_json::Value| -> Vec<(u16, String)> { v.as_array().unwrap().iter().map(|x| (x[0].as_u64().unwrap() as u16, x[1].as_str().unwrap().into())).collect() };
+        assert_eq!(m.duplicates.iter().map(|d| (d.number, d.here.clone())).collect::<Vec<_>>(), dups(&c["duplicates"]), "{what}");
+        let renamed: Vec<(String, String)> = c["renamed"].as_array().unwrap().iter().map(|r| (r["from"].as_str().unwrap().into(), r["to"].as_str().unwrap().into())).collect();
+        assert_eq!(m.renamed.iter().map(|r| (r.1.clone(), r.2.clone())).collect::<Vec<_>>(), renamed, "{what}");
+        let added = ["channels", "zones", "contacts", "rxLists", "dtmfContacts", "systems"].map(|k| c["added"][k].as_u64().unwrap() as usize);
+        assert_eq!((m.added, m.grown.iter().map(|g| g.1).sum::<usize>()), (added, c["grown"].as_u64().unwrap() as usize), "{what}");
+        assert_eq!(m.mapped, ["contacts", "rxLists", "dtmfContacts", "systems"].map(|k| c["mapped"][k].as_u64().unwrap() as usize), "{what}");
+        assert_eq!(ours, web, "{what}");
+        if c["full"] == false {
+            let img = cp.encode(&base);
+            let h = img.bytes().iter().fold(0x811C_9DC5u32, |h, x| (h ^ u32::from(*x)).wrapping_mul(0x0100_0193));
+            assert_eq!(u64::from(h), c["sum"].as_u64().unwrap(), "{what}: the image");
+        }
+        n += 1;
+    }
+    assert!(n > 100);
+    eprintln!("{n} merges as in the web editor");
 }
 
 /// The checksum the scripts make of an image or a file.
@@ -494,6 +619,7 @@ fn a_memory_or_a_backup_opens_as_in_the_web_editor() {
         let w = if matches!(got, Ok(Opened::Codeplug { .. })) && !c["named"].is_null() { &c["named"] } else { &c };
         let (kind, want) = (w["kind"].as_str().unwrap(), w["sum"].as_u64().unwrap() as u32);
         match got {
+            Ok(Opened::G77(..)) => panic!("a .g77 file"),
             Ok(Opened::Codeplug { image, ids_left_out }) => {
                 assert_eq!(("image", sum(image.bytes()), ids_left_out), (kind, want, c["cut"].as_bool().unwrap()), "{what}");
             }

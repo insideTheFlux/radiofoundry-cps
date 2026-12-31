@@ -10,7 +10,7 @@ use crate::fields::{
     coord_bytes, fit_freq, get_bcd_id, get_coord, get_freq, get_name, get_tone, put16, put_bcd_id, put_freq,
     put_name, put_tone, u16le,
 };
-use crate::image::{EE, FL};
+use crate::image::{Image, EE, FL};
 
 pub const MAX_CHANNELS: usize = 1024;
 pub const MAX_ZONES: usize = 68;
@@ -668,6 +668,21 @@ impl Aprs {
     }
 }
 
+/// Symbol table bytes 0 and 1 of a record in the OpenGD77 CPS's form.
+const APRS_TABLES: [char; 2] = ['/', '\\'];
+
+/// The symbol table byte tells a record's form (open-firmware-cps.md 7.3.8). 0 or 1: the OpenGD77 CPS's, with the symbol a
+/// number, the position low byte first and the frequency binary. A character: RadioFoundry's earlier one, with the symbol a
+/// character, the position high byte first and the frequency BCD.
+fn cps_form(r: &[u8]) -> bool {
+    usize::from(r[0x1D]) < APRS_TABLES.len()
+}
+
+fn swap_position(r: &mut [u8]) {
+    r[0x09..0x0C].reverse();
+    r[0x0C..0x0F].reverse();
+}
+
 fn get_path(r: &[u8], off: usize) -> String {
     let call = get_name(r, off, 6);
     let call = call.trim_end_matches(' ');
@@ -687,7 +702,7 @@ fn put_path(r: &mut [u8], off: usize, text: &str) {
     let mut parts = up.split('-');
     let call = parts.next().unwrap_or("");
     let ssid = parts.next().map_or(0, |s| s.trim().parse::<u32>().unwrap_or(0));
-    r[off..off + 6].fill(0x20);
+    r[off..off + 6].fill(0);
     for (i, ch) in call.chars().take(6).enumerate() {
         r[off + i] = (u32::from(ch) & 0x7F) as u8;
     }
@@ -703,18 +718,22 @@ pub fn decode_aprs(number: u8, r: &[u8]) -> Option<Aprs> {
     let flags = r[0x3D];
     // The older layout (0x4152) has the ambiguity field one bit lower.
     let amb = if magic == APRS_MAGIC { flags >> 5 } else { (flags >> 4) & 7 };
+    let cps = cps_form(r);
+    let coord = |at: usize| if cps { get_coord(r[at + 2], r[at + 1], r[at]) } else { get_coord(r[at], r[at + 1], r[at + 2]) };
+    let freq = u32::from_le_bytes([r[0x37], r[0x38], r[0x39], r[0x3A]]);
     Some(Aprs {
         number,
         name: get_name(r, 0, 8),
         ssid: if r[0x08] <= 15 { r[0x08] } else { 0 },
-        lat: get_coord(r[0x09], r[0x0A], r[0x0B]),
-        lon: get_coord(r[0x0C], r[0x0D], r[0x0E]),
+        lat: coord(0x09),
+        lon: coord(0x0C),
         path1: get_path(r, 0x0F),
         path2: get_path(r, 0x16),
-        sym_table: char::from(r[0x1D]),
-        sym_code: char::from(r[0x1E]),
+        sym_table: if cps { APRS_TABLES[usize::from(r[0x1D])] } else { char::from(r[0x1D]) },
+        sym_code: char::from(if cps { r[0x1E].wrapping_add(0x21) } else { r[0x1E] }),
         comment: get_name(r, 0x1F, 23),
-        tx_hz: get_freq(r, 0x37).unwrap_or(0),
+        // above the CPS's maximum it is BCD, which earlier versions put in its record
+        tx_hz: if cps && freq <= 99_999_999 { u64::from(freq) * 10 } else { get_freq(r, 0x37).unwrap_or(0) },
         baud300: flags & 0x01 != 0,
         use_fixed: flags & 0x02 != 0,
         qsy: flags & 0x04 != 0,
@@ -725,14 +744,22 @@ pub fn decode_aprs(number: u8, r: &[u8]) -> Option<Aprs> {
 
 /// Writes a configuration over the record: only the fields that changed are rewritten (the position, the paths and
 /// the comment), the bytes no field covers stay, and an older record is upgraded to the current layout, as the
-/// firmware does.
+/// firmware does. The record is written in the OpenGD77 CPS's form, but for an overlay symbol, which that form can't hold.
 pub fn encode_aprs(a: &Aprs, r: &mut [u8]) {
+    put_aprs(a, r, false);
+}
+
+/// `earlier`: in RadioFoundry's earlier form, which holds every value the CPS's does.
+fn put_aprs(a: &Aprs, r: &mut [u8], earlier: bool) {
     let was = decode_aprs(a.number, r);
     if was.is_none() {
         r.fill(0);
     }
     put_name(r, 0, 8, &a.name);
     r[0x08] = a.ssid & 0x0F;
+    if cps_form(r) {
+        swap_position(r); // high byte first here, put in the record's form below
+    }
     if was.as_ref().is_none_or(|w| w.lat != a.lat || w.lon != a.lon) {
         r[0x09..0x0C].copy_from_slice(&coord_bytes(a.lat));
         r[0x0C..0x0F].copy_from_slice(&coord_bytes(a.lon));
@@ -743,12 +770,25 @@ pub fn encode_aprs(a: &Aprs, r: &mut [u8]) {
     if was.as_ref().is_none_or(|w| w.path2 != a.path2) {
         put_path(r, 0x16, &a.path2);
     }
-    r[0x1D] = (u32::from(a.sym_table) & 0xFF) as u8;
-    r[0x1E] = (u32::from(a.sym_code) & 0xFF) as u8;
+    // Earlier versions padded the callsigns with spaces, which the OpenGD77 CPS shows.
+    for at in [0x0F, 0x16] {
+        for b in r[at..at + 6].iter_mut().rev().take_while(|b| **b == 0x20) {
+            *b = 0;
+        }
+    }
+    let table = if earlier { None } else { APRS_TABLES.iter().position(|t| *t == a.sym_table) };
+    r[0x1D] = table.map_or((u32::from(a.sym_table) & 0xFF) as u8, |t| t as u8);
+    let cps = cps_form(r);
+    r[0x1E] = ((u32::from(a.sym_code) & 0xFF) as u8).wrapping_sub(if cps { 0x21 } else { 0 });
+    if cps {
+        swap_position(r);
+    }
     if was.as_ref().is_none_or(|w| w.comment != a.comment) {
         put_name(r, 0x1F, 24, &a.comment);
     }
-    if a.tx_hz != 0 {
+    if cps {
+        r[0x37..0x3B].copy_from_slice(&(((a.tx_hz + 5) / 10) as u32).to_le_bytes());
+    } else if a.tx_hz != 0 {
         put_freq(r, 0x37, a.tx_hz);
     } else {
         r[0x37..0x3B].fill(0);
@@ -759,6 +799,23 @@ pub fn encode_aprs(a: &Aprs, r: &mut [u8]) {
         | (u8::from(a.silent) << 3)
         | ((a.ambiguity & 7) << 5);
     put16(r, 0x3E, APRS_MAGIC);
+}
+
+/// `want` for a radio whose firmware reads only the earlier form (its features lack APRS_CPS): the records in the OpenGD77
+/// CPS's form are put in the earlier one. One the radio (`have`) holds in the CPS's form with the same frequency bytes
+/// stays: that firmware reads its other fields, and in the earlier form the frequency would suddenly count.
+pub fn aprs_for_older(want: &Image, have: &Image) -> Image {
+    let mut out = want.clone();
+    for n in 0..MAX_APRS {
+        let at = APRS_BASE + n * APRS_SIZE;
+        let (r, h) = (&want.bytes()[at..at + APRS_SIZE], &have.bytes()[at..at + APRS_SIZE]);
+        let Some(a) = decode_aprs(n as u8 + 1, r).filter(|_| cps_form(r)) else { continue };
+        if cps_form(h) && decode_aprs(1, h).is_some() && r[0x37..0x3B] == h[0x37..0x3B] {
+            continue;
+        }
+        put_aprs(&a, &mut out.bytes_mut()[at..at + APRS_SIZE], true);
+    }
+    out
 }
 
 /// Two configurations hold the same settings (locations to 0.00005 degree, as the web editor compares them).
@@ -857,6 +914,120 @@ mod aprs_dtmf_tests {
         // Not an APRS record: another magic, or an empty first byte.
         r[0x3E] = 0;
         assert_eq!(decode_aprs(3, &r), None);
+    }
+
+    /// A record as bytes (open-firmware-cps.md 7.3.8, the cases of RadioFoundry's site/tests/codeplug.test.mjs).
+    #[derive(Clone, Copy)]
+    struct Form {
+        pos: [u8; 6],
+        sym: [u8; 2],
+        freq: [u8; 4],
+        pad: u8,
+    }
+    const CPS: Form = Form { pos: [0xD3, 0x82, 0x19, 0xB9, 0x08, 0xCD], sym: [1, 29], freq: [0x58, 0x52, 0xDC, 0], pad: 0 };
+    const OLD: Form = Form { pos: [0x19, 0x82, 0xD3, 0xCD, 0x08, 0xB9], sym: [0x5C, 0x3E], freq: [0, 0x90, 0x43, 0x14], pad: 0x20 };
+
+    fn bytes(f: Form) -> Vec<u8> {
+        let mut r = b"Car\xFF\xFF\xFF\xFF\xFF\x09".to_vec();
+        r.extend(f.pos);
+        for (call, ssid) in [(b"WIDE1", 1), (b"WIDE2", 2)] {
+            r.extend(call);
+            r.extend([f.pad, ssid]);
+        }
+        r.extend(f.sym);
+        r.extend(b"Mobile");
+        r.extend([0xFF; 18]);
+        r.extend(f.freq);
+        r.extend([0x11, 0x22, 0x62, 0x53, 0x41]);
+        assert_eq!(r.len(), APRS_SIZE);
+        r
+    }
+
+    fn edit(f: Form, change: impl Fn(&mut Aprs)) -> Vec<u8> {
+        let mut r = bytes(f);
+        let mut a = decode_aprs(1, &r).unwrap();
+        change(&mut a);
+        encode_aprs(&a, &mut r);
+        r
+    }
+
+    #[test]
+    fn a_record_reads_the_same_in_both_forms() {
+        for f in [CPS, OLD] {
+            let a = decode_aprs(1, &bytes(f)).unwrap();
+            assert_eq!((a.lat, a.lon, a.sym_table, a.sym_code), (51.0723, -154.2233, '\\', '>'));
+            assert_eq!((a.tx_hz, a.use_fixed, a.ambiguity), (144_390_000, true, 3));
+            assert_eq!((a.path1.as_str(), a.path2.as_str(), a.comment.as_str()), ("WIDE1-1", "WIDE2-2", "Mobile"));
+        }
+        let hz = |freq, f: Form| decode_aprs(1, &bytes(Form { freq, ..f })).unwrap().tx_hz;
+        assert_eq!(hz([0x31, 0x23, 0x90, 0x02], CPS), 430_006_250);
+        assert_eq!(hz([0xFF, 0xE0, 0xF5, 0x05], CPS), 999_999_990);
+        // Above it: BCD that an earlier version put into the CPS's record.
+        assert_eq!(hz([0x00, 0xE1, 0xF5, 0x05], CPS), 0);
+        assert_eq!(hz([0x00, 0x00, 0x00, 0x06], CPS), 60_000_000);
+        assert_eq!(hz([0xFF; 4], CPS), 0);
+        assert_eq!(hz([0x00, 0x00, 0x96, 0x02], OLD), 29_600_000);
+    }
+
+    #[test]
+    fn an_edited_record_is_written_in_the_cps_form() {
+        for f in [CPS, OLD] {
+            let mut want = bytes(CPS);
+            want[0x08] = 5;
+            assert_eq!(edit(f, |a| a.ssid = 5), want, "nothing else changes: the frequency and the position stay");
+            assert_eq!(edit(f, |a| a.tx_hz = 432_500_000), bytes(Form { freq: [0x50, 0xF1, 0x93, 0x02], ..CPS }));
+            assert_eq!(edit(f, |a| a.tx_hz = 0), bytes(Form { freq: [0; 4], ..CPS }));
+            assert_eq!(
+                edit(f, |a| (a.lat, a.lon) = (-1.5, 2.0001)),
+                bytes(Form { pos: [0x88, 0x93, 0x80, 0x01, 0x00, 0x01], ..CPS })
+            );
+            assert_eq!(edit(f, |a| (a.sym_table, a.sym_code) = ('/', '[')), bytes(Form { sym: [0, 58], ..CPS }));
+        }
+        // A position no decimal value gives back keeps its bits, in the other order.
+        let r = edit(Form { pos: [0x19, 0xFF, 0xFE, 0x80, 0, 0], ..OLD }, |a| a.comment = "Mobil".into());
+        assert_eq!(r[0x09..0x0F], [0xFE, 0xFF, 0x19, 0, 0, 0x80]);
+        // A path taken out is 0x00, not spaces.
+        let mut want = bytes(CPS);
+        want[0x16..0x1D].fill(0);
+        assert_eq!(edit(OLD, |a| a.path2.clear()), want);
+        // A new record.
+        let mut r = vec![0xFF; APRS_SIZE];
+        encode_aprs(&decode_aprs(1, &bytes(OLD)).unwrap(), &mut r);
+        let mut want = bytes(CPS);
+        want[0x3B..0x3D].fill(0);
+        assert_eq!(r, want);
+    }
+
+    #[test]
+    fn an_overlay_symbol_keeps_the_earlier_form() {
+        let overlay = Form { sym: [0x33, 0x23], ..OLD };
+        let want = bytes(Form { freq: [0, 0, 0x25, 0x43], pad: 0, ..overlay });
+        assert_eq!(edit(overlay, |a| a.tx_hz = 432_500_000), want);
+        assert_eq!(edit(CPS, |a| (a.sym_table, a.sym_code) = ('3', '#')), bytes(Form { pad: 0, ..overlay }));
+        let mut r = want;
+        let mut a = decode_aprs(1, &r).unwrap();
+        (a.sym_table, a.sym_code) = ('\\', '>');
+        encode_aprs(&a, &mut r);
+        assert_eq!(r, bytes(Form { freq: [0x50, 0xF1, 0x93, 0x02], ..CPS }), "taken off again");
+    }
+
+    #[test]
+    fn older_firmware_gets_the_earlier_form() {
+        let image = |f: Option<Form>| {
+            let mut i = Image::blank();
+            if let Some(f) = f {
+                i.bytes_mut()[APRS_BASE..APRS_BASE + APRS_SIZE].copy_from_slice(&bytes(f));
+            }
+            i
+        };
+        let sent = |want, have| aprs_for_older(&image(Some(want)), &image(have)).bytes()[APRS_BASE..APRS_BASE + APRS_SIZE].to_vec();
+        let old = bytes(Form { pad: 0, ..OLD });
+        assert_eq!(sent(CPS, None), old);
+        assert_eq!(sent(CPS, Some(OLD)), old);
+        assert_eq!(sent(OLD, None), bytes(OLD), "one in the earlier form goes as it is");
+        // The radio holds it in the CPS's form with the same frequency: it stays so.
+        assert_eq!(sent(CPS, Some(CPS)), bytes(CPS));
+        assert_eq!(sent(CPS, Some(Form { freq: [0; 4], ..CPS })), old);
     }
 
     #[test]

@@ -126,7 +126,7 @@ pub fn show(ctx: &egui::Context, title: &str, told: &Told) -> bool {
 }
 
 /// The numbers side by side, each over what it counts, in the places of four.
-fn counts(ui: &mut Ui, counts: &[(usize, &str)]) {
+pub fn counts(ui: &mut Ui, counts: &[(usize, &str)]) {
     let p = theme::palette(ui);
     ui.columns(counts.len().max(4), |columns| {
         for (ui, (n, what)) in columns.iter_mut().zip(counts) {

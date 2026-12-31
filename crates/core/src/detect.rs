@@ -327,6 +327,8 @@ pub enum Opened {
     Codeplug { image: Image, ids_left_out: bool },
     /// A stock codeplug, converted: the image, the layout it had, and what came along or didn't.
     Converted(Image, Layout, Report),
+    /// A codeplug of the OpenGD77 CPS (.g77), converted.
+    G77(Image, crate::g77::Report),
 }
 
 /// Why a file wasn't opened.
@@ -345,6 +347,12 @@ pub enum Refused {
 pub fn open(bytes: &[u8]) -> Result<Opened, Refused> {
     if bytes.starts_with(FIRMWARE_FILE) {
         return Err(Refused::Firmware);
+    }
+    if bytes.len() == crate::g77::SIZE {
+        let blank = Image::blank();
+        let mut cp = Codeplug::decode(&blank);
+        let report = crate::g77::import(&mut cp, bytes).map_err(|_| Refused::Unknown)?;
+        return Ok(Opened::G77(cp.encode(&blank), report));
     }
     if bytes.len() >= MIN_FILE {
         let at = locate(bytes, &places(""));
@@ -465,6 +473,7 @@ mod tests {
 
     fn image(o: Result<Opened, Refused>) -> Image {
         match o {
+            Ok(Opened::G77(..)) => panic!("converted from a .g77 file"),
             Ok(Opened::Codeplug { image, .. }) => image,
             Ok(Opened::Converted(_, from, _)) => panic!("converted from {from:?}"),
             Err(e) => panic!("refused: {e:?}"),
@@ -546,6 +555,7 @@ mod tests {
     #[test]
     fn a_stock_codeplug_is_converted() {
         let from = |b: &[u8]| match open(b) {
+            Ok(Opened::G77(..)) => panic!("converted from a .g77 file"),
             Ok(Opened::Converted(image, from, report)) => (from, report.channels, Codeplug::decode(&image).channels.len()),
             Ok(Opened::Codeplug { .. }) => panic!("opened as it is"),
             Err(e) => panic!("refused: {e:?}"),
@@ -763,6 +773,7 @@ mod tests {
         let d = both(&codeplug(&OURS));
         assert_eq!((names(open(&d)), names(open_backup(&d, "dm32", true, true))), (OURS.map(String::from).to_vec(), OURS.map(String::from).to_vec()));
         let from = |o: Result<Opened, Refused>| match o {
+            Ok(Opened::G77(..)) => panic!("converted from a .g77 file"),
             Ok(Opened::Converted(_, from, r)) => Ok((from, r.channels)),
             Ok(Opened::Codeplug { .. }) => panic!("opened as it is"),
             Err(e) => Err(e),

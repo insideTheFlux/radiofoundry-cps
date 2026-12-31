@@ -667,7 +667,7 @@ fn detail(ui: &mut Ui, cp: &mut Codeplug, selected: &mut Option<u16>, choices: &
                             ui.selectable_value(&mut c.squelch, n, n.to_string());
                         }
                     });
-                cb.response.labelled_by(l.id);
+                cb.response.labelled_by(l.id).on_hover_text("The radio has levels 1 to 9 and uses about half of this number: 10 here is 5 on the radio.");
                 ui.end_row();
                 let l = ui.label("VOX Allowed");
                 ui.add_enabled(!rx_only, egui::Checkbox::new(&mut c.vox, "")).labelled_by(l.id);

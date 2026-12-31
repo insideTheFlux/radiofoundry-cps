@@ -6,6 +6,7 @@
 mod bulkui;
 mod channels;
 mod cli;
+mod comparing;
 mod contacts;
 mod doc;
 mod download;
@@ -16,6 +17,7 @@ mod files;
 mod general;
 mod iddbtab;
 mod lists;
+mod merging;
 mod notice;
 mod outcome;
 mod report;
@@ -40,7 +42,6 @@ use eframe::egui;
 use rfcps_core::detect;
 use rfcps_core::freqs;
 use rfcps_core::kv::{self, Secrets};
-use rfcps_core::modes;
 use rfcps_core::problems::{self, Level, Problem, Table};
 use rfcps_core::Image;
 use rfcps_link::PortInfo;
@@ -107,6 +108,10 @@ struct App {
     doc_serial: u64,
     show_problems: bool,
     notice: Option<(String, notice::Told)>,
+    /// What the open codeplug and one in a file have different.
+    compared: Option<comparing::Compared>,
+    /// A codeplug about to be merged into the open one.
+    merging: Option<merging::Merging>,
     /// Asking whether to throw away unsaved edits for a new codeplug.
     /// What was asked for that would replace unsaved edits, while the person is asked about it.
     confirm_replace: Option<Replace>,
@@ -158,6 +163,9 @@ enum Choose {
     ExportCsvZip,
     ExportCsvTable(rfcps_core::csv::TableKind),
     ExportChirp,
+    ExportSheet,
+    Compare,
+    Merge,
 }
 
 impl App {
@@ -204,6 +212,8 @@ impl App {
             doc_serial: 0,
             show_problems: true,
             notice: None,
+            compared: None,
+            merging: None,
             confirm_replace: None,
             drafts: None,
             found: Vec::new(),
@@ -542,6 +552,35 @@ impl App {
             Choose::ImportStockTyt => self.run_import("Import stock TYT-family codeplug", "stock TYT-family import", |cp| {
                 exchange::import_stock_tyt_file(cp, &first)
             }),
+            Choose::Merge => {
+                let Some(doc) = &self.doc else { return };
+                match exchange::codeplug_in(&first) {
+                    Ok(theirs) => {
+                        let name = first.file_name().unwrap_or(first.as_os_str()).to_string_lossy().into_owned();
+                        self.merging = Some(merging::Merging::new(&doc.cp, theirs, name));
+                    }
+                    Err(e) => self.notice = Some(("Nothing to merge".into(), e.lines().map(String::from).collect::<Vec<_>>().into())),
+                }
+            }
+            Choose::Compare => {
+                let Some(doc) = &self.doc else { return };
+                match exchange::open_file(&first) {
+                    Ok(f) => {
+                        let name = first.file_name().unwrap_or(first.as_os_str()).to_string_lossy().into_owned();
+                        self.compared = Some(comparing::Compared::new(&doc.cp, &rfcps_core::Codeplug::decode(&f.image), name));
+                    }
+                    Err(e) => self.notice = Some(("Nothing to compare with".into(), e.lines().map(String::from).collect::<Vec<_>>().into())),
+                }
+            }
+            Choose::ExportSheet => {
+                let Some(doc) = &self.doc else { return };
+                let s = worker::stamp();
+                let r = exchange::export_sheet(&doc.cp, &format!("{}-{}-{}", &s[..4], &s[4..6], &s[6..8]), &first);
+                if r.is_ok() && !cfg!(test) {
+                    report::open_page(&first.to_string_lossy());
+                }
+                self.finish_export("Sheet to print", r);
+            }
             Choose::ExportQdmr | Choose::ExportCsv | Choose::ExportCsvZip | Choose::ExportCsvTable(_) | Choose::ExportChirp => {
                 let Some(doc) = &self.doc else { return };
                 let (title, r) = match what {
@@ -557,7 +596,7 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        self.pick(Choose::Open, |d| d.add_filter("Codeplug image or radio backup", &["bin", "zip"]).pick_file().into_iter().collect());
+        self.pick(Choose::Open, |d| d.add_filter("Codeplug or radio backup", &["bin", "zip", "g77"]).pick_file().into_iter().collect());
     }
 
     /// Opens a codeplug file. One that isn't a codeplug leaves everything as it was.
@@ -626,6 +665,10 @@ impl App {
                     }
                     self.status = format!("Saved {}{without}.", path.display());
                     let mut told = d.left_out();
+                    // the bar at the bottom names the file that holds the whole codeplug now
+                    if told.is_empty() && (include_keys || !matches!(secrets, Secrets::Keys(_))) {
+                        d.source = path.display().to_string();
+                    }
                     if !told.is_empty() {
                         self.status = format!("Saved {} without some of your changes.", path.display());
                         told.push("The codeplug still counts as unsaved.".into());
@@ -755,6 +798,14 @@ impl App {
         self.pick(Choose::ExportChirp, move |d| {
             d.add_filter("CHIRP CSV", &["csv"]).set_file_name(name).save_file().into_iter().collect()
         });
+    }
+
+    fn export_sheet_dialog(&mut self) {
+        if self.doc.is_none() {
+            return;
+        }
+        let name = self.dated_name("-sheet.html");
+        self.pick(Choose::ExportSheet, move |d| d.add_filter("Web page", &["html"]).set_file_name(name).save_file().into_iter().collect());
     }
 
     fn finish_export(&mut self, title: &str, r: Result<notice::Told, String>) {
@@ -957,6 +1008,10 @@ impl App {
                         ui.close();
                         self.export_chirp_dialog();
                     }
+                    if ui.button("Sheet to print…").on_hover_text("The zones and their channels on a page for your browser").clicked() {
+                        ui.close();
+                        self.export_sheet_dialog();
+                    }
                     let errors = problems::error_count(&self.problems) > 0;
                     let r = ui
                         .add_enabled(!errors, egui::Button::new("For USB network (codeplug.bin)…"))
@@ -982,6 +1037,23 @@ impl App {
                 if let Some(d) = &mut self.doc {
                     d.redo();
                 }
+            }
+            ui.separator();
+            if ui
+                .add_enabled(self.doc.is_some(), egui::Button::new("Compare…"))
+                .on_hover_text("What differs between this codeplug and one in a file, such as a backup. Nothing is changed.")
+                .clicked()
+            {
+                self.pick(Choose::Compare, |d| d.add_filter("Codeplug or radio backup", &["bin", "zip", "g77"]).pick_file().into_iter().collect());
+            }
+            if ui
+                .add_enabled(self.doc.is_some(), egui::Button::new("Merge…"))
+                .on_hover_text("Adds the channels, zones, contacts and systems of another codeplug to this one. You see what comes first.")
+                .clicked()
+            {
+                self.pick(Choose::Merge, |d| {
+                    d.add_filter("Codeplug, radio backup, qdmr or CHIRP file", &["bin", "zip", "g77", "yaml", "yml", "csv", "img"]).pick_file().into_iter().collect()
+                });
             }
             ui.separator();
             if ui
@@ -1104,6 +1176,21 @@ impl App {
         }
         if let Some(d) = &self.doc {
             widgets::publish_offered(ui.ctx(), &d.cp, d.radio_features.as_deref());
+        }
+        if let (Some(m), Some(doc)) = (&mut self.merging, &mut self.doc) {
+            match m.show(ui.ctx(), &doc.cp) {
+                Some(merging::Done::Merge(cp, said)) => {
+                    let before = std::mem::replace(&mut doc.cp, *cp);
+                    doc.note(before, None);
+                    self.status = said;
+                    self.merging = None;
+                }
+                Some(merging::Done::Cancel) => self.merging = None,
+                None => {}
+            }
+        }
+        if self.compared.as_mut().is_some_and(|c| c.show(ui.ctx())) {
+            self.compared = None;
         }
         if self.notice.as_ref().is_some_and(|(title, told)| notice::show(ui.ctx(), title, told)) {
             self.notice = None;
@@ -1437,12 +1524,6 @@ impl App {
                 return;
             }
             let Some(doc) = &mut self.doc else { return };
-            // like the web editor: no Systems tab for a radio that runs no trunked or conventional-system mode, unless
-            // the codeplug has a system
-            let show_systems = !modes::offered_types(&doc.cp, doc.radio_features.as_deref()).is_empty() || !doc.cp.systems.is_empty();
-            if !show_systems && self.tab == Tab::Systems {
-                self.tab = Tab::Channels;
-            }
             ui.horizontal(|ui| {
                 let cp = &doc.cp;
                 ui.selectable_value(
@@ -1472,13 +1553,7 @@ impl App {
                     format!("DTMF  {}", cp.dtmf_contacts.len()),
                 );
                 ui.selectable_value(&mut self.tab, Tab::Aprs, format!("APRS  {}", cp.aprs.len()));
-                if show_systems {
-                    ui.selectable_value(
-                        &mut self.tab,
-                        Tab::Systems,
-                        format!("Systems  {}", cp.systems.len()),
-                    );
-                }
+                ui.selectable_value(&mut self.tab, Tab::Systems, format!("Systems  {}", cp.systems.len()));
                 ui.selectable_value(&mut self.tab, Tab::General, "General");
             });
             ui.separator();

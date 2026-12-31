@@ -999,7 +999,7 @@ fn pick(h: &mut H, combo: &str, entry: &str) {
 #[test]
 fn the_general_tab_offers_the_keyed_settings() {
     let h = harness_on_general();
-    for l in ["ARS server ID", "IP gateway ID"] {
+    for l in ["ARS server ID", "IP gateway ID", "APRS destination (DMR)"] {
         h.get_by_role_and_label(Role::TextInput, l);
     }
     for l in ["Call end tone", "Transmit time-out warning", "Low battery tone", "Transmit denied tone"] {
@@ -1020,6 +1020,12 @@ fn typing_an_id_sets_the_key_and_clearing_it_removes_it() {
     // A value no DMR ID can be is not applied.
     type_into(&mut h, "IP gateway ID", "99999999");
     assert_eq!(h.state().doc.as_ref().unwrap().cp.general.keys.ip_gateway, None);
+    // 0 turns those off, but is no destination.
+    let dst = |h: &Harness<App>| h.state().doc.as_ref().unwrap().cp.general.keys.aprs_dmr_dst;
+    type_into(&mut h, "APRS destination (DMR)", "0");
+    assert_eq!(dst(&h), None);
+    type_into(&mut h, "APRS destination (DMR)", "5057");
+    assert_eq!(dst(&h), Some(5057));
 }
 
 #[test]
@@ -1666,7 +1672,11 @@ fn no_key_gets_into_a_saved_file_unasked() {
         app.save_to(&to, keys);
         let file = std::fs::read(&to).unwrap();
         assert_eq!(Codeplug::decode(&Image::from_bytes(&file)).channels[0].name, "Edited");
-        (file.windows(KEY.len()).any(|w| w == KEY), app.status.clone(), !app.doc.as_mut().unwrap().unsaved())
+        // the bar names the new file, unless that one lacks something
+        let d = app.doc.as_mut().unwrap();
+        let saved = !d.unsaved();
+        assert_eq!(d.source, if saved { &to } else { &from }.display().to_string());
+        (file.windows(KEY.len()).any(|w| w == KEY), app.status.clone(), saved)
     };
     // an earlier key behind the entries: nothing is asked, and it is gone
     let mut old = with(std::slice::from_ref(&plain));
@@ -2165,7 +2175,10 @@ fn the_recommended_ham_systems_are_added_from_a_site_s_control_channel() {
     let mut h = harness_on_systems(|_| {});
     click(&mut h, "Recommended ham Tier III system…");
     type_into(&mut h, "Control channel RX (MHz)", "438.1");
-    retype(&mut h, "Site number (0 to 1022)", "17");
+    // The site number has no default: the site's operator gives it.
+    click(&mut h, "Add system");
+    assert!(doc_systems(&h).is_empty());
+    type_into(&mut h, "Site number (0 to 1022)", "17");
     click(&mut h, "Add system");
     let s = &doc_systems(&h)[0];
     assert_eq!((s.type_id, s.name.as_str(), s.tx), (sys::SYSTEM_T3, "Ham Tier III", true));
@@ -2911,10 +2924,15 @@ fn harness_from_radio(features: &str, tweak: impl FnOnce(&mut Codeplug)) -> H {
 }
 
 #[test]
-fn a_radio_without_the_trunked_modes_has_no_systems_tab_and_offers_only_what_it_runs() {
-    // FM, DMR and conventional P25 only: no Systems tab, and P25 is the only extra mode
+fn a_radio_without_the_trunked_modes_says_so_on_the_systems_tab_and_offers_only_what_it_runs() {
+    // FM, DMR and conventional P25 only: no system can be added, and P25 is the only extra mode
     let mut h = harness_from_radio("FM,DMR,P25,CPS_FAST", |_| {});
-    assert!(h.query_by_label_contains("Systems").is_none());
+    h.get_by_label_contains("Systems").click();
+    h.run();
+    h.get_by_label_contains("runs no mode that uses systems");
+    assert!(h.query_by_label_contains("Add ").is_none() && h.query_by_label_contains("Recommended ham").is_none());
+    h.get_by_label_contains("Channels").click();
+    h.run();
     h.get_by_role_and_label(Role::ComboBox, "Mode").click();
     h.step();
     h.run();
@@ -3049,4 +3067,123 @@ fn an_import_with_nothing_open_makes_a_codeplug_any_radio_can_be_sent() {
     });
     // not measured against the blank image it started from, which no radio holds
     assert!(app.doc.as_ref().unwrap().from_file);
+}
+
+/// The menu offers the sheet to print once a codeplug is open.
+#[test]
+fn the_export_menu_offers_a_sheet_to_print() {
+    let mut h = harness_on_general();
+    click(&mut h, "Export");
+    h.get_by_label("Sheet to print…");
+}
+
+/// Compare says what differs from a file, by name, and changes nothing.
+#[test]
+fn compare_shows_what_differs_and_changes_nothing() {
+    let dir = std::env::temp_dir().join(format!("rfcps-compare-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = harness_on_general();
+    let mut old = h.state().doc.as_ref().unwrap().cp.clone();
+    let before = old.clone();
+    old.general.radio_name = "OLDNAME".into();
+    old.contacts.push(rfcps_core::records::Contact { number: 900, name: "Gone".into(), id: 77, call_type: rfcps_core::records::CallType::Group, timeslot: 0 });
+    let p = dir.join("old.bin");
+    std::fs::write(&p, old.encode(&rfcps_core::Image::blank()).bytes()).unwrap();
+    h.state_mut().chosen(Choose::Compare, vec![p.clone()]);
+    h.run();
+    h.get_by_label("Compared with a file");
+    h.get_by_label("in the file: OLDNAME");
+    h.get_by_label("only in the file");
+    click(&mut h, "Copy as text");
+    h.get_by_label("Copied");
+    click(&mut h, "OK");
+    assert!(h.query_by_label("Compared with a file").is_none());
+    assert_eq!(h.state().doc.as_ref().unwrap().cp.contacts.len(), before.contacts.len());
+    assert!(!h.state().doc.as_ref().unwrap().can_undo());
+    // the same codeplug, and a file that is none
+    std::fs::write(&p, before.encode(&rfcps_core::Image::blank()).bytes()).unwrap();
+    h.state_mut().chosen(Choose::Compare, vec![p.clone()]);
+    h.run();
+    h.get_by_label("The two codeplugs hold the same.");
+    click(&mut h, "OK");
+    std::fs::write(&p, "hello").unwrap();
+    h.state_mut().chosen(Choose::Compare, vec![p]);
+    h.run();
+    h.get_by_label("Nothing to compare with");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Merge shows what would come, adds it on its button, and Undo takes all of it back.
+#[test]
+fn merge_shows_what_comes_adds_it_and_can_be_undone() {
+    use rfcps_core::records::{Channel, Zone};
+    let dir = std::env::temp_dir().join(format!("rfcps-merge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = harness_on_general();
+    {
+        let cp = &mut h.state_mut().doc.as_mut().unwrap().cp;
+        cp.channels = vec![Channel::new(1, 146_520_000, 146_520_000)];
+        cp.channels[0].name = "Calling".into();
+        cp.general.radio_name = "N0CALL".into();
+    }
+    let before = h.state().doc.as_ref().unwrap().cp.clone();
+    let mut theirs = rfcps_core::Codeplug::decode(&rfcps_core::Image::blank());
+    theirs.channels = vec![Channel::new(1, 146_520_000, 146_520_000), Channel::new(2, 147_000_000, 147_600_000), Channel::new(3, 147_300_000, 147_900_000)];
+    for (c, n) in theirs.channels.iter_mut().zip(["Same one", "Calling", "Club"]) {
+        c.name = n.into();
+    }
+    theirs.zones.push(Zone { slot: 0, name: "Hamfest".into(), channels: vec![1, 2, 3], last: 0 });
+    theirs.general.radio_name = "N1CALL".into();
+    let p = dir.join("club.bin");
+    std::fs::write(&p, theirs.encode(&rfcps_core::Image::blank()).bytes()).unwrap();
+    let cp = |h: &H| h.state().doc.as_ref().unwrap().cp.clone();
+
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    h.get_by_label("Merge a codeplug into this one");
+    h.get_by_label("2\nChannels");
+    h.get_by_label("The channel Calling becomes Calling 2.");
+    click(&mut h, "Cancel");
+    assert_eq!(cp(&h).channels.len(), 1);
+
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    click(&mut h, "Merge");
+    let after = cp(&h);
+    assert_eq!((after.channels.len(), after.zones[0].channels.clone(), after.general.radio_name.as_str()), (3, vec![1, 2, 3], "N0CALL"));
+    assert_eq!(h.state().status, "Merged club.bin: 2 channels, 1 zone added.");
+    click(&mut h, "Undo");
+    assert_eq!((cp(&h).channels, cp(&h).zones.len()), (before.channels.clone(), before.zones.len()));
+
+    // the duplicate, when it is asked for
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    click(&mut h, "Same one  (yours: Calling)");
+    h.get_by_label("3\nChannels");
+    click(&mut h, "Merge");
+    assert_eq!(cp(&h).channels.len(), 4);
+    click(&mut h, "Undo");
+    // one without a name
+    let mut nameless = theirs.clone();
+    nameless.channels[0].name.clear();
+    std::fs::write(&p, nameless.encode(&rfcps_core::Image::blank()).bytes()).unwrap();
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    h.get_by_label("Channel 1  (yours: Calling)");
+    click(&mut h, "Cancel");
+    std::fs::write(&p, theirs.encode(&rfcps_core::Image::blank()).bytes()).unwrap();
+    // merged without it, a second time there is nothing left to add
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    click(&mut h, "Merge");
+    h.state_mut().chosen(Choose::Merge, vec![p.clone()]);
+    h.run();
+    h.get_by_label("Everything in it is here already, or can't be used.");
+    click(&mut h, "Cancel");
+
+    std::fs::write(&p, "hello").unwrap();
+    h.state_mut().chosen(Choose::Merge, vec![p]);
+    h.run();
+    h.get_by_label("Nothing to merge");
+    let _ = std::fs::remove_dir_all(&dir);
 }

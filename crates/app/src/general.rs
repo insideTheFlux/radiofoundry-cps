@@ -127,7 +127,7 @@ const OUTPUTS: [&str; 5] = [
 ];
 
 /// A field for a key that may be absent. An empty field is an absent key: the radio keeps its own value.
-fn id_field(ui: &mut Ui, label: &str, salt: &str, value: &mut Option<u32>) {
+fn id_field(ui: &mut Ui, label: &str, salt: &str, least: u32, value: &mut Option<u32>) {
     let l = ui.label(label);
     let id = egui::Id::unique(("general_key", salt));
     let shown = value.map_or_else(String::new, |v| v.to_string());
@@ -136,7 +136,7 @@ fn id_field(ui: &mut Ui, label: &str, salt: &str, value: &mut Option<u32>) {
         if t.is_empty() {
             Some(None)
         } else {
-            t.parse::<u32>().ok().filter(|v| *v <= kv::ID_MAX).map(Some)
+            t.parse::<u32>().ok().filter(|v| (least..=kv::ID_MAX).contains(v)).map(Some)
         }
     });
     r.labelled_by(l.id);
@@ -181,11 +181,12 @@ fn keyed(ui: &mut Ui, k: &mut kv::Keys, area_newer: bool) {
         .num_columns(2)
         .spacing([16.0, 9.0])
         .show(ui, |ui| {
-            id_field(ui, "ARS server ID", "ars", &mut k.ars_server);
-            id_field(ui, "IP gateway ID", "gw", &mut k.ip_gateway);
+            id_field(ui, "ARS server ID", "ars", 0, &mut k.ars_server);
+            id_field(ui, "IP gateway ID", "gw", 0, &mut k.ip_gateway);
+            id_field(ui, "APRS destination (DMR)", "aprs", 1, &mut k.aprs_dmr_dst);
         });
     ui.label(
-        RichText::new("A DMR ID. Empty leaves the radio's own setting; 0 turns it off.")
+        RichText::new("A DMR ID. Empty leaves the radio's own setting; 0 turns the first two off.\nThe APRS destination takes the radio's position. BrandMeister: your country code (MCC) and 999, such as 310999.")
             .size(13.0)
             .color(muted),
     );

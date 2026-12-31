@@ -190,7 +190,10 @@ pub fn encode_any(entries: &[Entry], prev: Option<&[u8]>) -> Result<Vec<u8>, &'s
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
+    /// A DMR ID, or 0 for off.
     Id,
+    /// A DMR ID, never 0.
+    Dest,
     Bool,
 }
 
@@ -206,6 +209,7 @@ const CALL_END_TONE: Row = Row { key: 0x0003, kind: Kind::Bool };
 const TOT_WARN_TONE: Row = Row { key: 0x0004, kind: Kind::Bool };
 const BATTERY_TONE: Row = Row { key: 0x0005, kind: Kind::Bool };
 const TX_DENY_TONE: Row = Row { key: 0x0006, kind: Kind::Bool };
+const APRS_DMR_DST: Row = Row { key: 0x0011, kind: Kind::Dest };
 
 /// The signaling tone chain: ten steps, laid out as the spec's 3.3 gives (the first five as the first version's
 /// 17-byte record had them, the other five after).
@@ -279,6 +283,8 @@ pub fn sig_valid(event: usize, rec: &SigRecord) -> bool {
 pub struct Keys {
     pub ars_server: Option<u32>,
     pub ip_gateway: Option<u32>,
+    /// The DMR ID the radio sends its position to over DMR.
+    pub aprs_dmr_dst: Option<u32>,
     pub call_end_tone: Option<bool>,
     pub tot_warn_tone: Option<bool>,
     pub battery_tone: Option<bool>,
@@ -305,14 +311,14 @@ fn get_scalar(entries: &[Entry], row: &Row) -> Option<u32> {
             return None;
         }
     }
-    (n <= u64::from(ID_MAX)).then_some(n as u32)
+    (u64::from(row.kind == Kind::Dest)..=u64::from(ID_MAX)).contains(&n).then_some(n as u32)
 }
 
 /// The value a writer stores for a scalar: a whole value, little endian.
 fn scalar_value(row: &Row, v: u32) -> Vec<u8> {
     match row.kind {
         Kind::Bool => vec![u8::from(v != 0)],
-        Kind::Id => v.to_le_bytes().to_vec(),
+        Kind::Id | Kind::Dest => v.to_le_bytes().to_vec(),
     }
 }
 
@@ -356,6 +362,7 @@ pub fn keys_of(area: &Area) -> Keys {
     Keys {
         ars_server: get_scalar(e, &ARS_SERVER),
         ip_gateway: get_scalar(e, &IP_GATEWAY),
+        aprs_dmr_dst: get_scalar(e, &APRS_DMR_DST),
         call_end_tone: flag(&CALL_END_TONE),
         tot_warn_tone: flag(&TOT_WARN_TONE),
         battery_tone: flag(&BATTERY_TONE),
@@ -374,6 +381,7 @@ pub fn keys_valid(keys: &Keys) -> bool {
     let id = |v: Option<u32>| v.is_none_or(|v| v <= ID_MAX);
     id(keys.ars_server)
         && id(keys.ip_gateway)
+        && keys.aprs_dmr_dst.is_none_or(|v| (1..=ID_MAX).contains(&v))
         && keys.sig.iter().enumerate().all(|(i, r)| r.as_ref().is_none_or(|r| sig_valid(i, r)))
 }
 
@@ -477,13 +485,14 @@ pub fn with_keys(area: &Area, keys: &Keys) -> Vec<Entry> {
     let have = keys_of(area);
     // An invalid area starts a new one: nothing in it could be read.
     let mut entries = dedupe(&area.entries);
-    let scalars: [(&Row, Option<u32>, Option<u32>); 6] = [
+    let scalars: [(&Row, Option<u32>, Option<u32>); 7] = [
         (&ARS_SERVER, have.ars_server, keys.ars_server),
         (&IP_GATEWAY, have.ip_gateway, keys.ip_gateway),
         (&CALL_END_TONE, have.call_end_tone.map(u32::from), keys.call_end_tone.map(u32::from)),
         (&TOT_WARN_TONE, have.tot_warn_tone.map(u32::from), keys.tot_warn_tone.map(u32::from)),
         (&BATTERY_TONE, have.battery_tone.map(u32::from), keys.battery_tone.map(u32::from)),
         (&TX_DENY_TONE, have.tx_deny_tone.map(u32::from), keys.tx_deny_tone.map(u32::from)),
+        (&APRS_DMR_DST, have.aprs_dmr_dst, keys.aprs_dmr_dst),
     ];
     for (row, was, now) in scalars {
         if was == now {
@@ -914,5 +923,22 @@ mod tests {
             // and nothing else of the image changed
             assert_eq!((&file[..KV_ADDR], &file[KV_ADDR + KV_SIZE..]), (&b[..KV_ADDR], &b[KV_ADDR + KV_SIZE..]));
         }
+    }
+
+    /// As RadioFoundry's site/tests/kv.test.mjs: 0 is no destination, and an absent key says nothing.
+    #[test]
+    fn the_aprs_destination_is_an_id_and_never_0() {
+        let mut b = crate::Image::blank().bytes().to_vec();
+        for (id, kept) in [(Some(5057), Some(5057)), (Some(234_999), Some(234_999)), (None, None)] {
+            assert!(put_keys(&mut b, &Keys { aprs_dmr_dst: id, ..Keys::default() }));
+            assert_eq!(decode_keys(&b).aprs_dmr_dst, kept);
+        }
+        assert!(decode_area(&b).entries.is_empty());
+        assert!(!keys_valid(&Keys { aprs_dmr_dst: Some(0), ..Keys::default() }));
+        assert!(keys_valid(&Keys { aprs_dmr_dst: Some(ID_MAX), ..Keys::default() }));
+        // A 0 in the area reads as absent.
+        let zero = set_value(&[], 0x0011, &[0, 0, 0, 0]);
+        assert_eq!(get_scalar(&zero, &APRS_DMR_DST), None);
+        assert_eq!(get_scalar(&set_value(&[], 0x0001, &[0]), &ARS_SERVER), Some(0));
     }
 }

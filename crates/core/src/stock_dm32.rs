@@ -37,8 +37,43 @@ pub(crate) const LIST_MEMBERS: usize = 32;
 const ZONE_CHANNELS: usize = 64;
 const N_IDS: usize = 255;
 const BLOCK_DATA: usize = PAGE - 1;
-/// Channels past the first block's are in a layout not mapped yet: only the first block's are read.
-const CH_PER_BLOCK: usize = (BLOCK_DATA - 0x10) / CH;
+/// A table that runs over more than one block (spec 2.1): the first block, the block after the last, the first block's
+/// header and the record size. A later block has no header, and a block holds as many whole records as fit.
+struct Table {
+    first: u8,
+    end: u8,
+    head: usize,
+    size: usize,
+}
+
+const CHANNELS: Table = Table { first: BLK_CHANNELS, end: BLK_TX_CONTACTS, head: 0x10, size: CH };
+const TX_CONTACTS: Table = Table { first: BLK_TX_CONTACTS, end: BLK_CONTACTS, head: 0, size: 2 };
+const CONTACTS: Table = Table { first: BLK_CONTACTS, end: BLK_ZONES, head: 0, size: CONTACT };
+const ZONES: Table = Table { first: BLK_ZONES, end: 0x65, head: 0x10, size: ZONE };
+
+impl Table {
+    const fn per_first(&self) -> usize {
+        (BLOCK_DATA - self.head) / self.size
+    }
+
+    const fn per_next(&self) -> usize {
+        BLOCK_DATA / self.size
+    }
+
+    /// The records it has room for.
+    const fn capacity(&self) -> usize {
+        self.per_first() + (self.end - self.first - 1) as usize * self.per_next()
+    }
+
+    /// Record `i` (from 0, below the capacity); `blk` gives a block's bytes.
+    fn record<'a>(&self, blk: impl Fn(u8) -> &'a [u8], i: usize) -> &'a [u8] {
+        let (block, at) = match i.checked_sub(self.per_first()) {
+            None => (self.first, self.head + i * self.size),
+            Some(k) => (self.first + 1 + (k / self.per_next()) as u8, k % self.per_next() * self.size),
+        };
+        &blk(block)[at..at + self.size]
+    }
+}
 /// Power by the record's 2-bit field: low, mid, high.
 const POWER: [u8; 3] = [3, 6, 9];
 
@@ -122,12 +157,14 @@ pub struct StockChannel {
     pub rx_list: u8,
     pub rx_tone: Option<String>,
     pub tx_tone: Option<String>,
-    pub contact: u8,
+    pub contact: u16,
 }
 
+/// A channel record, or `None` when it holds no name. A name that starts in another character set (0x80 and up) reads as
+/// empty, with `name_ok` false.
 fn read_channel(r: &[u8]) -> Option<StockChannel> {
     let (name, name_ok) = ascii_name(r, 0, 16);
-    if name.is_empty() {
+    if name.is_empty() && (name_ok || r[0] < 0x80) {
         return None;
     }
     Some(StockChannel {
@@ -179,25 +216,26 @@ pub struct Stock {
     pub radio_name: String,
     pub boot_line1: String,
     pub boot_line2: String,
-    pub channel_count: usize,
     pub channels: Vec<StockChannel>,
     pub contacts: Vec<StockContact>,
     pub rx_lists: Vec<StockList>,
     pub zones: Vec<StockZone>,
 }
 
-/// Good and bad in-use channels of the stock table.
+/// Good and bad in-use channels of the stock table's first block, which is evidence enough. A record with no name is not in
+/// use and is neither: gaps in the table don't count against the codeplug.
 pub fn evidence(bytes: &[u8]) -> (usize, usize) {
     let m = page_map(bytes);
     let Some(ch) = m.as_ref().and_then(|m| m.get(&BLK_CHANNELS)) else {
         return (0, 0);
     };
-    let n = usize::from(u16le(ch, 0)).min(CH_PER_BLOCK);
+    let n = usize::from(u16le(ch, 0)).min(CHANNELS.per_first());
     let (mut good, mut bad) = (0, 0);
-    for i in 0..n {
-        match read_channel(&ch[0x10 + i * CH..0x10 + (i + 1) * CH]) {
-            Some(c) if c.name_ok && c.rx_hz.is_some() && c.tx_hz.is_some() => good += 1,
-            _ => bad += 1,
+    for c in (0..n).filter_map(|i| read_channel(CHANNELS.record(|_| ch, i))) {
+        if c.name_ok && c.rx_hz.is_some() && c.tx_hz.is_some() {
+            good += 1;
+        } else {
+            bad += 1;
         }
     }
     (good, bad)
@@ -235,24 +273,23 @@ pub fn read_stock(bytes: &[u8]) -> Result<Stock, String> {
         }
     }
 
-    let (ch, tx) = (blk(BLK_CHANNELS), blk(BLK_TX_CONTACTS));
-    out.channel_count = usize::from(u16le(ch, 0));
-    for i in 0..out.channel_count.min(CH_PER_BLOCK) {
-        if let Some(mut c) = read_channel(&ch[0x10 + i * CH..0x10 + (i + 1) * CH]) {
+    // As many channels as the count names. A block with no page holds no channel in use, and the read goes on past it. A
+    // channel's TX contact number is 12 bits: byte 1 and the high half of byte 0.
+    let count = usize::from(u16le(blk(BLK_CHANNELS), 0));
+    for i in 0..count.min(CHANNELS.capacity()) {
+        if let Some(mut c) = read_channel(CHANNELS.record(blk, i)) {
             c.index = i + 1;
-            c.contact = if c.dmr && 2 * i + 1 < BLOCK_DATA {
-                tx[2 * i + 1]
-            } else {
-                0
-            };
+            if c.name.is_empty() {
+                c.name = format!("Channel {}", i + 1);
+            }
+            let tx = TX_CONTACTS.record(blk, i);
+            c.contact = if c.dmr { u16::from(tx[0] >> 4) << 8 | u16::from(tx[1]) } else { 0 };
             out.channels.push(c);
         }
     }
 
-    let ct = blk(BLK_CONTACTS);
-    let mut i = 0;
-    while (i + 1) * CONTACT <= BLOCK_DATA {
-        let r = &ct[i * CONTACT..(i + 1) * CONTACT];
+    for i in 0..CONTACTS.capacity() {
+        let r = CONTACTS.record(blk, i);
         let call_type = match r[0x16] {
             3 => Some(CallType::Private),
             4 => Some(CallType::Group),
@@ -269,7 +306,6 @@ pub fn read_stock(bytes: &[u8]) -> Result<Stock, String> {
                 });
             }
         }
-        i += 1;
     }
 
     let gl = blk(BLK_LISTS);
@@ -297,19 +333,15 @@ pub fn read_stock(bytes: &[u8]) -> Result<Stock, String> {
         });
     }
 
-    let zb = blk(BLK_ZONES);
-    for i in 0..usize::from(zb[0]).min(255) {
-        let a = 0x10 + i * ZONE;
-        if a + ZONE > BLOCK_DATA {
-            break;
-        }
-        let name = ok_name(zb, a, 16);
+    for i in 0..usize::from(blk(BLK_ZONES)[0]).min(ZONES.capacity()) {
+        let z = ZONES.record(blk, i);
+        let name = ok_name(z, 0, 16);
         if name.is_empty() {
             continue;
         }
-        let n = usize::from(zb[a + 0x10]).min(ZONE_CHANNELS);
+        let n = usize::from(z[0x10]).min(ZONE_CHANNELS);
         let channels = (0..n)
-            .map(|k| u16le(zb, a + 0x11 + 2 * k))
+            .map(|k| u16le(z, 0x11 + 2 * k))
             .filter(|&x| x != 0 && x != 0xFFFF)
             .collect();
         out.zones.push(StockZone { name, channels });
@@ -340,7 +372,8 @@ impl Note {
             Note::Shortened => "name(s) were too long and were shortened.",
             Note::TooManyChannels => "channel(s) did not fit and were left out.",
             Note::BadFrequency => "channel(s) had no usable frequency and were left out.",
-            Note::ScanLists => "channel(s) were in a scan list. Scan lists are not imported.",
+            // noted once, however many there are
+            Note::ScanLists => return "Some channels were in a scan list. Scan lists are not imported.".into(),
             Note::TooManyRxLists => "RX group list(s) did not fit and were left out.",
             Note::TooManyContacts => "contact(s) did not fit and were left out.",
             Note::ListCut => "RX group list(s) had more than 32 members and were cut.",
@@ -426,9 +459,6 @@ pub fn import_stock(cp: &mut Codeplug, bytes: &[u8]) -> Result<Report, String> {
     let mut s = read_stock(bytes)?;
     let mut notes = Notes::default();
 
-    if s.channel_count > CH_PER_BLOCK {
-        notes.add(Note::TooManyChannels, s.channel_count - CH_PER_BLOCK);
-    }
     let mut stock_channels: Vec<StockChannel> = Vec::new();
     for c in &s.channels {
         if c.rx_hz.is_some() && c.tx_hz.is_some() {
@@ -467,7 +497,9 @@ pub fn import_stock(cp: &mut Codeplug, bytes: &[u8]) -> Result<Report, String> {
     for c in &s.contacts {
         by_id.entry(c.id).or_insert(c.index);
     }
-    let mut extra = s.contacts.iter().map(|c| c.index).max().unwrap_or(0);
+    // Numbers past any a channel's TX contact can hold (12 bits): the table has gaps, and a channel that still names an
+    // unused contact must not get the contact made here.
+    let mut extra = s.contacts.iter().map(|c| c.index).max().unwrap_or(0).max(0xFFF);
     for l in &stock_lists {
         for &id in &l.ids {
             if by_id.contains_key(&id) {
@@ -676,7 +708,7 @@ pub(crate) mod tests {
         put_name(&mut f, c3, 16, "Broken");
         // no frequency
         let t = page(&mut f, 1, BLK_TX_CONTACTS);
-        f[t + 2 + 1] = 2; // channel 2's TX contact: contact 2
+        f[t + 2..t + 4].copy_from_slice(&[0x01, 2]); // channel 2's TX contact: contact 2
         let k = page(&mut f, 2, BLK_CONTACTS);
         for (i, (name, id, ty)) in [("Local", 2u32, 4u8), ("Parrot", 9990, 4)]
             .iter()
@@ -781,5 +813,94 @@ pub(crate) mod tests {
         assert!(crate::problems::validate(&back, None)
             .iter()
             .all(|p| p.level != crate::problems::Level::Error));
+    }
+
+    /// 200 channels, 250 contacts and 40 zones run over several blocks, and only the first of each table has a header.
+    #[test]
+    fn a_codeplug_larger_than_its_first_blocks_comes_over_whole() {
+        let mut f = Vec::new();
+        let mut slot = 0;
+        let mut blocks = |f: &mut Vec<u8>, t: &Table, n: u8| -> Vec<usize> {
+            (0..n)
+                .map(|k| {
+                    slot += 1;
+                    page(f, slot - 1, t.first + k)
+                })
+                .collect()
+        };
+        let ch = blocks(&mut f, &CHANNELS, 3);
+        let tx = blocks(&mut f, &TX_CONTACTS, 1);
+        let ct = blocks(&mut f, &CONTACTS, 2);
+        let zn = blocks(&mut f, &ZONES, 2);
+        // Where the spec says they are: channel 85 at the start of the second block, 170 of the third.
+        let at = |pages: &[usize], t: &Table, i: usize| {
+            let (first, next) = (t.per_first(), t.per_next());
+            if i < first { pages[0] + t.head + i * t.size } else { pages[1 + (i - first) / next] + (i - first) % next * t.size }
+        };
+        assert_eq!((at(&ch, &CHANNELS, 84), at(&ch, &CHANNELS, 169)), (ch[1], ch[2]));
+        assert_eq!((at(&ct, &CONTACTS, 170), at(&zn, &ZONES, 28)), (ct[1], zn[1]));
+        f[ch[0]..ch[0] + 2].copy_from_slice(&200u16.to_le_bytes());
+        for i in 0..200 {
+            let r = at(&ch, &CHANNELS, i);
+            if i == 99 {
+                continue; // a gap in the table
+            }
+            put_name(&mut f, r, 16, &format!("Ch {}", i + 1));
+            if i == 149 {
+                f[r] = 0xE4; // starts in another character set
+            }
+            let hz = 440_000_000 + i as u64 * 12_500;
+            freq(&mut f, r + 0x10, hz);
+            freq(&mut f, r + 0x14, hz + 5_000_000);
+            f[r + 0x18] = 0x10;
+            f[r + 0x1D] = 0x01;
+            f[r + 0x1F] = 0;
+            let c = 250 - i;
+            f[tx[0] + 2 * i..tx[0] + 2 * i + 2].copy_from_slice(&[1 | ((c >> 8) as u8) << 4, c as u8]);
+        }
+        for i in 0..250 {
+            let r = at(&ct, &CONTACTS, i);
+            put_name(&mut f, r + 2, 16, &format!("TG {}", i + 1));
+            f[r + 0x13..r + 0x16].copy_from_slice(&(3000 + i as u32).to_le_bytes()[..3]);
+            f[r + 0x16] = 4;
+        }
+        f[zn[0]] = 40;
+        for i in 0..40 {
+            let r = at(&zn, &ZONES, i);
+            put_name(&mut f, r, 16, &format!("Zone {}", i + 1));
+            f[r + 0x10] = 5;
+            for k in 0..5 {
+                f[r + 0x11 + 2 * k..r + 0x13 + 2 * k].copy_from_slice(&((i * 5 + k + 1) as u16).to_le_bytes());
+            }
+        }
+
+        assert!(detect(&f), "a gap doesn't count against it");
+        let mut cp = Codeplug::decode(&Image::blank());
+        let r = import_stock(&mut cp, &f).unwrap();
+        assert_eq!((r.channels, r.contacts, r.zones), (199, 250, 40));
+        let named = |n: &str| cp.channels.iter().find(|c| c.name == n).unwrap_or_else(|| panic!("{n}"));
+        for n in [1u16, 84, 85, 169, 170, 200] {
+            let c = named(&format!("Ch {n}"));
+            assert_eq!(c.rx_hz, 440_000_000 + u64::from(n - 1) * 12_500, "{n}");
+            assert_eq!(cp.contacts[usize::from(c.contact) - 1].name, format!("TG {}", 251 - n), "{n}");
+        }
+        named("Channel 150");
+        let last = cp.zones.last().unwrap();
+        assert_eq!(last.name, "Zone 40");
+        assert_eq!(last.channels.last().copied(), Some(named("Ch 200").number));
+        assert_eq!(cp.zones[19].channels.len(), 4, "zone 20 names the gap");
+        assert!(!r.notes.iter().any(|(n, _)| *n == Note::TooManyChannels));
+    }
+
+    /// A TX contact above 255, and one that names no contact.
+    #[test]
+    fn a_contact_number_has_twelve_bits() {
+        let mut f = flash();
+        let t = PAGES_START + PAGE;
+        f[t + 2..t + 4].copy_from_slice(&[0x11, 0x00]);
+        assert_eq!(read_stock(&f).unwrap().channels[1].contact, 256);
+        let mut cp = Codeplug::decode(&Image::blank());
+        import_stock(&mut cp, &f).unwrap();
+        assert_eq!(cp.channels.iter().find(|c| c.mode == Mode::Dmr).unwrap().contact, 0, "not the contact made for ID 777");
     }
 }

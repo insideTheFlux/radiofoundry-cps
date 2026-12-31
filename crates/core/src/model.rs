@@ -326,12 +326,17 @@ impl Codeplug {
         let zones = &self.zones[..self.zones.len().min(MAX_ZONES)];
         for (slot, z) in zones.iter().enumerate() {
             let a = ZONE_DATA + slot * ZONE_RECORD;
-            let want = Zone {
+            let mut want = Zone {
                 slot,
                 name: z.name.clone(),
                 channels: z.channels.iter().copied().filter(|&n| n != 0).collect(),
                 last: z.last,
             };
+            // The first zone's 24th number is where the layout is told from: one that can't exist there would hide the zones
+            // after it, so damage in the first zone loses only the numbers that are no channels.
+            if slot == 0 && want.channels.get(23).is_some_and(|&n| usize::from(n) > MAX_CHANNELS) {
+                want.channels.retain(|&n| usize::from(n) <= MAX_CHANNELS);
+            }
             let have = if per == 80 {
                 Some(decode_zone(slot, &b[a..a + ZONE_RECORD], 80))
             } else {
@@ -501,6 +506,19 @@ mod tests {
         c[0x14] = 0;
         c[0x17] = 0x01;
         img
+    }
+
+    #[test]
+    fn a_damaged_first_zone_does_not_hide_the_others() {
+        let mut cp = Codeplug::decode(&sample());
+        let zone = |name: &str, channels: Vec<u16>| Zone { slot: 0, name: name.into(), channels, last: 0 };
+        let mut damaged = vec![1; 22];
+        damaged.extend([0xFFFF; 30]);
+        cp.zones = vec![zone("Damaged", damaged), zone("Home", vec![1])];
+        let back = Codeplug::decode(&cp.encode(&sample()));
+        let names: Vec<&str> = back.zones.iter().map(|z| z.name.as_str()).collect();
+        assert_eq!(names, ["Damaged", "Home"]);
+        assert_eq!((back.zones[0].channels.len(), &back.zones[1].channels), (22, &vec![1]));
     }
 
     #[test]

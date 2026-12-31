@@ -15,9 +15,9 @@ build). Other RadioFoundry radios may work, since RadioFoundry's spec says the p
 
 | System | What was checked |
 |---|---|
-| Linux | Both radios, read and write. Each write test ended with the backup restored and the radio block for block as it began (0.8.0, a day before its last changes) |
-| Windows 11 | The program itself, and both radios, read and write (0.8.0) |
-| macOS | The program itself, and the DM-32UV, read and write, on an Intel Mac (0.8.0). More under [Download](#download) |
+| Linux | Both radios, read and write. Each write test ended with the backup restored and the radio block for block as it began (0.9.0) |
+| Windows 11 | The program itself, and both radios, read and write (0.8.0). 0.9.0: the automatic tests |
+| macOS | The program itself, and the DM-32UV, read and write, on an Intel Mac (0.8.0). 0.9.0: the automatic tests. More under [Download](#download) |
 
 ## Warning: versions 0.5.6 to 0.6.0 can erase the names in a radio's DMR ID database
 
@@ -31,8 +31,8 @@ Channels, zones, contacts and settings are not affected.
 
 ## What you should know
 
-- **Use 0.8.0 or later.** Earlier versions could change or lose something without a word: a frequency you typed or imported, an
-  encryption key in the radio, an edit that no file can hold. [CHANGELOG.md](CHANGELOG.md) has the details.
+- **Use 0.9.0 or later.** Earlier versions could lose something: the frequency of an APRS configuration, channels after a name
+  with a bracket or a quote in a qdmr file, and the later channels of a DM-32UV's stock codeplug. [CHANGELOG.md](CHANGELOG.md) has the details.
 - Writes only changed blocks, backup first. Other firmware untested.
 - Written from RadioFoundry's `docs/spec/` and the web editor's code. Nothing here is taken from any other radio's
   firmware or CPS source (see [NOTICE.md](NOTICE.md)).
@@ -45,13 +45,14 @@ and `rfcps_*_amd64.deb` for Linux, `rfcps-*-windows-x86_64.zip` for Windows 11 (
 right-click it and choose Open the first time. On one Intel Mac (macOS 12.7.6) it read and wrote a DM-32UV (0.8.0) and an
 AT-D578UV III PLUS (0.5.9). On Apple Silicon one outside tester ran 0.5.9 on an Apple M4 with a TYT MD-UV390 and reports that it
 works and reads the radio; writes and other radios have not been reported.
-What changed in each version is in [CHANGELOG.md](CHANGELOG.md). It keeps pace with RadioFoundry's web Codeplug Editor;
-each release's notes say which RadioFoundry commit it was compared with (0.8.0: `9fe59ad11`, 0.7.0: `d7e27d9a0`). What
-the web editor can do and this one can't is under [Not here yet](#not-here-yet).
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md). Once a month it is compared with RadioFoundry's web Codeplug
+Editor; the updates that come out of it are numbered 0.8.1a, 0.8.1b and so on. Each release's notes say which RadioFoundry
+commit it was compared with (0.9.0: `cbe7af804`, 0.8.0: `9fe59ad11`). What the web editor can do and this one can't is under
+[Not here yet](#not-here-yet).
 
 ## What it does
 
-Items marked **(new)** came with 0.8.0.
+Items marked **(new)** came with 0.9.0.
 
 **Reading and writing**
 
@@ -60,35 +61,42 @@ Items marked **(new)** came with 0.8.0.
 - Writes safely: a list of what will change, a backup of the radio's codeplug first, only the changed blocks, a refusal if
   the radio changed since it was read, and a read-back check. A backup never replaces another one.
 - Carries on when a message to or from the radio is lost or damaged, or when a plug loses its contact for a moment. A write
-  that stops halfway all the same says so, and can be done again **(new)**.
+  that stops halfway all the same says so, and can be done again.
 - Puts one codeplug into several radios. A box in the write window keeps each radio's own name, DMR ID, P25 and NXDN unit IDs
-  and boot text; a name or ID you edited is written as edited **(new)**.
+  and boot text; a name or ID you edited is written as edited.
 - Checks what a file holds before it opens it. A stock codeplug is converted, a file that is no codeplug (firmware, say) is
-  refused, and an empty codeplug says that it is one **(new)**.
+  refused, and an empty codeplug says that it is one.
 - Opens the codeplug in a radio backup (`.zip`) of RadioFoundry's web installer, and in a copy of a radio's memory, where
-  that radio keeps it. A DM-32UV still holds the codeplug of its stock firmware too: the one the radio uses is opened
-  **(new)**. A copy of NAND memory, as the AT-D578UV has, can't be opened: read the radio instead.
+  that radio keeps it. A DM-32UV still holds the codeplug of its stock firmware too: the one the radio uses is opened.
+  A copy of NAND memory, as the AT-D578UV has, can't be opened: read the radio instead.
 - Leaves encryption keys out of a saved file unless you include them, and never leaves an old one behind unnoticed: not one
-  that was deleted earlier, not one in a damaged settings area, and none of the radio's own from a dump of its memory
-  **(new)**.
+  that was deleted earlier, not one in a damaged settings area, and none of the radio's own from a dump of its memory.
 - Leaves out of a saved file what is no part of the codeplug: remains of deleted records, and data and keys other firmware
   left behind. A boot PIN, a programming password and DTMF kill and wake codes, which only other firmware uses, are not in it
-  either: set them again if you go back to that firmware. The backup made before a write has everything **(new)**.
+  either: set them again if you go back to that firmware. The backup made before a write has everything.
 - Takes no encryption key from a radio without a word. A codeplug from a file, which mostly has none, leaves the radio's own
   in place for every system both have, and asks before one would go or be replaced. The backup made before a write has them,
-  and only your account can read it **(new)**.
-- Saves a file whole or not at all: on a full disk the file that was there stays as it was **(new)**.
+  and only your account can read it.
+- Saves a file whole or not at all: on a full disk the file that was there stays as it was.
 - Says so when a file can't hold an edit: a zone without a name, a contact without a DMR ID, more systems than there is room
-  for, or a system in a codeplug from a newer RadioFoundry than this editor knows. The edit then stays unsaved **(new)**.
+  for, or a system in a codeplug from a newer RadioFoundry than this editor knows. The edit then stays unsaved.
 - Proposes file names with the date and time, and exports CSV tables into a new folder each time, so nothing is overwritten.
 - Keeps unsaved edits when the window is closed or the program or computer stops, and offers them at the next start. The copy
   is in `~/RadioFoundry-CPS/drafts` with its secret keys, readable by your account only, and goes once the edits are saved or
   written. New, Open and Read ask before they replace unsaved edits.
 
+**Bringing codeplugs together** **(new)**
+
+- **Merge** adds another codeplug's channels, zones, contacts, RX group lists, DTMF contacts and systems to the open one: a saved
+  codeplug, a radio backup, a `.g77`, qdmr or CHIRP file. It shows first what comes, which channels are here already and which
+  names get a digit. Nothing that is there changes, but that a trunked system gets the sites it lacks. The other owner's
+  name, IDs, settings, APRS configurations and authentication keys stay out, and Undo takes all of it back.
+- **Compare** says what differs from a codeplug in a file, such as a backup, by name and in words. It changes nothing.
+
 **Editing**
 
 - Channels, zones, contacts, RX group lists, DTMF contacts, APRS configurations and the general settings (ARS server, IP
-  gateway, tones and signaling tones), with undo.
+  gateway, APRS destination **(new)**, tones and signaling tones), with undo.
 - Tables with Duplicate and Bulk Edit, a filter box and sorting by a click on a column's heading. Move up, Move down, Move to
   a number, Delete and Renumber work on every table, on all of the checked rows; what names a moved record follows it.
 - An APRS configuration on a channel of any mode.
@@ -112,7 +120,7 @@ Items marked **(new)** came with 0.8.0.
 | DMR AES-256 | A PI key ID per channel; the keys, shown only when asked, each started random or filled by Generate |
 
 A trunked system or channel has a fallback channel, which the radio goes to when it can't find the system, and each system
-says what goes along when a zone or channel on it is shared over the air **(new)**.
+says what goes along when a zone or channel on it is shared over the air.
 
 The recommended ham P25 and Tier III systems can be added from a site's control channel.
 
@@ -129,9 +137,9 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
   time), and uses a block of it only where its checksum is the radio's.
 
 - A codeplug opened from a file sends its database along with a write, unless you clear its box in the write window. One the
-  radio has no room for is refused before anything is written **(new)**.
+  radio has no room for is refused before anything is written.
 
-**Satellites** **(new)**
+**Satellites**
 
 - Sends FM satellites to a radio that tracks them, up to 10 at a time: their orbit data, from AMSAT's daily bulletin (one
   request to amsat.org when you press the button) or from a TLE file, and their frequencies, the same as on RadioFoundry's
@@ -141,7 +149,7 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
 - Needs a radio with both 2 m and 70 cm and a display, and firmware that tracks satellites: RadioFoundry's builds do, but for
   the AT-D578UV's. A radio that can't is told apart before anything is sent.
 
-**When something goes wrong** **(new)**
+**When something goes wrong**
 
 - **Report a problem**, in the toolbar and beside a failed read or write, opens a text with what the program did last: its
   version, the system, the ports, the radio's firmware, the last steps and what became of the requests to the radio. You say
@@ -160,12 +168,18 @@ The recommended ham P25 and Tier III systems can be added from a site's control 
 | CHIRP CSV | yes, channels only; an air band channel is receive only | yes |
 | qdmr YAML | yes | yes |
 | Baofeng UV-5R CHIRP image (`.img`) | yes, channels only | no |
-| Stock DM-32UV backup (the web installer's `.zip`) | yes, or opened directly **(new)** | no |
-| Stock TYT-family codeplug (MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt`) | yes, or opened directly **(new)**; checked on made-up files, not on a real radio's | no |
+| Codeplug of the OpenGD77 CPS (`.g77`) | opened directly **(new)** | no |
+| Sheet to print (a web page) | no | yes: the zones and their channels, without the DMR ID and keys **(new)** |
+| Stock DM-32UV backup (the web installer's `.zip`) | yes, or opened directly | no |
+| Stock TYT-family codeplug (MD-UV380 and MD-380 families: the radio's flash, or an MD-380 `.rdt`) | yes, or opened directly; checked on made-up files, not on a real radio's | no |
+
+A stock DM-32UV codeplug can hold more than RadioFoundry does (1024 channels, 1024 contacts, 68 zones). What is past that is left
+out and counted, so have the zones that matter most at the front of the list. A CSV file holds FM and DMR channels only: an
+export says when there are others, whose settings only a codeplug or qdmr file keeps **(new)**.
 
 CSV, CHIRP and qdmr files work in both editors. A qdmr file carries the systems and channel modes in a `radioFoundry` block
 that qdmr ignores (keys are never written). A codeplug has no room for a frequency of 1000 MHz or more: such channels are left
-out of a CHIRP or qdmr import, which says how many **(new)**.
+out of a CHIRP or qdmr import, which says how many.
 
 ### Not here yet
 
@@ -173,10 +187,12 @@ The web editor can also:
 
 - read and write a radio whose firmware is from before October 18, 2026, and has no fast codeplug protocol.
 - prepare the storage of a radio that comes straight from its original firmware. This editor says when a radio needs that,
-  and what to do **(new)**.
+  and what to do.
 - switch a radio from USB network mode to its serial port.
 - offer newer firmware.
 - show itself in Spanish, Italian or Chinese.
+
+The Merge proposed for the web editor can also update a zone that was merged before, and load a codeplug from a web address.
 
 RadioFoundry's satellite page can also save its data as a bundle for the command line tool; this editor only sends it.
 

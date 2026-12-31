@@ -348,6 +348,8 @@ pub(crate) fn import_rows(
     };
     cp.channels = made;
     cp.zones = zones;
+    // the systems stay; a fallback to a channel the file replaced can't
+    crate::modes::fallbacks_follow(cp, &|_| None);
     for v in cp.vfo.iter_mut().flatten() {
         v.contact = 0;
         v.rx_list = 0;

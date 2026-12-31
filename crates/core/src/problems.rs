@@ -111,6 +111,16 @@ pub fn validate(cp: &Codeplug, bands: Option<&[(u64, u64)]>) -> Vec<Problem> {
             ),
         );
     }
+    // The destination earlier firmware sent position reports to. Other networks may still take it: the value stays.
+    if g.keys.aprs_dmr_dst == Some(5057) {
+        add(
+            warn,
+            Table::General,
+            None,
+            "",
+            "The APRS destination is 5057, which BrandMeister no longer takes. Use your country code (MCC) and 999, such as 310999, or keep 5057 if your network uses it.".into(),
+        );
+    }
     if g.radio_name.chars().count() > 8 {
         add(
             err,

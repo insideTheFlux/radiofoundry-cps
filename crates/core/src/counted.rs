@@ -30,11 +30,13 @@ mod tests {
     /// Every note of every import and export reads well for one and for many, and its first line is short.
     #[test]
     fn every_note_is_a_short_line() {
-        use crate::{chirp, qdmr, stock_dm32};
+        use crate::{chirp, g77, merge, qdmr, stock_dm32};
         let texts = |n| {
             let mut all: Vec<String> = stock_dm32::Note::ALL.iter().map(|x| x.text(n)).collect();
             all.extend(chirp::Note::ALL.iter().map(|x| x.text(n)));
             all.extend(qdmr::Note::ALL.iter().map(|x| x.text(n)));
+            all.extend(g77::Note::ALL.iter().map(|x| x.text(n)));
+            all.extend(merge::Note::ALL.iter().map(|x| x.text(n)));
             all
         };
         for t in texts(1).iter().chain(&texts(12)) {

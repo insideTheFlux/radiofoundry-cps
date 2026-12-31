@@ -340,7 +340,7 @@ fn last_crash(dir: &Path) -> Option<String> {
 }
 
 fn name_and_version() -> String {
-    format!("RadioFoundry CPS {} (unofficial),", env!("CARGO_PKG_VERSION"))
+    format!("RadioFoundry CPS {} (unofficial),", env!("RFCPS_VERSION"))
 }
 
 /// The program's name and version, and the time.
@@ -444,8 +444,8 @@ fn whole(said: &str, text: &str) -> String {
     format!("{said}\n\n```text\n{}\n```\n", text.trim_end())
 }
 
-/// Opens a web page in the person's browser.
-fn open_page(url: &str) {
+/// Opens a web page, or a page in a file, in the person's browser.
+pub fn open_page(url: &str) {
     use std::process::{Command, Stdio};
     let mut c = if cfg!(windows) {
         let mut c = Command::new("rundll32");
@@ -581,7 +581,7 @@ mod tests {
         assert_eq!(whole(" It stopped.\n", "a\nb\n\n"), "It stopped.\n\n```text\na\nb\n```\n");
         assert!(whole(" ", "a").starts_with(&format!("{QUESTION}\n\n```text\na\n")));
         assert!(!t.contains("```"));
-        let version = format!("RadioFoundry CPS {} (unofficial), 20", env!("CARGO_PKG_VERSION"));
+        let version = format!("RadioFoundry CPS {} (unofficial), 20", env!("RFCPS_VERSION"));
         for part in [version.as_str(), std::env::consts::ARCH, "\nPorts: none\nRadio: ", "\nLast steps:\n"] {
             assert!(t.contains(part), "{part}: {t}");
         }

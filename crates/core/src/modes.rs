@@ -462,7 +462,7 @@ pub fn decode_params(kind: u8, block: &[u8]) -> Params {
 }
 
 /// The block for `p`, written over `prev`; `None` for a kind this editor doesn't know.
-fn encode_params(p: &Params, prev: Option<&[u8]>) -> Option<Vec<u8>> {
+pub(crate) fn encode_params(p: &Params, prev: Option<&[u8]>) -> Option<Vec<u8>> {
     match p {
         Params::P25(x) => Some(encode_p25(x, prev)),
         Params::Nxdn(x) => Some(encode_nxdn(x, prev)),
@@ -571,6 +571,32 @@ pub fn sync(cp: &mut crate::model::Codeplug) {
     for c in cp.channels.iter_mut().filter(|c| c.tagged.is_some()) {
         stand_in(c, &cp.systems);
     }
+}
+
+/// Follows new channel numbers in every fallback of a system or a trunked channel: `to` gives a channel's new number, or none
+/// when it is gone. A stale fallback (its name no longer matched when read) is kept as found.
+pub(crate) fn fallbacks_follow(cp: &mut crate::model::Codeplug, to: &dyn Fn(u16) -> Option<u16>) {
+    let tags = cp.channels.iter_mut().chain(cp.vfo.iter_mut().flatten()).filter_map(|c| c.tagged.as_mut());
+    for f in tags.map(|t| &mut t.fallback).chain(cp.systems.iter_mut().map(|s| &mut s.fallback)) {
+        if let Fallback::Channel(n) = *f {
+            *f = to(n).map_or(Fallback::None, Fallback::Channel);
+        }
+    }
+}
+
+/// Whether a kind is one this editor edits.
+pub(crate) fn known_kind(kind: u8) -> bool {
+    matches!(kind, KIND_T3 | KIND_P25 | KIND_P25_TRUNK | KIND_NXDN | KIND_AES | KIND_YSF)
+}
+
+/// Whether a channel of the kind is nothing without its system.
+pub(crate) fn needs_system(kind: u8) -> bool {
+    matches!(kind, KIND_T3 | KIND_P25_TRUNK | KIND_AES)
+}
+
+/// The parameter block of a tag as stored.
+pub(crate) fn tag_params(raw: &[u8]) -> Option<Vec<u8>> {
+    decode_tag(raw).map(|t| t.params)
 }
 
 /// Whether a kind keeps its own frequencies in the record: the conventional kinds do; one that follows a system
