@@ -62,7 +62,7 @@ own.
   about 140 variations of them, most with damage.
 - 2000 merges of made-up codeplugs, the same bytes as by the web editor's proposed Merge.
 - On a DM-32UV and an AT-D578UV PLUS, through the window: read, a merge, an APRS configuration, a write over secret keys (it asks
-  first), a full factory codeplug of a DM-32UV with 1024 channels (DM-32UV) and a made-up OpenGD77 file (AT-D578UV PLUS). Each write was
+  first), a full, made-up factory codeplug of a DM-32UV with 1024 channels (DM-32UV) and a made-up OpenGD77 file (AT-D578UV PLUS). Each write was
   read back with another tool. Then the backup was restored: every block as before, and the radios' own settings too.
 - 1.5 million random clicks and keys, and over a million broken or random files and answers, without a crash.
 - On Windows and macOS the automatic tests ran and the programs were built. The window was not tried there by hand.
