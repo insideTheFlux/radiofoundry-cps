@@ -556,7 +556,7 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        self.pick(Choose::Open, |d| d.add_filter("Codeplug image or radio backup", &["bin", "zip"]).pick_file().into_iter().collect());
+        self.pick(Choose::Open, |d| d.add_filter("Codeplug or radio backup", &["bin", "zip", "g77"]).pick_file().into_iter().collect());
     }
 
     /// Opens a codeplug file. One that isn't a codeplug leaves everything as it was.

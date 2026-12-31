@@ -63,6 +63,9 @@ node detect_js.mjs "$out/detect" "$out/radios.json" >/dev/null
 echo "-- what a saved file leaves out"
 node saved_js.mjs "$out/saved" >/dev/null
 
+echo "-- codeplugs of the OpenGD77 CPS (.g77)"
+node g77_js.mjs "$out/g77" >/dev/null
+
 echo "-- satellites"
 node satellite_js.mjs "$out/sat" >/dev/null
 
@@ -108,6 +111,7 @@ RFCPS_DECODE="$out/decode.txt" \
 RFCPS_DETECT_DIR="$out/detect" \
 RFCPS_RADIOS="$out/radios.json" \
 RFCPS_SAVED_DIR="$out/saved" \
+RFCPS_G77_DIR="$out/g77" \
 RFCPS_SAT_DIR="$out/sat" \
 RFCPS_IDDB_DIR="$out/iddb" \
 RFCPS_IDDBC_DIR="$out/iddbc" \

@@ -7,6 +7,7 @@
 use crate::backup::{self, Chip};
 use crate::notice::{many, Told};
 use rfcps_core::csv::{self, TableKind};
+use rfcps_core::g77;
 use rfcps_core::detect::{self, Layout, Refused};
 use rfcps_core::kv::Secrets;
 use rfcps_core::{chirp, chirp_img, qdmr, stock_dm32, stock_tyt, Codeplug, Image};
@@ -45,7 +46,14 @@ pub fn open_file(path: &Path) -> Result<Opened, String> {
         };
         (found, if b.radio.is_empty() { " a backup".into() } else { format!(" a backup ({})", b.radio) })
     } else {
-        (detect::open(&read_limited(path, "codeplug")?), String::new())
+        let bytes = read_limited(path, "codeplug")?;
+        let found = detect::open(&bytes);
+        // by its name, a file that says more than "not a codeplug" when it can't be read
+        if found.is_err() && name.to_ascii_lowercase().ends_with(".g77") {
+            let g77::Bad(at) = g77::import(&mut Codeplug::decode(&rfcps_core::Image::blank()), &bytes).err().unwrap_or_else(|| g77::Bad(String::new()));
+            return Err(format!("{name} is not a .g77 codeplug this editor can read ({at}).\nThe file may be damaged, or saved by a program this editor doesn't know. If the CPS that saved it still opens it, please report it."));
+        }
+        (found, String::new())
     };
     match found {
         Ok(detect::Opened::Codeplug { image, ids_left_out }) => {
@@ -79,12 +87,21 @@ pub fn open_file(path: &Path) -> Result<Opened, String> {
                 notice: Some(("Stock codeplug converted".to_string(), told)),
             })
         }
+        Ok(detect::Opened::G77(image, r)) => {
+            let told = Told {
+                file: named(path, "OpenGD77 CPS"),
+                counts: counts(r.channels, r.contacts, r.rx_lists, r.zones),
+                notes: r.notes.iter().map(|(n, c)| n.text(*c)).collect(),
+                lines: vec!["Check the channels before you write them to a radio.".into()],
+            };
+            Ok(Opened { image, status: format!("Opened and converted {}.", path.display()), notice: Some(("OpenGD77 codeplug converted".to_string(), told)) })
+        }
         Err(Refused::Firmware) => Err(format!("{name} is a firmware file, not a codeplug.")),
         Err(Refused::TytRdt) => Err(format!("{name} is a file of TYT's own CPS (.rdt) for the MD-UV380 family, which this editor can't read. Convert it with qdmr (dmrconf decode --manufacturer --radio dm1701 FILE.rdt FILE.yaml), then import the YAML file.")),
         Err(Refused::Blank) => Err(format!("{name} holds no codeplug: nothing is stored in it.")),
         Err(Refused::NoCodeplug) => Err(format!("{name} is a radio's backup without a codeplug. It may hold only the firmware or the calibration, or the radio had no codeplug yet.\nUse Read from radio to edit what the radio has now.")),
         Err(Refused::Unknown) if !of.is_empty() => Err(format!("{name} is a radio's backup, but the codeplug in it can't be read. It is damaged, or other firmware's.")),
-        Err(Refused::Unknown) => Err(format!("{name} is not a codeplug this editor can read.\nIt opens RadioFoundry codeplugs, the web installer's radio backups (.zip), and stock codeplugs of the DM-32UV and of the TYT MD-380 and MD-UV380 families.\nCSV, CHIRP and qdmr files go through Import.")),
+        Err(Refused::Unknown) => Err(format!("{name} is not a codeplug this editor can read.\nIt opens RadioFoundry codeplugs, the web installer's radio backups (.zip), and stock codeplugs of the DM-32UV and of the TYT MD-380 and MD-UV380 families, and codeplugs of the OpenGD77 CPS (.g77).\nCSV, CHIRP and qdmr files go through Import.")),
     }
 }
 
@@ -265,6 +282,24 @@ pub fn import_stock_tyt_file(cp: &mut Codeplug, path: &Path) -> Result<Told, Str
     Ok(stock_told(path, &format!("TYT {}", family.name()), &r))
 }
 
+/// What a CSV file doesn't hold of these channels: those of another mode go into it as receive-only DMR channels. Back in this
+/// codeplug they keep their mode; in another one that is all they are.
+fn csv_lacks(cp: &Codeplug) -> Vec<String> {
+    let of: Vec<u8> = cp.channels.iter().filter_map(|c| c.tagged.as_ref()).map(|t| t.kind).collect();
+    if of.is_empty() {
+        return Vec::new();
+    }
+    let mut kinds = of.clone();
+    kinds.sort_unstable();
+    kinds.dedup();
+    let names: Vec<&str> = kinds.iter().map(|k| rfcps_core::modes::kind_name(*k)).collect();
+    vec![format!(
+        "{} of another mode ({}): a CSV file can't hold their settings.\nIn another codeplug they would be receive-only DMR channels. Save the codeplug too, to keep them.",
+        many(of.len(), "channel"),
+        names.join(", ")
+    )]
+}
+
 /// Writes every table as a CSV file into a new folder `name` in `parent`. The files have the same names in every export,
 /// and choosing a folder asks nothing about the files in it, so a folder that is there already is refused.
 pub fn export_csv_folder(cp: &Codeplug, parent: &Path, name: &str) -> Result<Told, String> {
@@ -282,7 +317,7 @@ pub fn export_csv_folder(cp: &Codeplug, parent: &Path, name: &str) -> Result<Tol
         dir.display()
     )];
     out.extend(lines.into_iter().map(|l| format!("  {l}")));
-    Ok(out.into())
+    Ok(Told { notes: csv_lacks(cp), ..out.into() })
 }
 
 /// Writes `codeplug.bin` for a radio in USB network mode, and says how to send it.
@@ -314,7 +349,8 @@ pub fn export_tftp_file(img: &rfcps_core::Image, keys: bool, end: usize, path: &
 /// Writes one table as a CSV file.
 pub fn export_csv_table(cp: &Codeplug, table: TableKind, path: &Path) -> Result<Told, String> {
     crate::files::save(path, csv::export_table(cp, table).as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-    Ok(format!("Wrote the table {} to {}.", table.name(), path.display()).into())
+    let notes = if table == TableKind::Channels { csv_lacks(cp) } else { Vec::new() };
+    Ok(Told { notes, ..format!("Wrote the table {} to {}.", table.name(), path.display()).into() })
 }
 
 /// Writes every table as a CSV file into one `.zip`, as the web editor's "All Tables as CSV".
@@ -331,7 +367,7 @@ pub fn export_csv_zip(cp: &Codeplug, path: &Path) -> Result<Told, String> {
     })();
     let bytes = made.map_err(|e| format!("Could not make the zip file: {e}"))?;
     crate::files::save(path, &bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-    Ok(vec![format!("Wrote {} CSV files to {}:", names.len(), path.display()), format!("  {}", names.join(", "))].into())
+    Ok(Told { notes: csv_lacks(cp), ..vec![format!("Wrote {} CSV files to {}:", names.len(), path.display()), format!("  {}", names.join(", "))].into() })
 }
 
 pub fn export_chirp_file(cp: &Codeplug, path: &Path) -> Result<Told, String> {
@@ -499,6 +535,71 @@ pub(crate) mod tests {
         assert!(o.notice.is_none() && o.status.starts_with("Opened a backup (A made-up radio): "), "{}", o.status);
         let sum = o.image.bytes().as_chunks().0.iter().fold(0u32, |h, w| h.wrapping_mul(31).wrapping_add(u32::from_le_bytes(*w)));
         assert_eq!(sum.to_string(), std::fs::read_to_string(dir.join("backup.sum")).unwrap());
+    }
+
+    /// A made-up .g77 file with one channel, "Club".
+    fn g77_file() -> Vec<u8> {
+        let mut b = vec![0xFFu8; g77::SIZE];
+        for at in [14_208, 45_488, 52_672, 59_856, 67_040, 74_224, 81_408, 88_592] {
+            b[at..at + 16].fill(0);
+        }
+        b[14_208] = 1;
+        b[32_784..32_816].fill(0);
+        b[120_352..120_428].fill(0);
+        b[14_224..14_280].fill(0);
+        b[14_224..14_240].fill(0xFF);
+        b[14_224..14_228].copy_from_slice(b"Club");
+        b[14_240..14_248].copy_from_slice(&[0x00, 0x00, 0x65, 0x14, 0x00, 0x00, 0x65, 0x14]);
+        b[14_256..14_260].fill(0xFF);
+        b[232..236].copy_from_slice(&[0x09, 0x99, 0x01, 0x23]);
+        b
+    }
+
+    #[test]
+    fn a_g77_file_opens_by_what_is_in_it_and_a_damaged_one_says_where() {
+        let dir = std::env::temp_dir().join(format!("rfcps-g77-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            open_file(&p)
+        };
+        for name in ["club.g77", "CLUB.G77", "renamed.bin"] {
+            let o = file(name, &g77_file()).unwrap();
+            let cp = Codeplug::decode(&o.image);
+            assert_eq!((cp.channels[0].name.as_str(), cp.channels[0].rx_hz, cp.general.dmr_id), ("Club", 146_500_000, 9_990_123), "{name}");
+            let (title, told) = o.notice.unwrap();
+            assert_eq!((title.as_str(), told.counts[0], told.notes.len()), ("OpenGD77 codeplug converted", (1, "Channels"), 1), "{told:?}");
+        }
+        let mut bad = g77_file();
+        bad[14_224 + 25] = 12; // no such power
+        assert!(file("bad.g77", &bad).err().unwrap().contains("(channel 1: power)"));
+        assert!(file("bad.bin", &bad).err().unwrap().contains("is not a codeplug this editor can read"));
+        assert!(file("short.g77", &bad[..5000]).err().unwrap().contains("(file: size)"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// RadioFoundry's issue 1140: P25 channels went into a CSV file as DMR ones, without a word.
+    #[test]
+    fn a_csv_file_says_which_channels_it_cant_hold_whole() {
+        use rfcps_core::{modes, records::{Channel, Mode}};
+        let dir = std::env::temp_dir().join(format!("rfcps-csvkinds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cp = Codeplug::decode(&rfcps_core::Image::blank());
+        for n in 1..=4 {
+            cp.channels.push(Channel::new(n, 146_500_000, 146_500_000));
+        }
+        assert!(csv_lacks(&cp).is_empty(), "FM and DMR channels go into it whole");
+        modes::set_kind(&mut cp.channels[1], modes::KIND_P25, Mode::Dmr, &[]);
+        assert!(csv_lacks(&cp)[0].starts_with("1 channel of another mode (P25)"), "{:?}", csv_lacks(&cp));
+        modes::set_kind(&mut cp.channels[2], modes::KIND_YSF, Mode::Dmr, &[]);
+        modes::set_kind(&mut cp.channels[3], modes::KIND_YSF, Mode::Dmr, &[]);
+        let said = |t: Told| t.notes.iter().any(|n| n.starts_with("3 channels of another mode (P25, YSF)"));
+        assert!(said(export_csv_zip(&cp, &dir.join("a.zip")).unwrap()));
+        assert!(said(export_csv_folder(&cp, &dir, "folder").unwrap()));
+        assert!(said(export_csv_table(&cp, TableKind::Channels, &dir.join("c.csv")).unwrap()));
+        assert!(!said(export_csv_table(&cp, TableKind::Zones, &dir.join("z.csv")).unwrap()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

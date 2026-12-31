@@ -14,6 +14,7 @@ pub mod detect;
 pub mod diff;
 pub mod fields;
 pub mod freqs;
+pub mod g77;
 pub mod iddb;
 mod iddb_compact;
 pub mod image;
