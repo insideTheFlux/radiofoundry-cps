@@ -23,6 +23,8 @@ own.
   now, up to what RadioFoundry holds: 1024 channels, 1024 contacts and 68 zones ([#1511]).
 - **The satellite list** was refused whole when one satellite had a catalog number above 99999 ([#1168]).
 - The note on scan lists of a stock codeplug said that one channel was in a scan list, however many there were.
+- **A damaged first zone** could hide the zones after it in the saved file. Only its impossible channel numbers are left out
+  now.
 
 ### Added
 
