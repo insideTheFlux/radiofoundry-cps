@@ -760,18 +760,20 @@ fn norm(s: &str) -> String {
 /// The columns a header row names: `(column index in the table, index in the file)`, and the headers not recognized.
 fn map_header(t: TableKind, head: &[String]) -> (Vec<(&'static Col, usize)>, Vec<String>) {
     let (mut found, mut unknown): (Vec<(&Col, usize)>, Vec<String>) = (Vec::new(), Vec::new());
+    // prepared once: a file that is no table can have a hundred thousand of them in its first line
+    let names: Vec<(&Col, Vec<String>)> = columns(t)
+        .iter()
+        .map(|c| (c, std::iter::once(c.header).chain(c.aliases.iter().copied()).map(norm).collect()))
+        .collect();
     for (index, h) in head.iter().enumerate() {
         let n = norm(h);
-        let hit = columns(t).iter().find(|c| {
-            !found.iter().any(|(f, _)| std::ptr::eq(*f, *c))
-                && std::iter::once(c.header)
-                    .chain(c.aliases.iter().copied())
-                    .any(|a| norm(a) == n)
-        });
+        if n.is_empty() {
+            continue;
+        }
+        let hit = names.iter().find(|(c, a)| a.contains(&n) && !found.iter().any(|(f, _)| std::ptr::eq(*f, *c)));
         match hit {
-            Some(c) => found.push((c, index)),
-            None if !n.is_empty() => unknown.push(h.trim().to_string()),
-            None => {}
+            Some((c, _)) => found.push((c, index)),
+            None => unknown.push(h.trim().to_string()),
         }
     }
     (found, unknown)
