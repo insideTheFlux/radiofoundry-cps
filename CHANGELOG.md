@@ -27,6 +27,7 @@ own.
 - **A damaged first zone** could hide the zones after it in the saved file. Only its impossible channel numbers are left out
   now.
 - **A radio that offers to check more than 16 blocks at once** could have been misread. RadioFoundry offers 16.
+- After a save, the bar at the bottom still named the file that was opened first. It names the saved one now.
 - Two libraries for talking to a Linux desktop (zbus, zvariant) had published security holes. They are updated.
 
 ### Added

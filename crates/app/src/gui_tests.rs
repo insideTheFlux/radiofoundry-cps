@@ -1672,7 +1672,11 @@ fn no_key_gets_into_a_saved_file_unasked() {
         app.save_to(&to, keys);
         let file = std::fs::read(&to).unwrap();
         assert_eq!(Codeplug::decode(&Image::from_bytes(&file)).channels[0].name, "Edited");
-        (file.windows(KEY.len()).any(|w| w == KEY), app.status.clone(), !app.doc.as_mut().unwrap().unsaved())
+        // the bar names the new file, unless that one lacks something
+        let d = app.doc.as_mut().unwrap();
+        let saved = !d.unsaved();
+        assert_eq!(d.source, if saved { &to } else { &from }.display().to_string());
+        (file.windows(KEY.len()).any(|w| w == KEY), app.status.clone(), saved)
     };
     // an earlier key behind the entries: nothing is asked, and it is gone
     let mut old = with(std::slice::from_ref(&plain));

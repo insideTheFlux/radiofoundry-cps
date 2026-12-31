@@ -76,7 +76,7 @@ impl Note {
             Note::ChannelType => "channel(s) of a type RadioFoundry has no channel for were left out.",
             Note::BadFrequency => "channel(s) had no usable frequency and were left out.",
             Note::BadTone => "tone(s) the radio can't hold were left out.",
-            Note::ChannelContact => "channel(s) lost the contact they had.\nCheck them before you transmit: they call the first talkgroup of their RX group list.",
+            Note::ChannelContact => "channel(s) lost the TX contact.\nCheck before you transmit: PTT calls the first talkgroup of the RX group list.",
             Note::RadioId => "radio ID(s) were not valid and were left out.",
             Note::TotOff => "channel(s) had no TX timeout. The radio's own is used now.\nOn the radio: Settings > Talk & listen > TX timeout. It can be Off there.",
         })

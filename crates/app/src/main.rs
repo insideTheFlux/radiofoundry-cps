@@ -665,6 +665,10 @@ impl App {
                     }
                     self.status = format!("Saved {}{without}.", path.display());
                     let mut told = d.left_out();
+                    // the bar at the bottom names the file that holds the whole codeplug now
+                    if told.is_empty() && (include_keys || !matches!(secrets, Secrets::Keys(_))) {
+                        d.source = path.display().to_string();
+                    }
                     if !told.is_empty() {
                         self.status = format!("Saved {} without some of your changes.", path.display());
                         told.push("The codeplug still counts as unsaved.".into());
