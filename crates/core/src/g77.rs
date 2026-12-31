@@ -68,11 +68,11 @@ impl Note {
 
     pub fn text(self, n: usize) -> String {
         counted(n, match self {
-            Note::NameChars => "text(s) had characters that can't be read. A question mark is in their place.",
+            Note::NameChars => "text(s) had characters that can't be read. A question mark stands there instead.",
             Note::ContactId => "contact(s) had no valid DMR ID and were left out.",
             Note::PathChars => "text(s) of an APRS path had characters it can't have.\nSmall letters are capitals now. A text with others is left out.",
             Note::AprsComment => "APRS comment(s) were longer than 23 characters and were shortened.",
-            Note::AprsMasking => "APRS configuration(s) lost the position masking they had.\nThe exact position is sent. Set the ambiguity here if you don't want that.",
+            Note::AprsMasking => "APRS configuration(s) lost the position masking.\nThe exact position is sent. Set the ambiguity here if you don't want that.",
             Note::ChannelType => "channel(s) of a type RadioFoundry has no channel for were left out.",
             Note::BadFrequency => "channel(s) had no usable frequency and were left out.",
             Note::BadTone => "tone(s) the radio can't hold were left out.",
