@@ -25,6 +25,7 @@ own.
 - The note on scan lists of a stock codeplug said that one channel was in a scan list, however many there were.
 - **A damaged first zone** could hide the zones after it in the saved file. Only its impossible channel numbers are left out
   now.
+- **A radio that offers to check more than 16 blocks at once** could have been misread. RadioFoundry offers 16.
 
 ### Added
 

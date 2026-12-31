@@ -96,7 +96,8 @@ fn same_but_vfo(a: &[u8], b: &[u8], base: usize) -> bool {
 impl<P: Read + Write> Radio<P> {
     /// CRC-32 and blank flag of each block, asking for runs of consecutive blocks together.
     fn sums_of(&mut self, addrs: &[usize]) -> Result<HashMap<usize, (u32, bool)>> {
-        let per = usize::from(self.checked_info()?.sums_per_request.max(1));
+        // the mask of blank blocks has 16 bits, whatever the radio says it takes
+        let per = usize::from(self.checked_info()?.sums_per_request.clamp(1, 16));
         let mut out = HashMap::new();
         let mut i = 0;
         while i < addrs.len() {

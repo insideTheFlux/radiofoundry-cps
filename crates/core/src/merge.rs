@@ -662,7 +662,7 @@ pub fn merge(mine: &Codeplug, theirs: &Codeplug, opt: &Options) -> (Codeplug, Me
     }
 
     // Numbers for all that is new, and what names it.
-    number_systems_after(&mut cp.systems, mine.systems.len());
+    number_systems_after(&mut cp.systems, mine.systems.len(), &mine.channels);
     let free = numbers(mine.contacts.iter().map(|c| c.number), out.added[2], MAX_CONTACTS);
     for (c, n) in cp.contacts[mine.contacts.len()..].iter_mut().zip(free) {
         c.number = n;
@@ -702,8 +702,11 @@ pub fn merge(mine: &Codeplug, theirs: &Codeplug, opt: &Options) -> (Codeplug, Me
     (cp, out)
 }
 
-fn number_systems_after(systems: &mut [System], had: usize) {
-    let free = numbers(systems[..had].iter().map(|s| s.number), systems.len() - had, MAX_SYSTEMS);
+/// Numbers for the systems after the first `had`. One that a channel of mine names though its system is gone stays free while
+/// another is: the channel would move to the new system's frequencies.
+fn number_systems_after(systems: &mut [System], had: usize, channels: &[Channel]) {
+    let named = channels.iter().filter_map(|c| c.tagged.as_ref()).filter(|t| t.system != 0xFF).map(|t| u16::from(t.system) + 1);
+    let free = numbers(systems[..had].iter().map(|s| s.number).chain(named), systems.len() - had, MAX_SYSTEMS);
     for (s, n) in systems[had..].iter_mut().zip(free) {
         s.number = n;
     }
@@ -729,6 +732,31 @@ mod tests {
 
     fn with(theirs: &Codeplug, mine: &Codeplug, include: &[u16]) -> (Codeplug, Merged) {
         merge(mine, theirs, &Options { zone_name: "Import", include: &include.iter().copied().collect(), unused: true })
+    }
+
+    /// A channel of mine whose system is gone keeps its frequencies: no new system takes the number it names.
+    #[test]
+    fn a_channel_without_its_system_gets_no_new_one() {
+        let mut theirs = blank();
+        theirs.systems.push(System::new(SYSTEM_T3, "Trunk"));
+        number_systems(&mut theirs.systems);
+        let mut mine = blank();
+        let mut c = channel(1, "Mine", 441_000_000);
+        c.tagged = Some(modes::Tagged {
+            kind: modes::KIND_T3,
+            system: 0,
+            tx: true,
+            base_own: false,
+            fallback: Fallback::None,
+            no_fallback: false,
+            params: modes::Params::T3,
+            raw: vec![],
+        });
+        mine.channels.push(c);
+        let (cp, m) = with(&theirs, &mine, &[]);
+        assert_eq!(m.added[5], 1);
+        assert_eq!(cp.systems[0].number, 2);
+        assert_eq!(modes::channel_system(&cp.channels[0], &cp.systems), None);
     }
 
     /// What is the other owner's never comes along, and nothing of mine changes.
